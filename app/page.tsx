@@ -1,7 +1,7 @@
 "use client";
 
 import dynamic from "next/dynamic";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 /** Count-up hook for the sidebar hero number (delight — rare/first-time) */
 function useCountUp(target: number, duration = 600) {
@@ -33,12 +33,18 @@ function useCountUp(target: number, duration = 600) {
 
   return display;
 }
-import { supabase } from "@/lib/supabase";
 
 const TRIMESTER_KEY = "mba-tracker:trimester";
 const SUBJECTS_CACHE_KEY = "mba-tracker:subjects-cache";
+const PENDING_MARKS_KEY = "mba-tracker:pending-marks";
+const PENDING_EXTRA_KEY = "mba-tracker:pending-extra";
 const SUBJECTS_CACHE_TTL = 86400000; // 24h
-import { ensureDevice } from "@/lib/device";
+
+import {
+  loadDashboard,
+  saveExtraMark,
+  saveSubjectMarks,
+} from "@/lib/device";
 import { Subject, Marks, EMPTY_MARKS } from "@/types";
 import { computeGrade } from "@/lib/grading";
 import { getSubjectColor } from "@/lib/subjectColors";
@@ -62,12 +68,32 @@ const EXTRA_ITEMS = [
   { key: "aim", label: "Applied Immersion in Management (AIM)", shortLabel: "AIM", max: 100, accent: "#38BDF8", glow: "rgba(56,189,248,0.45)" },
 ] as const;
 
+type ExtraKey = (typeof EXTRA_ITEMS)[number]["key"];
 type ExtraMarksMap = Record<string, number | null>;
-
 type MarksMap = Record<string, Partial<Marks>>;
+type PendingMarksDrafts = Record<string, Partial<Marks>>;
+type PendingExtraDrafts = Partial<Record<ExtraKey, number | null>>;
+
+function readJsonStorage<T>(key: string, fallback: T): T {
+  try {
+    const raw = localStorage.getItem(key);
+    return raw ? (JSON.parse(raw) as T) : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+function writeJsonStorage(key: string, value: unknown): void {
+  try {
+    localStorage.setItem(key, JSON.stringify(value));
+  } catch {
+    /* ignore storage quota errors */
+  }
+}
 
 export default function DashboardPage() {
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [deviceId, setDeviceId] = useState<string | null>(null);
   const [profileId, setProfileId] = useState<string | null>(null);
   const [allSubjects, setAllSubjects] = useState<Subject[]>([]);
@@ -78,7 +104,9 @@ export default function DashboardPage() {
   const [analyticsOpen, setAnalyticsOpen] = useState(false);
   const [profileName, setProfileName] = useState<string | null>(null);
   const [profileRegNo, setProfileRegNo] = useState<string | null>(null);
-  const [saveState, setSaveState] = useState<"idle" | "saving" | "saved">("idle");
+  const [hasRecoveryPin, setHasRecoveryPin] = useState(false);
+  const [hasRecoveryKey, setHasRecoveryKey] = useState(false);
+  const [saveState, setSaveState] = useState<"idle" | "saving" | "saved" | "error">("idle");
   const [trimester, setTrimester] = useState<number>(() => {
     if (typeof window !== "undefined") {
       const saved = localStorage.getItem(TRIMESTER_KEY);
@@ -88,75 +116,97 @@ export default function DashboardPage() {
   });
   const [trimesterOpen, setTrimesterOpen] = useState(false);
 
-  // Subjects filtered by selected trimester
   const subjects = useMemo(
     () => allSubjects.filter((s) => s.trimester === trimester),
     [allSubjects, trimester]
   );
 
-  const marksRef = useRef<MarksMap>({});
+  const pendingMarksRef = useRef<PendingMarksDrafts>({});
+  const pendingExtraRef = useRef<PendingExtraDrafts>({});
   const saveTimers = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
+  const retryCounts = useRef<Record<string, number>>({});
 
-  async function loadAll(pid: string, prefetchedSubjects?: PromiseLike<{ data: any }>) {
-    // Show cached subjects instantly if available (subjects are static config)
-    let cachedSubjects: Subject[] | null = null;
+  async function flushSubject(subjectCode: string, keepalive = false) {
+    const patch = pendingMarksRef.current[subjectCode];
+    if (!patch || Object.keys(patch).length === 0) return;
+
+    const snapshot = { ...patch };
+    setSaveState("saving");
     try {
-      const raw = localStorage.getItem(SUBJECTS_CACHE_KEY);
-      if (raw) {
-        const { data, ts } = JSON.parse(raw);
-        if (Date.now() - ts < SUBJECTS_CACHE_TTL && Array.isArray(data)) {
-          cachedSubjects = data;
-          setAllSubjects(data);
+      await saveSubjectMarks(subjectCode, snapshot, keepalive);
+      retryCounts.current[subjectCode] = 0;
+
+      // Clear only keys whose value still matches the snapshot sent
+      const currentPending = pendingMarksRef.current[subjectCode];
+      if (currentPending) {
+        for (const [k, v] of Object.entries(snapshot)) {
+          if (currentPending[k as keyof Marks] === v) {
+            delete currentPending[k as keyof Marks];
+          }
+        }
+        if (Object.keys(currentPending).length === 0) {
+          delete pendingMarksRef.current[subjectCode];
         }
       }
-    } catch { /* ignore corrupt cache */ }
+      writeJsonStorage(PENDING_MARKS_KEY, pendingMarksRef.current);
 
-    const [
-      { data: subjectRows },
-      { data: markRows },
-      { data: profileRow },
-      { data: extraRows },
-    ] = await Promise.all([
-      prefetchedSubjects ?? supabase.from("subjects").select("*").order("sort_order"),
-      supabase.from("marks").select("*").eq("profile_id", pid),
-      supabase.from("profiles").select("name, reg_no").eq("id", pid).single(),
-      supabase.from("extra_marks").select("*").eq("profile_id", pid),
-    ]);
-
-    const freshSubjects = (subjectRows as Subject[]) ?? cachedSubjects ?? [];
-    setAllSubjects(freshSubjects);
-
-    // Update cache
-    if (subjectRows) {
-      try {
-        localStorage.setItem(SUBJECTS_CACHE_KEY, JSON.stringify({ data: subjectRows, ts: Date.now() }));
-      } catch { /* storage full — ignore */ }
-    }
-
-    if (profileRow) {
-      setProfileName(profileRow.name);
-      setProfileRegNo(profileRow.reg_no);
-      if (!profileRow.name && !profileRow.reg_no) {
-        setProfileModalOpen(true);
+      const anyLeft =
+        Object.keys(pendingMarksRef.current).length > 0 ||
+        Object.keys(pendingExtraRef.current).length > 0;
+      if (!anyLeft) setSaveState("saved");
+    } catch {
+      setSaveState("error");
+      if (!keepalive) {
+        const attempt = (retryCounts.current[subjectCode] ?? 0) + 1;
+        retryCounts.current[subjectCode] = attempt;
+        const delay = Math.min(2000 * Math.pow(2, attempt - 1), 30000);
+        clearTimeout(saveTimers.current[subjectCode]);
+        saveTimers.current[subjectCode] = setTimeout(() => {
+          flushSubject(subjectCode);
+        }, delay);
       }
     }
+  }
 
-    const map: MarksMap = {};
-    freshSubjects.forEach((s) => {
-      map[s.code] = { ...EMPTY_MARKS };
-    });
-    (markRows as Marks[] | null)?.forEach((m) => {
-      map[m.subject_code] = m;
-    });
-    setMarks(map);
-    marksRef.current = map;
+  async function flushExtra(key: ExtraKey, keepalive = false) {
+    if (!(key in pendingExtraRef.current)) return;
+    const val = pendingExtraRef.current[key] ?? null;
+    const timerKey = `extra_${key}`;
+    setSaveState("saving");
+    try {
+      await saveExtraMark(key, val, keepalive);
+      retryCounts.current[timerKey] = 0;
+      if (pendingExtraRef.current[key] === val) {
+        delete pendingExtraRef.current[key];
+      }
+      writeJsonStorage(PENDING_EXTRA_KEY, pendingExtraRef.current);
 
-    // Extra marks (mentoring, aim)
-    const em: ExtraMarksMap = { mentoring: null, aim: null };
-    (extraRows as any[] | null)?.forEach((r) => {
-      em[r.type] = r.marks;
-    });
-    setExtraMarks(em);
+      const anyLeft =
+        Object.keys(pendingMarksRef.current).length > 0 ||
+        Object.keys(pendingExtraRef.current).length > 0;
+      if (!anyLeft) setSaveState("saved");
+    } catch {
+      setSaveState("error");
+      if (!keepalive) {
+        const attempt = (retryCounts.current[timerKey] ?? 0) + 1;
+        retryCounts.current[timerKey] = attempt;
+        const delay = Math.min(2000 * Math.pow(2, attempt - 1), 30000);
+        clearTimeout(saveTimers.current[timerKey]);
+        saveTimers.current[timerKey] = setTimeout(() => {
+          flushExtra(key);
+        }, delay);
+      }
+    }
+  }
+
+  function flushAllPending(keepalive = false) {
+    Object.values(saveTimers.current).forEach(clearTimeout);
+    for (const code of Object.keys(pendingMarksRef.current)) {
+      flushSubject(code, keepalive);
+    }
+    for (const key of Object.keys(pendingExtraRef.current) as ExtraKey[]) {
+      flushExtra(key, keepalive);
+    }
   }
 
   function switchTrimester(t: number) {
@@ -167,61 +217,134 @@ export default function DashboardPage() {
   }
 
   useEffect(() => {
+    // Hydrate cached subjects immediately for instant perceived render
+    let cachedSubjects: Subject[] = [];
+    try {
+      const raw = localStorage.getItem(SUBJECTS_CACHE_KEY);
+      if (raw) {
+        const { data, ts } = JSON.parse(raw);
+        if (Date.now() - ts < SUBJECTS_CACHE_TTL && Array.isArray(data)) {
+          cachedSubjects = data;
+          setAllSubjects(data);
+        }
+      }
+    } catch {
+      /* ignore corrupt cache */
+    }
+
     (async () => {
       try {
-        // Start subjects fetch immediately — it's profile-independent
-        const subjectsPromise = supabase.from("subjects").select("*").order("sort_order");
-        const { deviceId, profileId } = await ensureDevice();
-        setDeviceId(deviceId);
-        setProfileId(profileId);
-        await loadAll(profileId, subjectsPromise);
-      } catch (err) {
+        const dashboard = await loadDashboard();
+        setDeviceId(dashboard.deviceId);
+        setProfileId(dashboard.profileId);
+
+        const freshSubjects = dashboard.subjects.length ? dashboard.subjects : cachedSubjects;
+        setAllSubjects(freshSubjects);
+        writeJsonStorage(SUBJECTS_CACHE_KEY, {
+          data: freshSubjects,
+          ts: Date.now(),
+        });
+
+        setProfileName(dashboard.profile.name);
+        setProfileRegNo(dashboard.profile.reg_no);
+        setHasRecoveryPin(dashboard.profile.hasRecoveryPin);
+        setHasRecoveryKey(dashboard.profile.hasRecoveryKey);
+
+        if (!dashboard.profile.name && !dashboard.profile.reg_no) {
+          setProfileModalOpen(true);
+        }
+
+        const map: MarksMap = {};
+        freshSubjects.forEach((s) => {
+          map[s.code] = { ...EMPTY_MARKS };
+        });
+        dashboard.marks.forEach((m) => {
+          map[m.subject_code] = m;
+        });
+
+        // Reconcile any un-synced local drafts from an interrupted/offline session
+        const savedPendingMarks = readJsonStorage<PendingMarksDrafts>(PENDING_MARKS_KEY, {});
+        for (const [code, patch] of Object.entries(savedPendingMarks)) {
+          if (patch && Object.keys(patch).length > 0) {
+            map[code] = { ...map[code], ...patch };
+          }
+        }
+        pendingMarksRef.current = savedPendingMarks;
+        setMarks(map);
+
+        const em: ExtraMarksMap = { mentoring: null, aim: null };
+        dashboard.extraMarks.forEach((r) => {
+          em[r.type] = r.marks;
+        });
+        const savedPendingExtra = readJsonStorage<PendingExtraDrafts>(PENDING_EXTRA_KEY, {});
+        for (const [k, v] of Object.entries(savedPendingExtra)) {
+          em[k] = v ?? null;
+        }
+        pendingExtraRef.current = savedPendingExtra;
+        setExtraMarks(em);
+
+        if (
+          Object.keys(savedPendingMarks).length > 0 ||
+          Object.keys(savedPendingExtra).length > 0
+        ) {
+          flushAllPending(false);
+        }
+      } catch (err: any) {
         console.error(err);
+        setLoadError(err?.message ?? "Failed to load grade data.");
       } finally {
         setLoading(false);
       }
     })();
+
+    const onVisibilityChange = () => {
+      if (document.visibilityState === "hidden") {
+        flushAllPending(true);
+      }
+    };
+    const onPageHide = () => flushAllPending(true);
+    const onOnline = () => flushAllPending(false);
+
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    window.addEventListener("pagehide", onPageHide);
+    window.addEventListener("online", onOnline);
+
+    return () => {
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+      window.removeEventListener("pagehide", onPageHide);
+      window.removeEventListener("online", onOnline);
+    };
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  function handleChange(subjectCode: string, field: keyof Marks, value: number | null) {
+  function handleBatchChange(subjectCode: string, patch: Partial<Marks>) {
     if (!profileId) return;
 
-    setMarks((prev) => {
-      const newMap = {
-        ...prev,
-        [subjectCode]: { ...prev[subjectCode], [field]: value },
-      };
-      marksRef.current = newMap;
-      return newMap;
-    });
+    setMarks((prev) => ({
+      ...prev,
+      [subjectCode]: { ...prev[subjectCode], ...patch },
+    }));
 
-    // Debounced autosave per subject — avoids a network round-trip on
-    // every keystroke while still saving promptly once typing pauses.
+    pendingMarksRef.current = {
+      ...pendingMarksRef.current,
+      [subjectCode]: {
+        ...(pendingMarksRef.current[subjectCode] ?? {}),
+        ...patch,
+      },
+    };
+    writeJsonStorage(PENDING_MARKS_KEY, pendingMarksRef.current);
+
     clearTimeout(saveTimers.current[subjectCode]);
     setSaveState("saving");
-    saveTimers.current[subjectCode] = setTimeout(async () => {
-      const current = marksRef.current[subjectCode];
-      if (!current) return;
-      await supabase.from("marks").upsert({
-        profile_id: profileId,
-        subject_code: subjectCode,
-        cia1: current.cia1 ?? null,
-        cia2: current.cia2 ?? null,
-        class_participation: current.class_participation ?? null,
-        mcq1: current.mcq1 ?? null,
-        mcq2: current.mcq2 ?? null,
-        mcq3: current.mcq3 ?? null,
-        mcq4: current.mcq4 ?? null,
-        mcq5: current.mcq5 ?? null,
-        cia3: current.cia3 ?? null,
-        end_sem: current.end_sem ?? null,
-        updated_at: new Date().toISOString(),
-      });
-      setSaveState("saved");
+    saveTimers.current[subjectCode] = setTimeout(() => {
+      flushSubject(subjectCode);
     }, 400);
   }
 
-  // Trimester labels available (derive from loaded subjects)
+  function handleChange(subjectCode: string, field: keyof Marks, value: number | null) {
+    handleBatchChange(subjectCode, { [field]: value });
+  }
+
   const availableTrimesters = useMemo(
     () => [...new Set(allSubjects.map((s) => s.trimester))].sort(),
     [allSubjects]
@@ -251,6 +374,20 @@ export default function DashboardPage() {
           ))}
         </div>
       </div>
+    );
+  }
+
+  if (loadError) {
+    return (
+      <main className="mx-auto flex min-h-screen max-w-md flex-col items-center justify-center px-4 text-center">
+        <p className="font-mono text-sm text-rose-400">{loadError}</p>
+        <button
+          onClick={() => window.location.reload()}
+          className="mt-4 rounded-full border border-white/15 bg-white/[0.06] px-5 py-2 text-sm text-white/80 hover:bg-white/10"
+        >
+          Retry
+        </button>
+      </main>
     );
   }
 
@@ -384,6 +521,7 @@ export default function DashboardPage() {
             subject={s}
             marks={marks[s.code] ?? {}}
             onChange={(field, value) => handleChange(s.code, field, value)}
+            onBatchChange={(patch) => handleBatchChange(s.code, patch)}
             defaultOpen={false}
             index={i}
           />
@@ -424,16 +562,17 @@ export default function DashboardPage() {
                 onChange={(val) => {
                   setExtraMarks((prev) => ({ ...prev, [item.key]: val }));
                   if (!profileId) return;
+                  pendingExtraRef.current = {
+                    ...pendingExtraRef.current,
+                    [item.key]: val,
+                  };
+                  writeJsonStorage(PENDING_EXTRA_KEY, pendingExtraRef.current);
+
                   setSaveState("saving");
-                  clearTimeout(saveTimers.current[`extra_${item.key}`]);
-                  saveTimers.current[`extra_${item.key}`] = setTimeout(async () => {
-                    await supabase.from("extra_marks").upsert({
-                      profile_id: profileId,
-                      type: item.key,
-                      marks: val,
-                      updated_at: new Date().toISOString(),
-                    });
-                    setSaveState("saved");
+                  const timerKey = `extra_${item.key}`;
+                  clearTimeout(saveTimers.current[timerKey]);
+                  saveTimers.current[timerKey] = setTimeout(() => {
+                    flushExtra(item.key);
                   }, 400);
                 }}
               />
@@ -444,9 +583,10 @@ export default function DashboardPage() {
 
       {/* Save status, unobtrusive */}
       <div className="mt-6 text-center">
-        <span className="font-mono text-[11px] text-white/30">
+        <span className={`font-mono text-[11px] ${saveState === "error" ? "text-amber-300/80" : "text-white/30"}`}>
           {saveState === "saving" && "Saving…"}
           {saveState === "saved" && "All changes saved"}
+          {saveState === "error" && "Offline — saved locally, retrying…"}
           {saveState === "idle" && "Marks sync automatically across devices"}
         </span>
       </div>
@@ -563,9 +703,10 @@ export default function DashboardPage() {
 
             {/* Save status */}
             <div className="text-center">
-              <span className="font-mono text-[10px] text-white/25">
+              <span className={`font-mono text-[10px] ${saveState === "error" ? "text-amber-300/80" : "text-white/25"}`}>
                 {saveState === "saving" && "Saving…"}
                 {saveState === "saved" && "All changes saved"}
+                {saveState === "error" && "Offline — retrying…"}
                 {saveState === "idle" && "Auto-synced across devices"}
               </span>
             </div>
@@ -577,13 +718,10 @@ export default function DashboardPage() {
 
       {syncOpen && deviceId && profileId && (
         <SyncModal
-          deviceId={deviceId}
-          profileId={profileId}
+          hasRecoveryKey={hasRecoveryKey}
           onClose={() => setSyncOpen(false)}
+          onRecoveryKeyGenerated={() => setHasRecoveryKey(true)}
           onSynced={() => {
-            // The device now points at a different profile_id in
-            // Supabase/localStorage — simplest correct way to pick
-            // that up everywhere in the app is a fresh load.
             window.location.reload();
           }}
         />
@@ -591,13 +729,14 @@ export default function DashboardPage() {
 
       {profileModalOpen && profileId && (
         <ProfileModal
-          profileId={profileId}
           defaultName={profileName || ""}
           defaultRegNo={profileRegNo || ""}
+          hasRecoveryPin={hasRecoveryPin}
           onClose={() => setProfileModalOpen(false)}
-          onSaved={(name, regNo) => {
+          onSaved={(name, regNo, pinSaved) => {
             setProfileName(name);
             setProfileRegNo(regNo);
+            if (pinSaved !== undefined) setHasRecoveryPin(pinSaved);
             setProfileModalOpen(false);
           }}
         />

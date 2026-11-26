@@ -1,0 +1,61 @@
+import { NextResponse } from "next/server";
+import { authenticateDevice } from "@/lib/server/auth";
+import { getSupabaseAdmin } from "@/lib/server/supabaseAdmin";
+import { EXTRA_MAX, extraMarkPatchSchema } from "@/lib/server/validation";
+
+export async function PUT(
+  req: Request,
+  context: { params: { type: string } }
+) {
+  try {
+    const auth = await authenticateDevice(req);
+    if (!auth) {
+      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    }
+
+    const type = context.params.type?.trim();
+    if (type !== "mentoring" && type !== "aim") {
+      return NextResponse.json({ error: "Invalid extra mark type" }, { status: 400 });
+    }
+
+    let rawBody: unknown;
+    try {
+      rawBody = await req.json();
+    } catch {
+      return NextResponse.json({ error: "Invalid JSON" }, { status: 400 });
+    }
+
+    const parsed = extraMarkPatchSchema.safeParse(rawBody);
+    if (!parsed.success) {
+      return NextResponse.json({ error: "Invalid mark value" }, { status: 400 });
+    }
+
+    const maxAllowed = EXTRA_MAX[type];
+    if (parsed.data.marks !== null && parsed.data.marks > maxAllowed) {
+      return NextResponse.json(
+        { error: `Marks for ${type} cannot exceed ${maxAllowed}` },
+        { status: 400 }
+      );
+    }
+
+    const supabase = getSupabaseAdmin();
+    const now = new Date().toISOString();
+
+    const { error } = await supabase.from("extra_marks").upsert({
+      profile_id: auth.profileId,
+      type,
+      marks: parsed.data.marks,
+      updated_at: now,
+    });
+
+    if (error) {
+      console.error("Extra marks upsert error:", error.message);
+      return NextResponse.json({ error: "Failed to save marks" }, { status: 500 });
+    }
+
+    return NextResponse.json({ ok: true, updatedAt: now });
+  } catch (err) {
+    console.error("PUT /api/extra-marks/[type] error:", err);
+    return NextResponse.json({ error: "Internal server error" }, { status: 500 });
+  }
+}

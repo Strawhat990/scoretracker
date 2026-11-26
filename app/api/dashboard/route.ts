@@ -1,0 +1,83 @@
+import { NextResponse } from "next/server";
+import { attachSessionCookie, authenticateDevice } from "@/lib/server/auth";
+import { getSupabaseAdmin } from "@/lib/server/supabaseAdmin";
+
+export const dynamic = "force-dynamic";
+
+export async function GET(req: Request) {
+  try {
+    const auth = await authenticateDevice(req);
+    if (!auth) {
+      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    }
+
+    const supabase = getSupabaseAdmin();
+
+    // Update last_seen_at asynchronously without delaying response
+    supabase
+      .from("devices")
+      .update({ last_seen_at: new Date().toISOString() })
+      .eq("device_id", auth.deviceId)
+      .then(() => {});
+
+    const [
+      { data: subjects, error: subjErr },
+      { data: marks, error: marksErr },
+      { data: profile, error: profErr },
+      { data: extraMarks, error: extraErr },
+    ] = await Promise.all([
+      supabase
+        .from("subjects")
+        .select("code, short_name, full_name, sort_order, trimester")
+        .order("sort_order"),
+      supabase
+        .from("marks")
+        .select(
+          "subject_code, cia1, cia2, class_participation, mcq1, mcq2, mcq3, mcq4, mcq5, cia3, end_sem, updated_at"
+        )
+        .eq("profile_id", auth.profileId),
+      supabase
+        .from("profiles")
+        .select("name, reg_no, recovery_pin_hash, recovery_key_hash")
+        .eq("id", auth.profileId)
+        .single(),
+      supabase
+        .from("extra_marks")
+        .select("type, marks, updated_at")
+        .eq("profile_id", auth.profileId),
+    ]);
+
+    if (subjErr || marksErr || profErr || extraErr) {
+      console.error("Dashboard load error:", {
+        subjErr: subjErr?.message,
+        marksErr: marksErr?.message,
+        profErr: profErr?.message,
+        extraErr: extraErr?.message,
+      });
+      return NextResponse.json({ error: "Failed to load grade data" }, { status: 500 });
+    }
+
+    const res = NextResponse.json({
+      deviceId: auth.deviceId,
+      profileId: auth.profileId,
+      subjects: subjects ?? [],
+      marks: marks ?? [],
+      extraMarks: extraMarks ?? [],
+      profile: {
+        name: profile?.name ?? null,
+        reg_no: profile?.reg_no ?? null,
+        hasRecoveryPin: Boolean(profile?.recovery_pin_hash),
+        hasRecoveryKey: Boolean(profile?.recovery_key_hash),
+      },
+    });
+
+    if (auth.via === "header") {
+      attachSessionCookie(res, auth.deviceId);
+    }
+
+    return res;
+  } catch (err) {
+    console.error("GET /api/dashboard error:", err);
+    return NextResponse.json({ error: "Internal server error" }, { status: 500 });
+  }
+}

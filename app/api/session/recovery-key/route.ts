@@ -1,0 +1,57 @@
+import { NextResponse } from "next/server";
+import { authenticateDevice } from "@/lib/server/auth";
+import { logSecurityEvent } from "@/lib/server/audit";
+import {
+  generateRecoveryKey,
+  getClientIpHash,
+  hmacHex,
+  normalizeRecoveryKey,
+} from "@/lib/server/crypto";
+import { checkRateLimit } from "@/lib/server/rateLimit";
+import { getSupabaseAdmin } from "@/lib/server/supabaseAdmin";
+
+export async function POST(req: Request) {
+  try {
+    const auth = await authenticateDevice(req);
+    if (!auth) {
+      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    }
+
+    const rl = await checkRateLimit(`rec_key:${auth.profileId}`, 5, 3600);
+    if (!rl.allowed) {
+      return NextResponse.json(
+        { error: "Too many recovery key requests. Try again later." },
+        { status: 429, headers: { "Retry-After": String(rl.retryAfterSeconds) } }
+      );
+    }
+
+    const recoveryKey = generateRecoveryKey();
+    const recoveryKeyHash = hmacHex(normalizeRecoveryKey(recoveryKey), "recovery_key");
+
+    const supabase = getSupabaseAdmin();
+    const { error } = await supabase
+      .from("profiles")
+      .update({
+        recovery_key_hash: recoveryKeyHash,
+        updated_at: new Date().toISOString(),
+      })
+      .eq("id", auth.profileId);
+
+    if (error) {
+      console.error("Recovery key generation error:", error.message);
+      return NextResponse.json({ error: "Failed to generate recovery key" }, { status: 500 });
+    }
+
+    await logSecurityEvent({
+      eventType: "recovery_key_generated",
+      profileId: auth.profileId,
+      deviceId: auth.deviceId,
+      ipHash: getClientIpHash(req),
+    });
+
+    return NextResponse.json({ recoveryKey });
+  } catch (err) {
+    console.error("POST /api/session/recovery-key error:", err);
+    return NextResponse.json({ error: "Internal server error" }, { status: 500 });
+  }
+}

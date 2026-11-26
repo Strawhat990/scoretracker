@@ -1,0 +1,103 @@
+import { NextResponse } from "next/server";
+import { attachSessionCookie, authenticateDevice } from "@/lib/server/auth";
+import { logSecurityEvent } from "@/lib/server/audit";
+import { getClientIpHash, hmacHex } from "@/lib/server/crypto";
+import { checkRateLimit } from "@/lib/server/rateLimit";
+import { getSupabaseAdmin } from "@/lib/server/supabaseAdmin";
+import { syncRedeemSchema } from "@/lib/server/validation";
+
+export async function POST(req: Request) {
+  try {
+    const auth = await authenticateDevice(req);
+    if (!auth) {
+      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    }
+
+    const ipHash = getClientIpHash(req);
+    const [ipRl, devRl] = await Promise.all([
+      checkRateLimit(`sync_redeem_ip:${ipHash}`, 5, 900),
+      checkRateLimit(`sync_redeem_dev:${auth.deviceId}`, 5, 900),
+    ]);
+
+    if (!ipRl.allowed || !devRl.allowed) {
+      const retryAfter = Math.max(ipRl.retryAfterSeconds, devRl.retryAfterSeconds);
+      return NextResponse.json(
+        { error: "Too many invalid attempts. Wait 15 minutes before trying again." },
+        { status: 429, headers: { "Retry-After": String(retryAfter) } }
+      );
+    }
+
+    let rawBody: unknown;
+    try {
+      rawBody = await req.json();
+    } catch {
+      return NextResponse.json({ error: "Invalid JSON" }, { status: 400 });
+    }
+
+    const parsed = syncRedeemSchema.safeParse(rawBody);
+    if (!parsed.success) {
+      return NextResponse.json({ error: "Enter a valid 6-digit code" }, { status: 400 });
+    }
+
+    const codeHash = hmacHex(parsed.data.code, "sync_code");
+    const now = new Date().toISOString();
+    const supabase = getSupabaseAdmin();
+
+    // Atomic single-use redemption matching hashed code
+    const { data: redeemed, error: redeemErr } = await supabase
+      .from("sync_codes")
+      .update({ used_at: now })
+      .eq("code_hash", codeHash)
+      .is("used_at", null)
+      .gt("expires_at", now)
+      .select("profile_id")
+      .maybeSingle();
+
+    if (redeemErr) {
+      console.error("Sync redeem error:", redeemErr.message);
+      return NextResponse.json({ error: "Sync failed" }, { status: 500 });
+    }
+
+    if (!redeemed) {
+      await logSecurityEvent({
+        eventType: "sync_code_failed",
+        deviceId: auth.deviceId,
+        ipHash,
+      });
+      return NextResponse.json(
+        { error: "That code is invalid or has expired." },
+        { status: 400 }
+      );
+    }
+
+    const { error: updateErr } = await supabase
+      .from("devices")
+      .update({
+        profile_id: redeemed.profile_id,
+        last_seen_at: now,
+      })
+      .eq("device_id", auth.deviceId);
+
+    if (updateErr) {
+      console.error("Device link error:", updateErr.message);
+      return NextResponse.json({ error: "Failed to link device" }, { status: 500 });
+    }
+
+    await logSecurityEvent({
+      eventType: "sync_code_redeemed",
+      profileId: redeemed.profile_id,
+      deviceId: auth.deviceId,
+      ipHash,
+    });
+
+    const res = NextResponse.json({
+      ok: true,
+      profileId: redeemed.profile_id,
+    });
+    attachSessionCookie(res, auth.deviceId);
+    return res;
+  } catch (err) {
+    console.error("POST /api/sync/redeem error:", err);
+    return NextResponse.json({ error: "Internal server error" }, { status: 500 });
+  }
+}

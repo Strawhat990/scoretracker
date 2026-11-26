@@ -1,0 +1,73 @@
+import { NextResponse } from "next/server";
+import { authenticateDevice } from "@/lib/server/auth";
+import { logSecurityEvent } from "@/lib/server/audit";
+import { getClientIpHash, hashSecretScrypt } from "@/lib/server/crypto";
+import { getSupabaseAdmin } from "@/lib/server/supabaseAdmin";
+import { profileUpdateSchema } from "@/lib/server/validation";
+
+export async function PATCH(req: Request) {
+  try {
+    const auth = await authenticateDevice(req);
+    if (!auth) {
+      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    }
+
+    let rawBody: unknown;
+    try {
+      rawBody = await req.json();
+    } catch {
+      return NextResponse.json({ error: "Invalid JSON" }, { status: 400 });
+    }
+
+    const parsed = profileUpdateSchema.safeParse(rawBody);
+    if (!parsed.success) {
+      return NextResponse.json(
+        { error: "Invalid profile fields", details: parsed.error.flatten().fieldErrors },
+        { status: 400 }
+      );
+    }
+
+    const { name, reg_no, recoveryPin } = parsed.data;
+    const updatePayload: Record<string, unknown> = {
+      updated_at: new Date().toISOString(),
+    };
+
+    if (name !== undefined) {
+      updatePayload.name = name || null;
+    }
+    if (reg_no !== undefined) {
+      updatePayload.reg_no = reg_no || null;
+    }
+    if (recoveryPin !== undefined) {
+      updatePayload.recovery_pin_hash = hashSecretScrypt(recoveryPin);
+    }
+
+    const supabase = getSupabaseAdmin();
+    const { error } = await supabase
+      .from("profiles")
+      .update(updatePayload)
+      .eq("id", auth.profileId);
+
+    if (error) {
+      console.error("Profile update error:", error.message);
+      return NextResponse.json({ error: "Failed to save profile" }, { status: 500 });
+    }
+
+    if (recoveryPin !== undefined) {
+      await logSecurityEvent({
+        eventType: "recovery_pin_set",
+        profileId: auth.profileId,
+        deviceId: auth.deviceId,
+        ipHash: getClientIpHash(req),
+      });
+    }
+
+    return NextResponse.json({
+      ok: true,
+      hasRecoveryPin: recoveryPin !== undefined ? true : undefined,
+    });
+  } catch (err) {
+    console.error("PATCH /api/profile error:", err);
+    return NextResponse.json({ error: "Internal server error" }, { status: 500 });
+  }
+}

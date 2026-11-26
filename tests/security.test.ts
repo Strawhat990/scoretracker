@@ -1,0 +1,354 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  generateRecoveryKey,
+  hashSecretScrypt,
+  hmacHex,
+  normalizeRecoveryKey,
+  sha256Hex,
+  signSessionToken,
+  verifySecretScrypt,
+  verifySessionToken,
+} from "@/lib/server/crypto";
+import {
+  extraMarkPatchSchema,
+  marksPatchSchema,
+  profileUpdateSchema,
+  recoverSchema,
+  syncRedeemSchema,
+} from "@/lib/server/validation";
+
+const TEST_SECRET = "0123456789abcdef0123456789abcdef0123456789abcdef";
+
+describe("cryptographic primitives", () => {
+  it("signs and verifies session tokens and rejects tampering", () => {
+    const deviceId = "550e8400-e29b-41d4-a716-446655440000";
+    const token = signSessionToken(deviceId, TEST_SECRET);
+    const verified = verifySessionToken(token, TEST_SECRET);
+
+    expect(verified?.deviceId).toBe(deviceId);
+
+    const [payload, sig] = token.split(".");
+    const tampered = `${payload}.${sig.slice(0, -1)}${sig.endsWith("a") ? "b" : "a"}`;
+    expect(verifySessionToken(tampered, TEST_SECRET)).toBeNull();
+    expect(verifySessionToken(token, "wrong-secret-0000000000000000000000000000")).toBeNull();
+  });
+
+  it("hashes and verifies recovery PINs with scrypt", () => {
+    const hash = hashSecretScrypt("4829");
+    expect(hash.startsWith("scrypt:")).toBe(true);
+    expect(verifySecretScrypt("4829", hash)).toBe(true);
+    expect(verifySecretScrypt("4828", hash)).toBe(false);
+  });
+
+  it("generates and normalizes valid recovery keys", () => {
+    const key = generateRecoveryKey();
+    expect(key).toMatch(/^MBA-[A-Z0-9]{4}-[A-Z0-9]{4}-[A-Z0-9]{4}-[A-Z0-9]{4}$/);
+    expect(normalizeRecoveryKey(`  ${key.toLowerCase()}  `)).toBe(key);
+  });
+});
+
+describe("zod input validation", () => {
+  it("accepts valid partial marks patches and rejects out-of-range or unknown keys", () => {
+    expect(marksPatchSchema.safeParse({ cia1: 14.5, cia2: null }).success).toBe(true);
+    expect(marksPatchSchema.safeParse({ cia1: 15.1 }).success).toBe(false);
+    expect(marksPatchSchema.safeParse({ end_sem: -1 }).success).toBe(false);
+    expect(marksPatchSchema.safeParse({ end_sem: 31 }).success).toBe(false);
+    // Strict mode blocks forged profile_id injection
+    expect(
+      marksPatchSchema.safeParse({
+        cia1: 10,
+        profile_id: "550e8400-e29b-41d4-a716-446655440000",
+      }).success
+    ).toBe(false);
+  });
+
+  it("validates extra marks, profile PINs, sync codes, and recovery payloads", () => {
+    expect(extraMarkPatchSchema.safeParse({ marks: 45 }).success).toBe(true);
+    expect(extraMarkPatchSchema.safeParse({ marks: 101 }).success).toBe(false);
+
+    expect(profileUpdateSchema.safeParse({ name: "Philip", recoveryPin: "1234" }).success).toBe(true);
+    expect(profileUpdateSchema.safeParse({ recoveryPin: "12" }).success).toBe(false);
+    expect(profileUpdateSchema.safeParse({ recoveryPin: "abcd" }).success).toBe(false);
+
+    expect(syncRedeemSchema.safeParse({ code: "042198" }).success).toBe(true);
+    expect(syncRedeemSchema.safeParse({ code: "12345" }).success).toBe(false);
+
+    expect(recoverSchema.safeParse({ mode: "key", recoveryKey: "MBA-AAAA-BBBB-CCCC-DDDD" }).success).toBe(true);
+    expect(recoverSchema.safeParse({ mode: "pin", regNo: "2410506", pin: "9988" }).success).toBe(true);
+  });
+});
+
+describe("route handler security invariants", () => {
+  beforeEach(() => {
+    vi.resetModules();
+    process.env.NEXT_PUBLIC_SUPABASE_URL = "https://example.supabase.co";
+    process.env.SUPABASE_SERVICE_ROLE_KEY = "test-service-role-key";
+    process.env.SESSION_SIGNING_SECRET = TEST_SECRET;
+  });
+
+  it("upgrades an unclaimed legacy device once and blocks replay claim attempts", async () => {
+    const legacyDeviceId = "11111111-1111-4111-8111-111111111111";
+    const legacyProfileId = "22222222-2222-4222-8222-222222222222";
+    const dbRow: {
+      device_id: string;
+      profile_id: string;
+      secret_hash: string | null;
+      revoked_at: string | null;
+    } = {
+      device_id: legacyDeviceId,
+      profile_id: legacyProfileId,
+      secret_hash: null,
+      revoked_at: null,
+    };
+
+    const mockSupabase = {
+      rpc: vi.fn().mockResolvedValue({
+        data: [{ allowed: true, remaining: 24, retry_after_seconds: 0 }],
+        error: null,
+      }),
+      from: vi.fn((table: string) => {
+        if (table === "devices") {
+          return {
+            select: () => ({
+              eq: (_col: string, val: string) => ({
+                maybeSingle: async () => ({
+                  data: val === dbRow.device_id ? { ...dbRow } : null,
+                  error: null,
+                }),
+              }),
+            }),
+            update: (patch: Record<string, any>) => ({
+              eq: () => ({
+                is: (_col: string, _nullVal: null) => ({
+                  select: () => ({
+                    maybeSingle: async () => {
+                      if (dbRow.secret_hash !== null) {
+                        return { data: null, error: null };
+                      }
+                      dbRow.secret_hash = patch.secret_hash;
+                      return {
+                        data: { device_id: dbRow.device_id, profile_id: dbRow.profile_id },
+                        error: null,
+                      };
+                    },
+                  }),
+                }),
+              }),
+            }),
+          };
+        }
+        if (table === "security_events") {
+          return { insert: vi.fn().mockResolvedValue({ error: null }) };
+        }
+        return {};
+      }),
+    };
+
+    vi.doMock("@/lib/server/supabaseAdmin", () => ({
+      getSupabaseAdmin: () => mockSupabase,
+    }));
+
+    const { POST } = await import("@/app/api/session/init/route");
+
+    // 1. Legitimate legacy phone silently claims its own device
+    const firstReq = new Request("http://localhost/api/session/init", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ legacyDeviceId }),
+    });
+    const firstRes = await POST(firstReq);
+    const firstBody = await firstRes.json();
+
+    expect(firstRes.status).toBe(200);
+    expect(firstBody.status).toBe("upgraded");
+    expect(firstBody.profileId).toBe(legacyProfileId);
+    expect(typeof firstBody.deviceSecret).toBe("string");
+    expect(dbRow.secret_hash).toBe(sha256Hex(firstBody.deviceSecret));
+    expect(firstRes.headers.get("set-cookie")).toContain("mba_device_session=");
+
+    // 2. Outsider replaying the same legacyDeviceId without secret must be rejected
+    const replayReq = new Request("http://localhost/api/session/init", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ legacyDeviceId }),
+    });
+    const replayRes = await POST(replayReq);
+    expect(replayRes.status).toBe(401);
+  });
+
+  it("enforces server-resolved profile ownership on marks upsert (prevents IDOR)", async () => {
+    const deviceA = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+    const profileA = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+    const upsertedRows: any[] = [];
+
+    const mockSupabase = {
+      from: vi.fn((table: string) => {
+        if (table === "devices") {
+          return {
+            select: () => ({
+              eq: () => ({
+                maybeSingle: async () => ({
+                  data: { device_id: deviceA, profile_id: profileA, revoked_at: null },
+                  error: null,
+                }),
+              }),
+            }),
+          };
+        }
+        if (table === "subjects") {
+          return {
+            select: () => ({
+              eq: () => ({
+                maybeSingle: async () => ({ data: { code: "MBA231" }, error: null }),
+              }),
+            }),
+          };
+        }
+        if (table === "marks") {
+          return {
+            select: () => ({
+              eq: () => ({
+                eq: () => ({
+                  maybeSingle: async () => ({ data: null, error: null }),
+                }),
+              }),
+            }),
+            upsert: async (row: any) => {
+              upsertedRows.push(row);
+              return { error: null };
+            },
+          };
+        }
+        return {};
+      }),
+    };
+
+    vi.doMock("@/lib/server/supabaseAdmin", () => ({
+      getSupabaseAdmin: () => mockSupabase,
+    }));
+
+    const { PUT } = await import("@/app/api/marks/[subjectCode]/route");
+    const token = signSessionToken(deviceA, TEST_SECRET);
+
+    // Valid write uses server-derived profileA
+    const okReq = new Request("http://localhost/api/marks/MBA231", {
+      method: "PUT",
+      headers: {
+        "Content-Type": "application/json",
+        cookie: `mba_device_session=${encodeURIComponent(token)}`,
+      },
+      body: JSON.stringify({ cia1: 13 }),
+    });
+    const okRes = await PUT(okReq, { params: { subjectCode: "MBA231" } });
+    expect(okRes.status).toBe(200);
+    expect(upsertedRows).toHaveLength(1);
+    expect(upsertedRows[0].profile_id).toBe(profileA);
+
+    // Unauthenticated write is rejected
+    const unauthReq = new Request("http://localhost/api/marks/MBA231", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ cia1: 13 }),
+    });
+    const unauthRes = await PUT(unauthReq, { params: { subjectCode: "MBA231" } });
+    expect(unauthRes.status).toBe(401);
+  });
+
+  it("rate-limits brute-force attempts on sync code redemption", async () => {
+    const deviceId = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
+    const profileId = "dddddddd-dddd-4ddd-8ddd-dddddddddddd";
+
+    const mockSupabase = {
+      rpc: vi.fn().mockResolvedValue({
+        data: [{ allowed: false, remaining: 0, retry_after_seconds: 840 }],
+        error: null,
+      }),
+      from: vi.fn((table: string) => {
+        if (table === "devices") {
+          return {
+            select: () => ({
+              eq: () => ({
+                maybeSingle: async () => ({
+                  data: { device_id: deviceId, profile_id: profileId, revoked_at: null },
+                  error: null,
+                }),
+              }),
+            }),
+          };
+        }
+        return {};
+      }),
+    };
+
+    vi.doMock("@/lib/server/supabaseAdmin", () => ({
+      getSupabaseAdmin: () => mockSupabase,
+    }));
+
+    const { POST } = await import("@/app/api/sync/redeem/route");
+    const token = signSessionToken(deviceId, TEST_SECRET);
+
+    const req = new Request("http://localhost/api/sync/redeem", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        cookie: `mba_device_session=${encodeURIComponent(token)}`,
+      },
+      body: JSON.stringify({ code: "123456" }),
+    });
+    const res = await POST(req);
+    expect(res.status).toBe(429);
+    expect(res.headers.get("Retry-After")).toBe("840");
+  });
+
+  it("rejects wildcard registration numbers on PIN recovery", async () => {
+    const mockSupabase = {
+      rpc: vi.fn().mockResolvedValue({
+        data: [{ allowed: true, remaining: 4, retry_after_seconds: 0 }],
+        error: null,
+      }),
+      from: vi.fn((table: string) => {
+        if (table === "profiles") {
+          return {
+            select: () => ({
+              not: () => ({
+                ilike: (_col: string, escaped: string) => ({
+                  limit: async () => {
+                    // Verify % is escaped and never matched raw
+                    expect(escaped).toBe("\\%\\%");
+                    return { data: [], error: null };
+                  },
+                }),
+              }),
+            }),
+          };
+        }
+        if (table === "security_events") {
+          return { insert: vi.fn().mockResolvedValue({ error: null }) };
+        }
+        return {};
+      }),
+    };
+
+    vi.doMock("@/lib/server/supabaseAdmin", () => ({
+      getSupabaseAdmin: () => mockSupabase,
+    }));
+
+    const { POST } = await import("@/app/api/recover/route");
+    const req = new Request("http://localhost/api/recover", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ mode: "pin", regNo: "% ", pin: "1234" }),
+    });
+    // regNo trims to "%" which fails min(2) validation (400) or exact match
+    const res = await POST(req);
+    expect(res.status).toBe(400);
+
+    const reqWildcard = new Request("http://localhost/api/recover", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ mode: "pin", regNo: "%%", pin: "1234" }),
+    });
+    const resWildcard = await POST(reqWildcard);
+    expect(resWildcard.status).toBe(401);
+  });
+});

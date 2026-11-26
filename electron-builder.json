@@ -1,0 +1,53 @@
+{
+  "appId": "com.philipsamuelrajan.mba-grade-tracker",
+  "productName": "MBA Grade Tracker",
+  "copyright": "Copyright © 2024-2026 Philip Samuel Rajan A Y",
+
+  "directories": {
+    "output": "dist-installer",
+    "buildResources": "electron/resources"
+  },
+
+  "files": [
+    "dist-electron/**/*",
+    "package.json"
+  ],
+
+  "extraMetadata": {
+    "main": "dist-electron/main.js"
+  },
+
+  "win": {
+    "target": [
+      { "target": "nsis", "arch": ["x64"] }
+    ],
+    "icon": "electron/resources/icon.ico"
+  },
+
+  "nsis": {
+    "oneClick": false,
+    "perMachine": false,
+    "allowToChangeInstallationDirectory": true,
+    "installerIcon": "electron/resources/icon.ico",
+    "uninstallerIcon": "electron/resources/icon.ico",
+    "createDesktopShortcut": true,
+    "createStartMenuShortcut": true,
+    "shortcutName": "MBA Grade Tracker"
+  },
+
+  "mac": {
+    "target": [
+      { "target": "dmg", "arch": ["x64", "arm64"] }
+    ],
+    "icon": "electron/resources/icon.icns",
+    "category": "public.app-category.education"
+  },
+
+  "linux": {
+    "target": ["AppImage"],
+    "icon": "electron/resources/icon.png",
+    "category": "Education"
+  },
+
+  "publish": null
+}

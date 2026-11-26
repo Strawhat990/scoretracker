@@ -2,139 +2,85 @@
 
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import { supabase } from "@/lib/supabase";
+import {
+  DEVICE_ID_KEY,
+  DEVICE_SECRET_KEY,
+  RECOVERY_DONE_KEY,
+  apiFetch,
+  recoverAccount,
+} from "@/lib/device";
 
-function getOrCreateDeviceId(): string {
-  const existing = localStorage.getItem("mba-tracker:device-id");
-  if (existing) return existing;
-  const id =
-    typeof crypto !== "undefined" && "randomUUID" in crypto
-      ? crypto.randomUUID()
-      : "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g, (c) => {
-          const r = (Math.random() * 16) | 0;
-          return (c === "x" ? r : (r & 0x3) | 0x8).toString(16);
-        });
-  localStorage.setItem("mba-tracker:device-id", id);
-  return id;
-}
-
-const DEVICE_ID_KEY = "mba-tracker:device-id";
-const PROFILE_ID_KEY = "mba-tracker:profile-id";
-const RECOVERY_DONE_KEY = "mba-tracker:recovery-done";
-
-interface ProfileResult {
-  id: string;
-  name: string | null;
-  reg_no: string | null;
-}
-
-type Step = "checking" | "search" | "results" | "confirm" | "success";
+type Step = "checking" | "form" | "success";
+type Mode = "pin" | "key";
 
 export default function RecoverPage() {
   const router = useRouter();
 
   const [step, setStep] = useState<Step>("checking");
   const [forceShow, setForceShow] = useState(false);
-  const [query, setQuery] = useState("");
-  const [results, setResults] = useState<ProfileResult[]>([]);
-  const [selected, setSelected] = useState<ProfileResult | null>(null);
-  const [deviceId, setDeviceId] = useState<string>("");
+  const [mode, setMode] = useState<Mode>("pin");
+  const [regNo, setRegNo] = useState("");
+  const [pin, setPin] = useState("");
+  const [recoveryKey, setRecoveryKey] = useState("");
+  const [restoredName, setRestoredName] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     (async () => {
-      // Ensure device ID exists (generate if first visit)
-      const id = getOrCreateDeviceId();
-      setDeviceId(id);
-
-      // ?force=true in URL skips all checks — lets you re-run recovery anytime
       const isForced = new URLSearchParams(window.location.search).get("force") === "true";
       setForceShow(isForced);
       if (isForced) {
-        setStep("search");
+        setStep("form");
         return;
       }
 
-      // Fast path: recovery flag already set
       if (localStorage.getItem(RECOVERY_DONE_KEY) === "true") {
         router.replace("/");
         return;
       }
 
-      // Slow path: check if current profile already has marks in DB
-      const profileId = localStorage.getItem(PROFILE_ID_KEY);
-      if (profileId) {
-        const { count } = await supabase
-          .from("marks")
-          .select("*", { count: "exact", head: true })
-          .eq("profile_id", profileId);
-
-        if (count && count > 0) {
-          // Has real data — set flag for future fast-path and redirect
-          localStorage.setItem(RECOVERY_DONE_KEY, "true");
-          router.replace("/");
-          return;
+      // If this device already has saved marks, fast-redirect home
+      const hasLocalDevice = Boolean(localStorage.getItem(DEVICE_ID_KEY));
+      if (hasLocalDevice && localStorage.getItem(DEVICE_SECRET_KEY)) {
+        try {
+          const res = await apiFetch("/api/dashboard", { method: "GET" });
+          if (res.ok) {
+            const data = await res.json();
+            if (Array.isArray(data.marks) && data.marks.length > 0) {
+              localStorage.setItem(RECOVERY_DONE_KEY, "true");
+              router.replace("/");
+              return;
+            }
+          }
+        } catch {
+          // Stay on recovery form if check fails
         }
       }
 
-      setStep("search");
+      setStep("form");
     })();
   }, [router]);
 
-  async function handleSearch(e: React.FormEvent) {
+  async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
-    if (!query.trim()) return;
     setError(null);
     setLoading(true);
     try {
-      const q = query.trim();
-      const { data, error: err } = await supabase
-        .from("profiles")
-        .select("id, name, reg_no")
-        .or(`name.ilike.%${q}%,reg_no.ilike.%${q}%`)
-        .limit(10);
+      const result =
+        mode === "key"
+          ? await recoverAccount({ mode: "key", recoveryKey })
+          : await recoverAccount({ mode: "pin", regNo, pin });
 
-      if (err) throw err;
-      if (!data || data.length === 0) {
-        setError("No profiles found. Try your name or registration number exactly as you entered it.");
-        setResults([]);
-      } else {
-        setResults(data as ProfileResult[]);
-        setStep("results");
-      }
-    } catch (err: any) {
-      setError(err.message ?? "Search failed. Try again.");
-    } finally {
-      setLoading(false);
-    }
-  }
-
-  async function handleConfirm() {
-    if (!selected || !deviceId) {
-      setError("Device ID missing. Please refresh and try again.");
-      return;
-    }
-    setLoading(true);
-    setError(null);
-    try {
-      const { error: err } = await supabase.from("devices").upsert({
-        device_id: deviceId,
-        profile_id: selected.id,
-        last_seen_at: new Date().toISOString(),
-      });
-      if (err) throw err;
-      localStorage.setItem(PROFILE_ID_KEY, selected.id);
-      localStorage.setItem(RECOVERY_DONE_KEY, "true");
+      setRestoredName(result.profileName);
       setStep("success");
     } catch (err: any) {
-      setError(err.message ?? "Failed to relink device. Try again.");
+      setError(err.message ?? "Invalid recovery credentials.");
     } finally {
       setLoading(false);
     }
   }
 
-  // Loading / redirect in progress
   if (step === "checking") {
     return (
       <main className="mx-auto flex min-h-screen max-w-lg flex-col items-center justify-center px-4">
@@ -148,7 +94,6 @@ export default function RecoverPage() {
 
   return (
     <main className="mx-auto flex min-h-screen max-w-lg flex-col items-center justify-center px-4">
-      {/* Header */}
       <div className="mb-8 text-center">
         <p className="font-mono text-xs uppercase tracking-widest text-white/40 mb-2">
           MBA · Grade Tracker
@@ -157,7 +102,7 @@ export default function RecoverPage() {
           Recover Your Data
         </h1>
         <p className="mt-2 text-sm text-white/50 max-w-sm mx-auto">
-          Enter your name or registration number to reconnect this device to your existing marks.
+          Verify ownership with your Registration No. + Recovery PIN or your Backup Recovery Key.
         </p>
         {forceShow && (
           <p className="mt-2 font-mono text-[10px] text-amber-400/60 uppercase tracking-widest">
@@ -167,115 +112,99 @@ export default function RecoverPage() {
       </div>
 
       <div className="w-full rounded-2xl border border-white/10 bg-white/[0.04] p-6 backdrop-blur-xl shadow-2xl">
-
-        {/* Step: Search */}
-        {(step === "search" || step === "results") && (
+        {step === "form" && (
           <>
-            <form onSubmit={handleSearch} className="flex flex-col gap-3">
-              <label className="font-mono text-[11px] uppercase tracking-widest text-white/40">
-                Name or Reg No
-              </label>
-              <input
-                type="text"
-                value={query}
-                onChange={(e) => {
-                  setQuery(e.target.value);
-                  setStep("search");
-                  setResults([]);
-                  setError(null);
-                }}
-                placeholder="e.g. Philip or 2410506"
-                className="glass-input text-left px-4"
-                style={{ textAlign: "left" }}
-                autoFocus
-              />
+            <div className="mb-5 flex rounded-[10px] bg-white/5 p-1">
+              <button
+                type="button"
+                onClick={() => { setMode("pin"); setError(null); }}
+                className={`flex-1 rounded-lg py-1.5 text-sm font-medium transition-colors ${
+                  mode === "pin" ? "bg-white/15 text-white" : "text-white/45"
+                }`}
+              >
+                Reg No + PIN
+              </button>
+              <button
+                type="button"
+                onClick={() => { setMode("key"); setError(null); }}
+                className={`flex-1 rounded-lg py-1.5 text-sm font-medium transition-colors ${
+                  mode === "key" ? "bg-white/15 text-white" : "text-white/45"
+                }`}
+              >
+                Recovery Key
+              </button>
+            </div>
+
+            <form onSubmit={handleSubmit} className="flex flex-col gap-3">
+              {mode === "pin" ? (
+                <>
+                  <label className="block">
+                    <span className="mb-1 block font-mono text-[11px] uppercase tracking-widest text-white/40">
+                      Registration No
+                    </span>
+                    <input
+                      type="text"
+                      value={regNo}
+                      onChange={(e) => { setRegNo(e.target.value); setError(null); }}
+                      placeholder="e.g. 2410506"
+                      className="glass-input text-left px-4"
+                      style={{ textAlign: "left" }}
+                      autoFocus
+                    />
+                  </label>
+                  <label className="block">
+                    <span className="mb-1 block font-mono text-[11px] uppercase tracking-widest text-white/40">
+                      Recovery PIN
+                    </span>
+                    <input
+                      type="password"
+                      inputMode="numeric"
+                      maxLength={6}
+                      value={pin}
+                      onChange={(e) => { setPin(e.target.value.replace(/\D/g, "")); setError(null); }}
+                      placeholder="4–6 digit PIN"
+                      className="glass-input text-left px-4 tracking-widest"
+                      style={{ textAlign: "left" }}
+                    />
+                  </label>
+                </>
+              ) : (
+                <label className="block">
+                  <span className="mb-1 block font-mono text-[11px] uppercase tracking-widest text-white/40">
+                    Backup Recovery Key
+                  </span>
+                  <input
+                    type="text"
+                    value={recoveryKey}
+                    onChange={(e) => { setRecoveryKey(e.target.value); setError(null); }}
+                    placeholder="MBA-XXXX-XXXX-XXXX-XXXX"
+                    className="glass-input text-left px-4 font-mono uppercase"
+                    style={{ textAlign: "left" }}
+                    autoFocus
+                  />
+                </label>
+              )}
+
               <button
                 type="submit"
-                disabled={loading || !query.trim()}
-                className="mt-1 rounded-full bg-sky-500/20 border border-sky-400/30 px-5 py-2.5 text-sm font-semibold text-sky-300 transition-all hover:bg-sky-500/30 hover:text-sky-200 disabled:opacity-40 disabled:cursor-not-allowed"
+                disabled={
+                  loading ||
+                  (mode === "key"
+                    ? recoveryKey.trim().length < 10
+                    : !regNo.trim() || !/^\d{4,6}$/.test(pin))
+                }
+                className="mt-2 rounded-full bg-emerald-500/20 border border-emerald-400/30 px-5 py-2.5 text-sm font-semibold text-emerald-300 transition-all hover:bg-emerald-500/30 hover:text-emerald-200 disabled:opacity-40 disabled:cursor-not-allowed"
               >
-                {loading ? "Searching…" : "Search"}
+                {loading ? "Verifying…" : "Restore my data"}
               </button>
             </form>
 
             {error && (
               <p className="mt-4 text-sm text-rose-400/80 text-center">{error}</p>
             )}
-
-            {/* Results list */}
-            {results.length > 0 && (
-              <div className="mt-5">
-                <p className="font-mono text-[10px] uppercase tracking-widest text-white/30 mb-3">
-                  {results.length} profile{results.length > 1 ? "s" : ""} found — pick yours
-                </p>
-                <div className="flex flex-col gap-2">
-                  {results.map((p) => (
-                    <button
-                      key={p.id}
-                      onClick={() => { setSelected(p); setStep("confirm"); }}
-                      className="flex items-center justify-between rounded-xl border border-white/10 bg-white/[0.04] px-4 py-3 text-left transition-all hover:border-sky-400/40 hover:bg-white/[0.07]"
-                    >
-                      <div>
-                        <p className="font-medium text-white text-sm">
-                          {p.name || <span className="text-white/30 italic">No name set</span>}
-                        </p>
-                        <p className="font-mono text-[11px] text-white/40 mt-0.5">
-                          {p.reg_no || "No reg no"}
-                        </p>
-                      </div>
-                      <svg className="h-4 w-4 text-white/30" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-                        <path strokeLinecap="round" strokeLinejoin="round" d="M9 5l7 7-7 7" />
-                      </svg>
-                    </button>
-                  ))}
-                </div>
-              </div>
-            )}
           </>
         )}
 
-        {/* Step: Confirm */}
-        {step === "confirm" && selected && (
-          <div className="flex flex-col gap-5">
-            <div className="rounded-xl border border-white/10 bg-white/[0.04] px-4 py-4 text-center">
-              <p className="font-mono text-[10px] uppercase tracking-widest text-white/30 mb-2">
-                Confirm your profile
-              </p>
-              <p className="text-lg font-bold text-white">
-                {selected.name || "—"}
-              </p>
-              <p className="font-mono text-sm text-white/50 mt-1">
-                {selected.reg_no || "No reg no"}
-              </p>
-            </div>
-
-            <p className="text-xs text-white/40 text-center">
-              This will link your current device to the above profile and restore all your marks.
-            </p>
-
-            {error && (
-              <p className="text-sm text-rose-400/80 text-center">{error}</p>
-            )}
-
-            <div className="flex gap-3">
-              <button
-                onClick={() => { setStep("results"); setSelected(null); setError(null); }}
-                className="flex-1 rounded-full border border-white/15 bg-white/[0.06] px-4 py-2.5 text-sm font-medium text-white/60 transition-all hover:bg-white/10 hover:text-white"
-              >
-                Back
-              </button>
-              <button
-                onClick={handleConfirm}
-                disabled={loading}
-                className="flex-1 rounded-full bg-emerald-500/20 border border-emerald-400/30 px-4 py-2.5 text-sm font-semibold text-emerald-300 transition-all hover:bg-emerald-500/30 hover:text-emerald-200 disabled:opacity-40"
-              >
-                {loading ? "Linking…" : "Yes, restore my data"}
-              </button>
-            </div>
-          </div>
-        )}
-
-        {/* Step: Success */}
         {step === "success" && (
           <div className="flex flex-col items-center gap-5 py-4 text-center">
             <div className="flex h-14 w-14 items-center justify-center rounded-full border border-emerald-400/30 bg-emerald-500/10">
@@ -286,7 +215,7 @@ export default function RecoverPage() {
             <div>
               <p className="font-serif text-lg font-bold text-white">Data Restored!</p>
               <p className="mt-1 text-sm text-white/50">
-                Device linked to <span className="text-white font-medium">{selected?.name}</span>. Your marks are back.
+                Device linked{restoredName ? <> to <span className="text-white font-medium">{restoredName}</span></> : ""}. Your marks are back.
               </p>
             </div>
             <button
@@ -299,9 +228,8 @@ export default function RecoverPage() {
         )}
       </div>
 
-      {/* Footer note */}
       <p className="mt-6 text-center text-[11px] text-white/25 font-mono">
-        Can't find your profile? Contact Philip Samuel Rajan A Y
+        No Recovery PIN or Key set? Contact Philip Samuel Rajan A Y
       </p>
     </main>
   );

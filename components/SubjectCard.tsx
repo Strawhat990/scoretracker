@@ -10,6 +10,7 @@ interface SubjectCardProps {
   subject: Subject;
   marks: Partial<Marks>;
   onChange: (field: keyof Marks, value: number | null) => void;
+  onBatchChange?: (patch: Partial<Marks>) => void;
   defaultOpen?: boolean;
   index?: number;
 }
@@ -25,7 +26,7 @@ const FIELDS: {
   { key: "cia3", label: "CIA 3", max: MAX.cia3 },
 ];
 
-function SubjectCard({ subject, marks, onChange, defaultOpen, index = 0 }: SubjectCardProps) {
+function SubjectCard({ subject, marks, onChange, onBatchChange, defaultOpen, index = 0 }: SubjectCardProps) {
   const [open, setOpen] = useState(!!defaultOpen);
   const grade = computeGrade(marks, subject.code);
   const color = getSubjectColor(subject.code);
@@ -127,8 +128,6 @@ function SubjectCard({ subject, marks, onChange, defaultOpen, index = 0 }: Subje
                               value={marks[mcqKey] ?? ""}
                               onChange={(e) => {
                                 const val = clampInput(e.target.value, 15);
-                                onChange(mcqKey, val);
-                                
                                 const currentMarks = { ...marks, [mcqKey]: val };
                                 let total = 0;
                                 let anyAnswered = false;
@@ -139,7 +138,16 @@ function SubjectCard({ subject, marks, onChange, defaultOpen, index = 0 }: Subje
                                     anyAnswered = true;
                                   }
                                 }
-                                onChange("class_participation", anyAnswered ? total : null);
+                                const cpVal = anyAnswered ? Number(total.toFixed(1)) : null;
+                                if (onBatchChange) {
+                                  onBatchChange({
+                                    [mcqKey]: val,
+                                    class_participation: cpVal,
+                                  });
+                                } else {
+                                  onChange(mcqKey, val);
+                                  onChange("class_participation", cpVal);
+                                }
                               }}
                               onFocus={(e) => e.target.select()}
                               min={0}

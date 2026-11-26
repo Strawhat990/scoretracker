@@ -1,0 +1,52 @@
+import "server-only";
+import { getSupabaseAdmin } from "./supabaseAdmin";
+
+export interface RateLimitResult {
+  allowed: boolean;
+  remaining: number;
+  retryAfterSeconds: number;
+}
+
+/**
+ * Enforces an atomic fixed-window rate limit backed by PostgreSQL.
+ * Fails closed on sensitive endpoints when failClosed = true.
+ */
+export async function checkRateLimit(
+  key: string,
+  max: number,
+  windowSeconds: number,
+  failClosed = true
+): Promise<RateLimitResult> {
+  try {
+    const supabase = getSupabaseAdmin();
+    const { data, error } = await supabase.rpc("consume_rate_limit", {
+      p_key: key,
+      p_max: max,
+      p_window_seconds: windowSeconds,
+    });
+
+    if (error || !data || !Array.isArray(data) || data.length === 0) {
+      console.error("Rate limit RPC failed:", error?.message ?? "empty response");
+      return failClosed
+        ? { allowed: false, remaining: 0, retryAfterSeconds: 60 }
+        : { allowed: true, remaining: 1, retryAfterSeconds: 0 };
+    }
+
+    const row = data[0] as {
+      allowed: boolean;
+      remaining: number;
+      retry_after_seconds: number;
+    };
+
+    return {
+      allowed: Boolean(row.allowed),
+      remaining: Number(row.remaining ?? 0),
+      retryAfterSeconds: Number(row.retry_after_seconds ?? 0),
+    };
+  } catch (err) {
+    console.error("Rate limit error:", err);
+    return failClosed
+      ? { allowed: false, remaining: 0, retryAfterSeconds: 60 }
+      : { allowed: true, remaining: 1, retryAfterSeconds: 0 };
+  }
+}
