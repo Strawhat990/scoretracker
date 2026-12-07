@@ -4,9 +4,8 @@ import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
   DEVICE_ID_KEY,
-  DEVICE_SECRET_KEY,
   RECOVERY_DONE_KEY,
-  apiFetch,
+  loadDashboard,
   recoverAccount,
 } from "@/lib/device";
 
@@ -40,18 +39,15 @@ export default function RecoverPage() {
         return;
       }
 
-      // If this device already has saved marks, fast-redirect home
+      // If this device already has saved marks (including legacy devices awaiting silent claim), fast-redirect home
       const hasLocalDevice = Boolean(localStorage.getItem(DEVICE_ID_KEY));
-      if (hasLocalDevice && localStorage.getItem(DEVICE_SECRET_KEY)) {
+      if (hasLocalDevice) {
         try {
-          const res = await apiFetch("/api/dashboard", { method: "GET" });
-          if (res.ok) {
-            const data = await res.json();
-            if (Array.isArray(data.marks) && data.marks.length > 0) {
-              localStorage.setItem(RECOVERY_DONE_KEY, "true");
-              router.replace("/");
-              return;
-            }
+          const data = await loadDashboard();
+          if (Array.isArray(data.marks) && data.marks.length > 0) {
+            localStorage.setItem(RECOVERY_DONE_KEY, "true");
+            router.replace("/");
+            return;
           }
         } catch {
           // Stay on recovery form if check fails

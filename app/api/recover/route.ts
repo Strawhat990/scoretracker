@@ -118,12 +118,20 @@ export async function POST(req: Request) {
 
     if (existingAuth) {
       targetDeviceId = existingAuth.deviceId;
+      const hasBackupHeader = Boolean(req.headers.get("x-device-secret")?.trim());
+      const updateFields: Record<string, string> = {
+        profile_id: matchedProfileId,
+        last_seen_at: now,
+      };
+      if (!hasBackupHeader) {
+        issuedSecret = generateDeviceSecret();
+        updateFields.secret_hash = sha256Hex(issuedSecret);
+        updateFields.claimed_at = now;
+      }
+
       const { error: updErr } = await supabase
         .from("devices")
-        .update({
-          profile_id: matchedProfileId,
-          last_seen_at: now,
-        })
+        .update(updateFields)
         .eq("device_id", targetDeviceId);
 
       if (updErr) {

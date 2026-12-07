@@ -351,4 +351,181 @@ describe("route handler security invariants", () => {
     const resWildcard = await POST(reqWildcard);
     expect(resWildcard.status).toBe(401);
   });
+
+  it("fails closed on marks read error instead of overwriting existing columns with null", async () => {
+    const deviceId = "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee";
+    const profileId = "ffffffff-ffff-4fff-8fff-ffffffffffff";
+    const upsertSpy = vi.fn();
+
+    const mockSupabase = {
+      from: vi.fn((table: string) => {
+        if (table === "devices") {
+          return {
+            select: () => ({
+              eq: () => ({
+                maybeSingle: async () => ({
+                  data: { device_id: deviceId, profile_id: profileId, revoked_at: null },
+                  error: null,
+                }),
+              }),
+            }),
+          };
+        }
+        if (table === "subjects") {
+          return {
+            select: () => ({
+              eq: () => ({
+                maybeSingle: async () => ({ data: { code: "MBA231" }, error: null }),
+              }),
+            }),
+          };
+        }
+        if (table === "marks") {
+          return {
+            select: () => ({
+              eq: () => ({
+                eq: () => ({
+                  maybeSingle: async () => ({
+                    data: null,
+                    error: { message: "transient db timeout" },
+                  }),
+                }),
+              }),
+            }),
+            upsert: upsertSpy,
+          };
+        }
+        return {};
+      }),
+    };
+
+    vi.doMock("@/lib/server/supabaseAdmin", () => ({
+      getSupabaseAdmin: () => mockSupabase,
+    }));
+
+    const { PUT } = await import("@/app/api/marks/[subjectCode]/route");
+    const token = signSessionToken(deviceId, TEST_SECRET);
+    const req = new Request("http://localhost/api/marks/MBA231", {
+      method: "PUT",
+      headers: {
+        "Content-Type": "application/json",
+        cookie: `mba_device_session=${encodeURIComponent(token)}`,
+      },
+      body: JSON.stringify({ cia1: 14 }),
+    });
+
+    const res = await PUT(req, { params: { subjectCode: "MBA231" } });
+    expect(res.status).toBe(500);
+    expect(upsertSpy).not.toHaveBeenCalled();
+  });
+});
+
+describe("client session and draft hygiene", () => {
+  function createMockStorage(initial: Record<string, string> = {}) {
+    const store = new Map<string, string>(Object.entries(initial));
+    return {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => {
+        store.set(k, String(v));
+      },
+      removeItem: (k: string) => {
+        store.delete(k);
+      },
+      clear: () => store.clear(),
+    };
+  }
+
+  it("clears pending mark drafts when redeeming a sync code or recovering an account", async () => {
+    const storage = createMockStorage({
+      "mba-tracker:device-id": "11111111-1111-4111-8111-111111111111",
+      "mba-tracker:device-secret": "secret-token-value-123456",
+      "mba-tracker:pending-marks": '{"MBA131":{"cia1":10}}',
+      "mba-tracker:pending-extra": '{"mentoring":40}',
+    });
+
+    vi.stubGlobal("window", {});
+    vi.stubGlobal("localStorage", storage);
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        if (url === "/api/sync/redeem") {
+          return new Response(
+            JSON.stringify({ ok: true, profileId: "33333333-3333-4333-8333-333333333333" }),
+            { status: 200 }
+          );
+        }
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            deviceId: "44444444-4444-4444-8444-444444444444",
+            profileId: "55555555-5555-4555-8555-555555555555",
+            deviceSecret: "new-secret-value-123456",
+            profileName: "Alex",
+          }),
+          { status: 200 }
+        );
+      })
+    );
+
+    try {
+      const { redeemSyncCode, recoverAccount, PENDING_MARKS_KEY, PENDING_EXTRA_KEY } =
+        await import("@/lib/device");
+
+      await redeemSyncCode("123456");
+      expect(storage.getItem(PENDING_MARKS_KEY)).toBeNull();
+      expect(storage.getItem(PENDING_EXTRA_KEY)).toBeNull();
+
+      storage.setItem(PENDING_MARKS_KEY, '{"MBA231":{"cia2":20}}');
+      storage.setItem(PENDING_EXTRA_KEY, '{"aim":80}');
+
+      await recoverAccount({ mode: "key", recoveryKey: "MBA-AAAA-BBBB-CCCC-DDDD" });
+      expect(storage.getItem(PENDING_MARKS_KEY)).toBeNull();
+      expect(storage.getItem(PENDING_EXTRA_KEY)).toBeNull();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("retries 409 concurrent legacy upgrade race using updated deviceSecret", async () => {
+    const storage = createMockStorage({
+      "mba-tracker:device-id": "11111111-1111-4111-8111-111111111111",
+    });
+    let callCount = 0;
+
+    vi.stubGlobal("window", {});
+    vi.stubGlobal("localStorage", storage);
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (_url: string, init?: RequestInit) => {
+        callCount++;
+        if (callCount === 1) {
+          // Simulate another tab finishing the upgrade while this request was in flight
+          storage.setItem("mba-tracker:device-secret", "tab1-secret-value-123456");
+          return new Response(JSON.stringify({ error: "Concurrent upgrade conflict" }), {
+            status: 409,
+          });
+        }
+        const body = JSON.parse(String(init?.body ?? "{}"));
+        expect(body.deviceSecret).toBe("tab1-secret-value-123456");
+        return new Response(
+          JSON.stringify({
+            deviceId: "11111111-1111-4111-8111-111111111111",
+            profileId: "22222222-2222-4222-8222-222222222222",
+            status: "restored",
+          }),
+          { status: 200 }
+        );
+      })
+    );
+
+    try {
+      const { ensureSession } = await import("@/lib/device");
+      const session = await ensureSession();
+      expect(session.deviceId).toBe("11111111-1111-4111-8111-111111111111");
+      expect(session.profileId).toBe("22222222-2222-4222-8222-222222222222");
+      expect(callCount).toBe(2);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
 });

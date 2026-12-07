@@ -41,12 +41,15 @@ export async function PUT(
     const supabase = getSupabaseAdmin();
     const now = new Date().toISOString();
 
-    const { error } = await supabase.from("extra_marks").upsert({
-      profile_id: auth.profileId,
-      type,
-      marks: parsed.data.marks,
-      updated_at: now,
-    });
+    const { error } = await supabase.from("extra_marks").upsert(
+      {
+        profile_id: auth.profileId,
+        type,
+        marks: parsed.data.marks,
+        updated_at: now,
+      },
+      { onConflict: "profile_id,type" }
+    );
 
     if (error) {
       console.error("Extra marks upsert error:", error.message);

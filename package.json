@@ -8,7 +8,7 @@
     "start": "next start",
     "lint": "next lint",
     "test": "vitest run",
-    "electron:compile": "tsc --project electron/tsconfig.json",
+    "electron:compile": "tsc --project electron/tsconfig.json && node -e \"require('fs').copyFileSync('electron/offline.html','dist-electron/offline.html')\"",
     "electron:dev": "npm run electron:compile && electron dist-electron/main.js",
     "electron:build": "npm run electron:compile && electron-builder --config electron-builder.json",
     "electron:build:win": "npm run electron:compile && electron-builder --win --config electron-builder.json"
@@ -34,5 +34,7 @@
     "typescript": "^5.9.3",
     "vitest": "^3.2.7"
   },
-  "main": "dist-electron/main.js"
+  "main": "dist-electron/main.js",
+  "description": "MBA Grade Tracker — track CIA and end-sem marks across trimesters",
+  "author": "Philip Samuel Rajan A Y"
 }

@@ -36,11 +36,13 @@ function useCountUp(target: number, duration = 600) {
 
 const TRIMESTER_KEY = "mba-tracker:trimester";
 const SUBJECTS_CACHE_KEY = "mba-tracker:subjects-cache";
-const PENDING_MARKS_KEY = "mba-tracker:pending-marks";
-const PENDING_EXTRA_KEY = "mba-tracker:pending-extra";
 const SUBJECTS_CACHE_TTL = 86400000; // 24h
 
 import {
+  PENDING_EXTRA_KEY,
+  PENDING_MARKS_KEY,
+  PIN_NUDGE_DISMISSED_KEY,
+  clearLocalSession,
   loadDashboard,
   saveExtraMark,
   saveSubjectMarks,
@@ -106,11 +108,18 @@ export default function DashboardPage() {
   const [profileRegNo, setProfileRegNo] = useState<string | null>(null);
   const [hasRecoveryPin, setHasRecoveryPin] = useState(false);
   const [hasRecoveryKey, setHasRecoveryKey] = useState(false);
+  const [pinNudgeDismissed, setPinNudgeDismissed] = useState<boolean>(() => {
+    if (typeof window !== "undefined") {
+      return localStorage.getItem(PIN_NUDGE_DISMISSED_KEY) === "true";
+    }
+    return false;
+  });
   const [saveState, setSaveState] = useState<"idle" | "saving" | "saved" | "error">("idle");
   const [trimester, setTrimester] = useState<number>(() => {
     if (typeof window !== "undefined") {
       const saved = localStorage.getItem(TRIMESTER_KEY);
-      return saved ? Number(saved) : 1;
+      const parsed = saved ? Number(saved) : 1;
+      return Number.isInteger(parsed) && parsed >= 1 ? parsed : 1;
     }
     return 1;
   });
@@ -357,6 +366,25 @@ export default function DashboardPage() {
     return sum / totals.length;
   }, [subjects, marks]);
 
+  const hasAnySavedMarks = useMemo(
+    () =>
+      Object.values(marks).some(
+        (m) =>
+          m.cia1 != null ||
+          m.cia2 != null ||
+          m.class_participation != null ||
+          m.cia3 != null ||
+          m.end_sem != null
+      ),
+    [marks]
+  );
+
+  const showPinNudge =
+    !hasRecoveryPin &&
+    !hasRecoveryKey &&
+    !pinNudgeDismissed &&
+    (Boolean(profileName || profileRegNo) || hasAnySavedMarks);
+
   // Count-up for sidebar hero number (delight — renders only on desktop lg+)
   const overallDisplay = useCountUp(overall);
 
@@ -381,12 +409,32 @@ export default function DashboardPage() {
     return (
       <main className="mx-auto flex min-h-screen max-w-md flex-col items-center justify-center px-4 text-center">
         <p className="font-mono text-sm text-rose-400">{loadError}</p>
-        <button
-          onClick={() => window.location.reload()}
-          className="mt-4 rounded-full border border-white/15 bg-white/[0.06] px-5 py-2 text-sm text-white/80 hover:bg-white/10"
-        >
-          Retry
-        </button>
+        <p className="mt-2 text-xs text-white/45">
+          If this device session expired or mismatched, recover your existing profile or start a fresh session.
+        </p>
+        <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">
+          <button
+            onClick={() => window.location.reload()}
+            className="rounded-full border border-white/15 bg-white/[0.06] px-5 py-2 text-sm text-white/80 hover:bg-white/10"
+          >
+            Retry
+          </button>
+          <a
+            href="/recover"
+            className="rounded-full border border-sky-400/30 bg-sky-500/15 px-5 py-2 text-sm text-sky-300 hover:bg-sky-500/25"
+          >
+            Recover Account
+          </a>
+          <button
+            onClick={() => {
+              clearLocalSession();
+              window.location.reload();
+            }}
+            className="rounded-full border border-white/10 bg-white/[0.03] px-4 py-2 text-xs text-white/55 hover:bg-white/10 hover:text-white/80"
+          >
+            Reset Browser Session
+          </button>
+        </div>
       </main>
     );
   }
@@ -512,6 +560,36 @@ export default function DashboardPage() {
 
       {/* Ruled divider under header, like the top rule of a mark sheet */}
       <div className="ledger-rule mb-6" />
+
+      {showPinNudge && (
+        <div className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-sky-400/20 bg-sky-500/[0.07] px-4 py-3">
+          <div className="min-w-0 flex-1">
+            <p className="text-xs font-medium text-sky-200">
+              Protect your marks against browser data clears
+            </p>
+            <p className="text-[11px] text-white/50">
+              Set a 4–6 digit Recovery PIN so you can restore your grades on any device.
+            </p>
+          </div>
+          <div className="flex shrink-0 items-center gap-2">
+            <button
+              onClick={() => setProfileModalOpen(true)}
+              className="rounded-full border border-sky-400/30 bg-sky-500/20 px-3 py-1.5 font-mono text-[11px] font-semibold text-sky-200 hover:bg-sky-500/30"
+            >
+              Set PIN
+            </button>
+            <button
+              onClick={() => {
+                localStorage.setItem(PIN_NUDGE_DISMISSED_KEY, "true");
+                setPinNudgeDismissed(true);
+              }}
+              className="rounded-full px-2.5 py-1.5 font-mono text-[11px] text-white/40 hover:bg-white/5 hover:text-white/70"
+            >
+              Dismiss
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Subject cards */}
       <div className="space-y-3">

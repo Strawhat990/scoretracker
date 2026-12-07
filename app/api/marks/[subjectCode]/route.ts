@@ -40,22 +40,32 @@ export async function PUT(
 
     const supabase = getSupabaseAdmin();
 
-    const { data: subject } = await supabase
+    const { data: subject, error: subjErr } = await supabase
       .from("subjects")
       .select("code")
       .eq("code", subjectCode)
       .maybeSingle();
 
+    if (subjErr) {
+      console.error("Subject lookup error:", subjErr.message);
+      return NextResponse.json({ error: "Failed to verify subject" }, { status: 500 });
+    }
+
     if (!subject) {
       return NextResponse.json({ error: "Unknown subject" }, { status: 404 });
     }
 
-    const { data: existing } = await supabase
+    const { data: existing, error: existingErr } = await supabase
       .from("marks")
       .select("cia1, cia2, class_participation, mcq1, mcq2, mcq3, mcq4, mcq5, cia3, end_sem")
       .eq("profile_id", auth.profileId)
       .eq("subject_code", subjectCode)
       .maybeSingle();
+
+    if (existingErr) {
+      console.error("Marks read error:", existingErr.message);
+      return NextResponse.json({ error: "Failed to load existing marks" }, { status: 500 });
+    }
 
     const now = new Date().toISOString();
     const merged = {
@@ -77,7 +87,9 @@ export async function PUT(
       updated_at: now,
     };
 
-    const { error: upsertErr } = await supabase.from("marks").upsert(merged);
+    const { error: upsertErr } = await supabase
+      .from("marks")
+      .upsert(merged, { onConflict: "profile_id,subject_code" });
     if (upsertErr) {
       console.error("Marks upsert error:", upsertErr.message);
       return NextResponse.json({ error: "Failed to save marks" }, { status: 500 });

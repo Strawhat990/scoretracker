@@ -15,4 +15,7 @@ contextBridge.exposeInMainWorld("electronBridge", {
 
   /** True when running inside Electron (renderer can detect shell). */
   isElectron: true,
+
+  /** Reloads the hosted app URL from the offline fallback screen. */
+  retryLoad: (): Promise<void> => ipcRenderer.invoke("retry-load"),
 });

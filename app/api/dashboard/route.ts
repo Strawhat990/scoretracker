@@ -13,13 +13,6 @@ export async function GET(req: Request) {
 
     const supabase = getSupabaseAdmin();
 
-    // Update last_seen_at asynchronously without delaying response
-    supabase
-      .from("devices")
-      .update({ last_seen_at: new Date().toISOString() })
-      .eq("device_id", auth.deviceId)
-      .then(() => {});
-
     const [
       { data: subjects, error: subjErr },
       { data: marks, error: marksErr },
@@ -45,6 +38,10 @@ export async function GET(req: Request) {
         .from("extra_marks")
         .select("type, marks, updated_at")
         .eq("profile_id", auth.profileId),
+      supabase
+        .from("devices")
+        .update({ last_seen_at: new Date().toISOString() })
+        .eq("device_id", auth.deviceId),
     ]);
 
     if (subjErr || marksErr || profErr || extraErr) {

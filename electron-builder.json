@@ -20,16 +20,13 @@
   "win": {
     "target": [
       { "target": "nsis", "arch": ["x64"] }
-    ],
-    "icon": "electron/resources/icon.ico"
+    ]
   },
 
   "nsis": {
     "oneClick": false,
     "perMachine": false,
     "allowToChangeInstallationDirectory": true,
-    "installerIcon": "electron/resources/icon.ico",
-    "uninstallerIcon": "electron/resources/icon.ico",
     "createDesktopShortcut": true,
     "createStartMenuShortcut": true,
     "shortcutName": "MBA Grade Tracker"
@@ -39,13 +36,11 @@
     "target": [
       { "target": "dmg", "arch": ["x64", "arm64"] }
     ],
-    "icon": "electron/resources/icon.icns",
     "category": "public.app-category.education"
   },
 
   "linux": {
     "target": ["AppImage"],
-    "icon": "electron/resources/icon.png",
     "category": "Education"
   },
 

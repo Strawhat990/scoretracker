@@ -19,11 +19,10 @@ export async function POST(req: Request) {
     const now = new Date().toISOString();
 
     if (existingAuth) {
-      supabase
+      await supabase
         .from("devices")
         .update({ last_seen_at: now })
-        .eq("device_id", existingAuth.deviceId)
-        .then(() => {});
+        .eq("device_id", existingAuth.deviceId);
 
       const res = NextResponse.json({
         deviceId: existingAuth.deviceId,

@@ -4,6 +4,25 @@ export const DEVICE_ID_KEY = "mba-tracker:device-id";
 export const PROFILE_ID_KEY = "mba-tracker:profile-id";
 export const DEVICE_SECRET_KEY = "mba-tracker:device-secret";
 export const RECOVERY_DONE_KEY = "mba-tracker:recovery-done";
+export const PENDING_MARKS_KEY = "mba-tracker:pending-marks";
+export const PENDING_EXTRA_KEY = "mba-tracker:pending-extra";
+export const PIN_NUDGE_DISMISSED_KEY = "mba-tracker:pin-nudge-dismissed";
+
+export function clearPendingDrafts(): void {
+  if (typeof window === "undefined") return;
+  localStorage.removeItem(PENDING_MARKS_KEY);
+  localStorage.removeItem(PENDING_EXTRA_KEY);
+}
+
+export function clearLocalSession(): void {
+  if (typeof window === "undefined") return;
+  localStorage.removeItem(DEVICE_ID_KEY);
+  localStorage.removeItem(PROFILE_ID_KEY);
+  localStorage.removeItem(DEVICE_SECRET_KEY);
+  localStorage.removeItem(RECOVERY_DONE_KEY);
+  localStorage.removeItem(PIN_NUDGE_DISMISSED_KEY);
+  clearPendingDrafts();
+}
 
 export interface DashboardResponse {
   deviceId: string;
@@ -71,28 +90,40 @@ export async function ensureSession(): Promise<{
 
   sessionInitPromise = (async () => {
     const legacyDeviceId = localStorage.getItem(DEVICE_ID_KEY) ?? undefined;
-    const deviceSecret = localStorage.getItem(DEVICE_SECRET_KEY) ?? undefined;
+    const initialSecret = localStorage.getItem(DEVICE_SECRET_KEY) ?? undefined;
 
-    const payload: Record<string, string> = {};
-    if (legacyDeviceId) payload.legacyDeviceId = legacyDeviceId;
-    if (deviceSecret) payload.deviceSecret = deviceSecret;
+    const makeBody = (secret?: string) => {
+      const payload: Record<string, string> = {};
+      if (legacyDeviceId) payload.legacyDeviceId = legacyDeviceId;
+      if (secret) payload.deviceSecret = secret;
+      return JSON.stringify(payload);
+    };
 
     let res = await apiFetch("/api/session/init", {
       method: "POST",
-      body: JSON.stringify(payload),
+      body: makeBody(initialSecret),
     });
 
-    // If two tabs raced on one-time legacy upgrade, retry once after brief yield
-    if (res.status === 409) {
-      await new Promise((r) => setTimeout(r, 150));
-      const retrySecret = localStorage.getItem(DEVICE_SECRET_KEY) ?? undefined;
+    // Retry briefly if concurrent tabs race on one-time legacy upgrade
+    const retryDelays = [200, 400, 800];
+    for (let i = 0; i < retryDelays.length && res.status === 409; i++) {
+      await new Promise((r) => setTimeout(r, retryDelays[i]));
+      const latestSecret = localStorage.getItem(DEVICE_SECRET_KEY) ?? undefined;
       res = await apiFetch("/api/session/init", {
         method: "POST",
-        body: JSON.stringify({
-          ...(legacyDeviceId ? { legacyDeviceId } : {}),
-          ...(retrySecret ? { deviceSecret: retrySecret } : {}),
-        }),
+        body: makeBody(latestSecret),
       });
+    }
+
+    // If another tab wrote DEVICE_SECRET_KEY while this tab raced without it, retry once
+    if (res.status === 401 && !initialSecret) {
+      const concurrentSecret = localStorage.getItem(DEVICE_SECRET_KEY) ?? undefined;
+      if (concurrentSecret) {
+        res = await apiFetch("/api/session/init", {
+          method: "POST",
+          body: makeBody(concurrentSecret),
+        });
+      }
     }
 
     const data = await res.json();
@@ -215,7 +246,9 @@ export async function redeemSyncCode(code: string): Promise<string> {
   if (!res.ok || !data?.profileId) {
     throw new Error(data?.error ?? "Invalid or expired code");
   }
+  clearPendingDrafts();
   localStorage.setItem(PROFILE_ID_KEY, data.profileId);
+  localStorage.setItem(RECOVERY_DONE_KEY, "true");
   return data.profileId as string;
 }
 
@@ -241,6 +274,7 @@ export async function recoverAccount(
   if (!res.ok) {
     throw new Error(data?.error ?? "Recovery failed");
   }
+  clearPendingDrafts();
   if (data.deviceId) localStorage.setItem(DEVICE_ID_KEY, data.deviceId);
   if (data.profileId) localStorage.setItem(PROFILE_ID_KEY, data.profileId);
   if (data.deviceSecret) localStorage.setItem(DEVICE_SECRET_KEY, data.deviceSecret);

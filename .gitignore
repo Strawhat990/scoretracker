@@ -1,15 +1,12 @@
 node_modules
 .next
-.env.local
-
 .vercel
 .env*
 *.tsbuildinfo
-
-.vercel
-.env*
 
 # Electron build outputs
 dist-electron/
 dist-installer/
 
+.vercel
+.env*
