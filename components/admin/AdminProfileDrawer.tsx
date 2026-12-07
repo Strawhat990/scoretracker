@@ -121,9 +121,13 @@ export default function AdminProfileDrawer({
     setExtraNotice(null);
     setConfirmDiscard(false);
 
+    const bySubject = new Map<string, Marks>();
+    for (const m of profileMarks) {
+      bySubject.set(m.subject_code, m);
+    }
     const mMap: Record<string, Partial<Marks>> = {};
     for (const s of subjects) {
-      const found = profileMarks.find((m) => m.subject_code === s.code);
+      const found = bySubject.get(s.code);
       mMap[s.code] = found ? { ...found } : {};
     }
     setDraftMarks(mMap);
@@ -339,12 +343,12 @@ export default function AdminProfileDrawer({
   async function handleSaveAllDirtyMarks() {
     setSavingAll(true);
     try {
-      for (const code of Array.from(dirtySubjects)) {
-        await handleSaveSubject(code);
-      }
-      for (const extraType of Array.from(dirtyExtra)) {
-        await handleSaveExtra(extraType, extraType === "mentoring" ? mentoring : aim);
-      }
+      await Promise.all([
+        ...Array.from(dirtySubjects).map((code) => handleSaveSubject(code)),
+        ...Array.from(dirtyExtra).map((extraType) =>
+          handleSaveExtra(extraType, extraType === "mentoring" ? mentoring : aim)
+        ),
+      ]);
     } finally {
       setSavingAll(false);
     }
@@ -599,7 +603,7 @@ export default function AdminProfileDrawer({
             <div className="space-y-3">
               {visibleSubjects.map((s) => {
                 const m = draftMarks[s.code] ?? {};
-                const grade = computeGrade(m, s.code);
+                const grade = computeGrade(m);
                 const color = getSubjectColor(s.code);
                 const hasMcqs = s.code === "MBA134" || s.code === "MBA236";
                 const isDirty = dirtySubjects.has(s.code);

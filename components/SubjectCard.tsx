@@ -54,7 +54,7 @@ function SubjectCard({
     else el.setAttribute("inert", "");
   }, [open]);
 
-  const grade = computeGrade(marks, subject.code);
+  const grade = computeGrade(marks);
   const color = getSubjectColor(subject.code);
 
   // Stagger delay: first 4 cards get individual delays, rest arrive with card 4

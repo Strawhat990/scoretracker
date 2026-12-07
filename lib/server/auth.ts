@@ -1,6 +1,7 @@
 import "server-only";
 import { NextResponse } from "next/server";
 import {
+  parseCookieHeader,
   sha256Hex,
   signSessionToken,
   timingSafeEqualHex,
@@ -26,20 +27,6 @@ export function shouldRefreshLastSeen(lastSeenAt?: string | null): boolean {
   const parsed = Date.parse(lastSeenAt);
   if (!Number.isFinite(parsed)) return true;
   return Date.now() - parsed >= LAST_SEEN_REFRESH_MS;
-}
-
-function parseCookieHeader(cookieHeader: string | null, name: string): string | undefined {
-  if (!cookieHeader) return undefined;
-  const parts = cookieHeader.split(";");
-  for (const part of parts) {
-    const idx = part.indexOf("=");
-    if (idx === -1) continue;
-    const key = part.slice(0, idx).trim();
-    if (key === name) {
-      return decodeURIComponent(part.slice(idx + 1).trim());
-    }
-  }
-  return undefined;
 }
 
 export function attachSessionCookie(res: NextResponse, deviceId: string): void {

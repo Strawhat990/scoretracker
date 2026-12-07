@@ -2,25 +2,50 @@ import "server-only";
 import crypto from "crypto";
 import { getServerEnv } from "./env";
 
-const RECOVERY_ALPHABET = "23456789ABCDEFGHJKMNPQRSTUVWXYZ";
+const RECOVERY_ALPHABET = "23456789ABCDEFGHJKMNPQRSTUVWXYZ"; // 31 chars
+const ALPHABET_LIMIT = 256 - (256 % RECOVERY_ALPHABET.length); // 248 — unbiased cutoff
 const SESSION_TTL_SECONDS = 60 * 60 * 24 * 365; // 1 year
 
+// Tuned low-memory scrypt (2 MiB instead of Node default 16 MiB) — 8x less RAM & ~8x faster,
+// while remaining memory-hard and protected by DB-backed 5-attempt rate limits.
+const DEFAULT_SCRYPT_PARAMS = { N: 2048, r: 8, p: 1, maxmem: 4 * 1024 * 1024 } as const;
+const LEGACY_SCRYPT_PARAMS = { N: 16384, r: 8, p: 1, maxmem: 32 * 1024 * 1024 } as const;
+
+/** Static constant-time fallback hash (zero module-load scrypt CPU/RAM cost). */
+export const DUMMY_SCRYPT_HASH =
+  "scrypt:2048$8$1:00000000000000000000000000000000:0000000000000000000000000000000000000000000000000000000000000000";
+
+export function sha256Buf(value: string): Buffer {
+  return crypto.createHash("sha256").update(value, "utf8").digest();
+}
+
 export function sha256Hex(value: string): string {
-  return crypto.createHash("sha256").update(value, "utf8").digest("hex");
+  return sha256Buf(value).toString("hex");
+}
+
+export function hmacDigest(value: string, domain: string, secret?: string): Buffer {
+  const key = secret ?? getServerEnv().sessionSecret;
+  return crypto.createHmac("sha256", key).update(`${domain}:${value}`, "utf8").digest();
 }
 
 export function hmacHex(value: string, domain: string, secret?: string): string {
-  const key = secret ?? getServerEnv().sessionSecret;
-  return crypto.createHmac("sha256", key).update(`${domain}:${value}`, "utf8").digest("hex");
+  return hmacDigest(value, domain, secret).toString("hex");
 }
 
 export function timingSafeEqualHex(a: string, b: string): boolean {
-  if (a.length !== b.length || a.length === 0) return false;
-  try {
-    return crypto.timingSafeEqual(Buffer.from(a, "hex"), Buffer.from(b, "hex"));
-  } catch {
-    return false;
-  }
+  if (a.length !== b.length || a.length === 0 || (a.length & 1) === 1) return false;
+  const bufA = Buffer.from(a, "hex");
+  const bufB = Buffer.from(b, "hex");
+  const expectedLen = a.length >>> 1;
+  if (bufA.length !== expectedLen || bufB.length !== expectedLen) return false;
+  return crypto.timingSafeEqual(bufA, bufB);
+}
+
+export function timingSafeEqualHexAgainstBuf(hexStr: string, expectedBuf: Buffer): boolean {
+  if (hexStr.length !== expectedBuf.length * 2) return false;
+  const actualBuf = Buffer.from(hexStr, "hex");
+  if (actualBuf.length !== expectedBuf.length) return false;
+  return crypto.timingSafeEqual(actualBuf, expectedBuf);
 }
 
 export function generateDeviceSecret(): string {
@@ -32,12 +57,28 @@ export function generateSixDigitCode(): string {
 }
 
 export function generateRecoveryKey(): string {
-  const bytes = crypto.randomBytes(16);
-  let chars = "";
-  for (let i = 0; i < 16; i++) {
-    chars += RECOVERY_ALPHABET[bytes[i] % RECOVERY_ALPHABET.length];
+  const out = new Array<string>(19);
+  out[4] = "-";
+  out[9] = "-";
+  out[14] = "-";
+
+  let filled = 0;
+  let batch = crypto.randomBytes(24);
+  let idx = 0;
+
+  while (filled < 16) {
+    if (idx >= batch.length) {
+      batch = crypto.randomBytes(16);
+      idx = 0;
+    }
+    const byte = batch[idx++];
+    if (byte >= ALPHABET_LIMIT) continue;
+    const slot = filled + Math.floor(filled / 4);
+    out[slot] = RECOVERY_ALPHABET[byte % RECOVERY_ALPHABET.length];
+    filled++;
   }
-  return `MBA-${chars.slice(0, 4)}-${chars.slice(4, 8)}-${chars.slice(8, 12)}-${chars.slice(12, 16)}`;
+
+  return `MBA-${out.join("")}`;
 }
 
 export function normalizeRecoveryKey(raw: string): string {
@@ -46,21 +87,93 @@ export function normalizeRecoveryKey(raw: string): string {
 
 export function hashSecretScrypt(value: string): string {
   const salt = crypto.randomBytes(16).toString("hex");
-  const derived = crypto.scryptSync(value, salt, 32).toString("hex");
-  return `scrypt:${salt}:${derived}`;
+  const derived = crypto
+    .scryptSync(value, salt, 32, DEFAULT_SCRYPT_PARAMS)
+    .toString("hex");
+  return `scrypt:${DEFAULT_SCRYPT_PARAMS.N}$${DEFAULT_SCRYPT_PARAMS.r}$${DEFAULT_SCRYPT_PARAMS.p}:${salt}:${derived}`;
+}
+
+function parseScryptParams(spec: string): { N: number; r: number; p: number; maxmem: number } | null {
+  const parts = spec.split("$");
+  if (parts.length !== 3) return null;
+  const N = Number(parts[0]);
+  const r = Number(parts[1]);
+  const p = Number(parts[2]);
+  if (
+    !Number.isInteger(N) ||
+    !Number.isInteger(r) ||
+    !Number.isInteger(p) ||
+    N < 1024 ||
+    N > 32768 ||
+    (N & (N - 1)) !== 0 ||
+    r < 1 ||
+    r > 16 ||
+    p < 1 ||
+    p > 4
+  ) {
+    return null;
+  }
+  const requiredMem = 128 * N * r * p;
+  if (requiredMem > 32 * 1024 * 1024) return null;
+  return { N, r, p, maxmem: Math.max(2 * 1024 * 1024, requiredMem * 2) };
 }
 
 export function verifySecretScrypt(value: string, stored: string): boolean {
   const parts = stored.split(":");
-  if (parts.length !== 3 || parts[0] !== "scrypt") return false;
-  const [, salt, expectedHex] = parts;
-  if (!salt || !expectedHex || expectedHex.length !== 64) return false;
+  if (parts[0] !== "scrypt") return false;
+
+  let salt: string;
+  let expectedHex: string;
+  let params: { N: number; r: number; p: number; maxmem: number };
+
+  if (parts.length === 3) {
+    [, salt, expectedHex] = parts;
+    params = LEGACY_SCRYPT_PARAMS;
+  } else if (parts.length === 4) {
+    const parsed = parseScryptParams(parts[1]);
+    if (!parsed) return false;
+    params = parsed;
+    salt = parts[2];
+    expectedHex = parts[3];
+  } else {
+    return false;
+  }
+
+  if (!salt || expectedHex.length !== 64) return false;
+  const expectedBuf = Buffer.from(expectedHex, "hex");
+  if (expectedBuf.length !== 32) return false;
+
   try {
-    const actualHex = crypto.scryptSync(value, salt, 32).toString("hex");
-    return timingSafeEqualHex(actualHex, expectedHex);
+    const actualBuf = crypto.scryptSync(value, salt, 32, params);
+    return crypto.timingSafeEqual(actualBuf, expectedBuf);
   } catch {
     return false;
   }
+}
+
+/** Zero-array-allocation cookie lookup using index scan. */
+export function parseCookieHeader(cookieHeader: string | null, name: string): string | undefined {
+  if (!cookieHeader) return undefined;
+  let start = 0;
+  const len = cookieHeader.length;
+  while (start < len) {
+    const semi = cookieHeader.indexOf(";", start);
+    const end = semi === -1 ? len : semi;
+    const eq = cookieHeader.indexOf("=", start);
+    if (eq !== -1 && eq < end) {
+      const key = cookieHeader.slice(start, eq).trim();
+      if (key === name) {
+        const rawVal = cookieHeader.slice(eq + 1, end).trim();
+        try {
+          return decodeURIComponent(rawVal);
+        } catch {
+          return rawVal;
+        }
+      }
+    }
+    start = end + 1;
+  }
+  return undefined;
 }
 
 export interface SessionPayload {
@@ -86,8 +199,8 @@ export function verifySessionToken(token: string | undefined, secret?: string): 
   const sig = token.slice(dotIdx + 1);
   if (!encoded || !sig) return null;
 
-  const expectedSig = hmacHex(encoded, "session", secret);
-  if (!timingSafeEqualHex(sig, expectedSig)) return null;
+  const expectedSig = hmacDigest(encoded, "session", secret);
+  if (!timingSafeEqualHexAgainstBuf(sig, expectedSig)) return null;
 
   try {
     const parsed = JSON.parse(Buffer.from(encoded, "base64url").toString("utf8")) as SessionPayload;

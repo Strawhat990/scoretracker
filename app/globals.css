@@ -7,8 +7,6 @@
 /* ── Easing tokens (Emil Kowalski / animate skill) ── */
 :root {
   --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
-  --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
-  --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
 }
 
 @layer base {
@@ -57,12 +55,6 @@
     opacity: 1;
     transform: translateY(0);
   }
-}
-
-/* ── Accordion expand/collapse (animate skill — grid trick) ── */
-@keyframes content-reveal {
-  from { opacity: 0; }
-  to   { opacity: 1; }
 }
 
 @layer components {

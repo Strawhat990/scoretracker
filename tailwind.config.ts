@@ -15,9 +15,6 @@ const config: Config = {
       borderRadius: {
         card: "20px",
       },
-      backdropBlur: {
-        xs: "2px",
-      },
     },
   },
   plugins: [],

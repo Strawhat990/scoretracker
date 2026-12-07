@@ -34,16 +34,9 @@ const STACK_KEYS = [
   { key: "end",  label: "END",  color: "#FB923C" },
 ];
 
-function getRaw(m: Partial<Marks>, key: CompKey, subjectCode: string): number | null {
-  if (key === "cia1") {
-    if (m.cia1 == null) return null;
-    return m.cia1;
-  }
-  if (key === "cia2") return m.cia2 ?? null;
-  if (key === "class_participation") return m.class_participation ?? null;
-  if (key === "cia3") return m.cia3 ?? null;
+function getRaw(m: Partial<Marks>, key: CompKey): number | null {
   if (key === "end_sem") return m.end_sem != null ? scaleEndSem(m.end_sem) : null;
-  return null;
+  return m[key] ?? null;
 }
 
 function fmt(n: number | null | undefined, d = 1): string {
@@ -105,7 +98,7 @@ export default function AnalyticsModal({ subjects, marks, onClose }: AnalyticsMo
   const toggleComp = (key: CompKey) =>
     setSelected(prev => prev.includes(key) ? prev.filter(k => k !== key) : [...prev, key]);
 
-  const activeComps = COMPS.filter(c => selected.includes(c.key));
+  const activeComps = useMemo(() => COMPS.filter(c => selected.includes(c.key)), [selected]);
   const isOverview  = selected.length === 0;
   const isSingle    = activeComps.length === 1;
   const singleComp  = isSingle ? activeComps[0] : null;
@@ -117,58 +110,126 @@ export default function AnalyticsModal({ subjects, marks, onClose }: AnalyticsMo
       ? `${activeComps[0].label} · out of ${activeComps[0].max} marks`
       : `${activeComps.map(c => c.shortLabel).join(" + ")} · multi-component`;
 
-  // Data
-  const overviewData = useMemo(() => subjects.map(s => {
-    const m = marks[s.code] ?? {};
-    const grade = computeGrade(m, s.code);
+  // Single-pass overview metrics (data + stacked bars + summary stats)
+  const { overviewData, stackedData, overviewStats, hasOverviewMarks } = useMemo(() => {
+    const oData: { subject: string; full_name: string; percentage: number; hasMarks: boolean; color: string }[] = [];
+    const sData: { subject: string; cia1: number; cia2: number; cp: number; cia3: number; end: number }[] = [];
+    let count = 0;
+    let sum = 0;
+    let best: (typeof oData)[number] | null = null;
+    let worst: (typeof oData)[number] | null = null;
+
+    for (const s of subjects) {
+      const m = marks[s.code] ?? {};
+      const grade = computeGrade(m);
+      const hasMarks = grade.evaluatedMax > 0;
+      const pct = Number(grade.grandTotal.toFixed(1));
+      const row = {
+        subject: s.short_name,
+        full_name: s.full_name,
+        percentage: pct,
+        hasMarks,
+        color: getSubjectColor(s.code).accent,
+      };
+      oData.push(row);
+      sData.push({
+        subject: s.short_name,
+        cia1: m.cia1 ?? 0,
+        cia2: m.cia2 ?? 0,
+        cp: m.class_participation ?? 0,
+        cia3: m.cia3 ?? 0,
+        end: grade.endSemScaled,
+      });
+      if (hasMarks) {
+        count++;
+        sum += pct;
+        if (!best || pct > best.percentage) best = row;
+        if (!worst || pct < worst.percentage) worst = row;
+      }
+    }
+
     return {
-      subject: s.short_name,
-      full_name: s.full_name,
-      percentage: Number(grade.grandTotal.toFixed(1)),
-      hasMarks: grade.evaluatedMax > 0,
-      color: getSubjectColor(s.code).accent,
+      overviewData: oData,
+      stackedData: sData,
+      hasOverviewMarks: count > 0,
+      overviewStats: count > 0 && best && worst
+        ? { avg: sum / count, best: best.subject, worst: worst.subject, bestFull: best.full_name, worstFull: worst.full_name }
+        : null,
     };
-  }), [subjects, marks]);
+  }, [subjects, marks]);
 
-  const stackedData = useMemo(() => subjects.map(s => {
-    const m = marks[s.code] ?? {};
-    return { subject: s.short_name, cia1: m.cia1 ?? 0, cia2: m.cia2 ?? 0, cp: m.class_participation ?? 0, cia3: m.cia3 ?? 0, end: scaleEndSem(m.end_sem ?? null) };
-  }), [subjects, marks]);
+  // Single-pass component metrics (multiData + averages + single-comp summary stats)
+  const { multiData, compAvgs, singleStats, hasComponentMarks } = useMemo(() => {
+    if (activeComps.length === 0) {
+      return { multiData: [], compAvgs: [], singleStats: null, hasComponentMarks: false };
+    }
 
-  const multiData = useMemo(() => subjects.map(s => {
-    const m = marks[s.code] ?? {};
-    const row: Record<string, any> = { subject: s.short_name, full_name: s.full_name, code: s.code, color: getSubjectColor(s.code).accent };
-    for (const c of activeComps) row[c.key] = getRaw(m, c.key, s.code);
-    return row;
-  }), [subjects, marks, activeComps]);
+    const sums = new Array<number>(activeComps.length).fill(0);
+    const counts = new Array<number>(activeComps.length).fill(0);
+    const rows: Record<string, any>[] = [];
+    let bestRow: Record<string, any> | null = null;
+    let bestVal = -Infinity;
+    let worstRow: Record<string, any> | null = null;
+    let worstVal = Infinity;
+    let anyData = false;
 
-  const compAvgs = useMemo(() => activeComps.map(c => {
-    const entered = multiData.filter(d => d[c.key] != null);
-    return { key: c.key, avg: entered.length ? entered.reduce((a, d) => a + d[c.key], 0) / entered.length : null, notEntered: multiData.length - entered.length };
-  }), [multiData, activeComps]);
+    for (const s of subjects) {
+      const m = marks[s.code] ?? {};
+      const row: Record<string, any> = {
+        subject: s.short_name,
+        full_name: s.full_name,
+        code: s.code,
+        color: getSubjectColor(s.code).accent,
+      };
+      let rowTotal = 0;
+      for (let i = 0; i < activeComps.length; i++) {
+        const c = activeComps[i];
+        const v = getRaw(m, c.key);
+        row[c.key] = v;
+        if (v != null) {
+          anyData = true;
+          rowTotal += v;
+          sums[i] += v;
+          counts[i]++;
+          if (activeComps.length === 1) {
+            if (v >= bestVal) {
+              bestVal = v;
+              bestRow = row;
+            }
+            if (v <= worstVal) {
+              worstVal = v;
+              worstRow = row;
+            }
+          }
+        }
+      }
+      row.__total = rowTotal;
+      rows.push(row);
+    }
 
-  const singleStats = useMemo(() => {
-    if (!singleComp || compAvgs[0]?.avg == null) return null;
-    const avg = compAvgs[0].avg;
-    const entered = multiData.filter(d => d[singleComp.key] != null);
-    if (!entered.length) return null;
-    const best  = entered.reduce((a, b) => (a[singleComp.key] ?? 0) >= (b[singleComp.key] ?? 0) ? a : b);
-    const worst = entered.reduce((a, b) => (a[singleComp.key] ?? 0) <= (b[singleComp.key] ?? 0) ? a : b);
-    return { avg, best: best.subject, worst: worst.subject, bestFull: best.full_name, worstFull: worst.full_name, max: singleComp.max, notEntered: compAvgs[0].notEntered };
-  }, [singleComp, multiData, compAvgs]);
+    const avgs = activeComps.map((c, i) => ({
+      key: c.key,
+      avg: counts[i] > 0 ? sums[i] / counts[i] : null,
+      notEntered: subjects.length - counts[i],
+    }));
 
-  const overviewStats = useMemo(() => {
-    const e = overviewData.filter(d => d.hasMarks);
-    if (!e.length) return null;
-    const avg = e.reduce((a, d) => a + d.percentage, 0) / e.length;
-    const best  = e.reduce((a, b) => a.percentage >= b.percentage ? a : b);
-    const worst = e.reduce((a, b) => a.percentage <= b.percentage ? a : b);
-    return { avg, best: best.subject, worst: worst.subject, bestFull: best.full_name, worstFull: worst.full_name };
-  }, [overviewData]);
+    const sStats =
+      singleComp && avgs[0]?.avg != null && bestRow && worstRow
+        ? {
+            avg: avgs[0].avg,
+            best: bestRow.subject as string,
+            worst: worstRow.subject as string,
+            bestFull: bestRow.full_name as string,
+            worstFull: worstRow.full_name as string,
+            max: singleComp.max,
+            notEntered: avgs[0].notEntered,
+          }
+        : null;
 
-  const hasAnyChartData = isOverview
-    ? overviewData.some((d) => d.hasMarks)
-    : multiData.some((d) => activeComps.some((c) => d[c.key] != null));
+    return { multiData: rows, compAvgs: avgs, singleStats: sStats, hasComponentMarks: anyData };
+  }, [subjects, marks, activeComps, singleComp]);
+
+  const hasAnyChartData = isOverview ? hasOverviewMarks : hasComponentMarks;
 
   const statsObj = isOverview ? overviewStats : (isSingle ? singleStats : null);
   const statColor = isOverview ? "#93C5FD" : (singleComp?.color ?? accentColor);
@@ -493,11 +554,9 @@ export default function AnalyticsModal({ subjects, marks, onClose }: AnalyticsMo
                             {isTop && (
                               <LabelList
                                 dataKey={c.key}
-                                content={(props: any) => {
-                                  const d = multiData[props.index];
-                                  const total = activeComps.reduce((sum, comp) => sum + (d?.[comp.key] ?? 0), 0);
-                                  return <TotalLabel {...props} value={total} />;
-                                }}
+                                content={(props: any) => (
+                                  <TotalLabel {...props} value={multiData[props.index]?.__total} />
+                                )}
                               />
                             )}
                           </Bar>

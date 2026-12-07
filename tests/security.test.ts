@@ -1,9 +1,11 @@
+import crypto from "crypto";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   generateRecoveryKey,
   hashSecretScrypt,
   hmacHex,
   normalizeRecoveryKey,
+  parseCookieHeader,
   sha256Hex,
   signSessionToken,
   verifySecretScrypt,
@@ -33,11 +35,31 @@ describe("cryptographic primitives", () => {
     expect(verifySessionToken(token, "wrong-secret-0000000000000000000000000000")).toBeNull();
   });
 
-  it("hashes and verifies recovery PINs with scrypt", () => {
+  it("hashes and verifies recovery PINs with low-memory scrypt and supports legacy hashes", () => {
     const hash = hashSecretScrypt("4829");
-    expect(hash.startsWith("scrypt:")).toBe(true);
+    expect(hash.startsWith("scrypt:2048$8$1:")).toBe(true);
     expect(verifySecretScrypt("4829", hash)).toBe(true);
     expect(verifySecretScrypt("4828", hash)).toBe(false);
+
+    // Legacy 3-part default scrypt (N=16384, r=8, p=1) remains valid
+    const legacySalt = "0123456789abcdef0123456789abcdef";
+    const legacyDerived = crypto.scryptSync("4829", legacySalt, 32).toString("hex");
+    const legacyHash = `scrypt:${legacySalt}:${legacyDerived}`;
+    expect(verifySecretScrypt("4829", legacyHash)).toBe(true);
+    expect(verifySecretScrypt("0000", legacyHash)).toBe(false);
+
+    // Rejects oversized or malformed scrypt parameters without OOM
+    expect(verifySecretScrypt("4829", `scrypt:1048576$8$1:${legacySalt}:${legacyDerived}`)).toBe(false);
+    expect(verifySecretScrypt("4829", `scrypt:1234$8$1:${legacySalt}:${legacyDerived}`)).toBe(false);
+  });
+
+  it("parses cookie headers accurately without array split", () => {
+    const header = "foo=bar; mba_device_session=abc%3D123%3D; theme=dark";
+    expect(parseCookieHeader(header, "mba_device_session")).toBe("abc=123=");
+    expect(parseCookieHeader(header, "foo")).toBe("bar");
+    expect(parseCookieHeader(header, "theme")).toBe("dark");
+    expect(parseCookieHeader(header, "missing")).toBeUndefined();
+    expect(parseCookieHeader(null, "foo")).toBeUndefined();
   });
 
   it("generates and normalizes valid recovery keys", () => {

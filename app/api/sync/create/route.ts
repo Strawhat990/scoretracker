@@ -1,13 +1,9 @@
 import { NextResponse } from "next/server";
-import crypto from "crypto";
 import { authenticateDevice } from "@/lib/server/auth";
 import { logSecurityEvent } from "@/lib/server/audit";
+import { getClientIpHash } from "@/lib/server/crypto";
+import { allocateSyncCode } from "@/lib/server/marksHelpers";
 import { verifySameOrigin } from "@/lib/server/origin";
-import {
-  generateSixDigitCode,
-  getClientIpHash,
-  hmacHex,
-} from "@/lib/server/crypto";
 import { checkRateLimit } from "@/lib/server/rateLimit";
 import { getSupabaseAdmin } from "@/lib/server/supabaseAdmin";
 
@@ -29,35 +25,12 @@ export async function POST(req: Request) {
       );
     }
 
-    const code = generateSixDigitCode();
-    const codeHash = hmacHex(code, "sync_code");
-    const expiresAt = new Date(Date.now() + 10 * 60 * 1000).toISOString();
-
     const supabase = getSupabaseAdmin();
-
-    // Store a random 6-char hex surrogate in `code` PK so plaintext code is never persisted
-    let inserted = false;
-    for (let attempt = 0; attempt < 5; attempt++) {
-      const surrogateId = crypto.randomBytes(3).toString("hex");
-      const { error } = await supabase.from("sync_codes").insert({
-        code: surrogateId,
-        code_hash: codeHash,
-        profile_id: auth.profileId,
-        expires_at: expiresAt,
-      });
-      if (!error) {
-        inserted = true;
-        break;
-      }
-      if (!error.message.toLowerCase().includes("duplicate")) {
-        console.error("Sync code insert error:", error.message);
-        return NextResponse.json({ error: "Failed to create sync code" }, { status: 500 });
-      }
+    const allocated = await allocateSyncCode(supabase, auth.profileId);
+    if (!allocated.ok) {
+      return NextResponse.json({ error: allocated.error }, { status: 500 });
     }
-
-    if (!inserted) {
-      return NextResponse.json({ error: "Could not allocate sync code" }, { status: 500 });
-    }
+    const code = allocated.code;
 
     await logSecurityEvent({
       eventType: "sync_code_created",

@@ -2,10 +2,12 @@
 import crypto from "crypto";
 import readline from "readline";
 
+const SCRYPT_PARAMS = { N: 2048, r: 8, p: 1, maxmem: 4 * 1024 * 1024 };
+
 function hashPassword(password) {
   const salt = crypto.randomBytes(16).toString("hex");
-  const derived = crypto.scryptSync(password, salt, 32).toString("hex");
-  return `scrypt:${salt}:${derived}`;
+  const derived = crypto.scryptSync(password, salt, 32, SCRYPT_PARAMS).toString("hex");
+  return `scrypt:${SCRYPT_PARAMS.N}$${SCRYPT_PARAMS.r}$${SCRYPT_PARAMS.p}:${salt}:${derived}`;
 }
 
 function readHidden(prompt) {

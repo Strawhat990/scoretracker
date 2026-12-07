@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
-import { computeGrade } from "@/lib/grading";
+import { computeGrade, hasEnteredMarks } from "@/lib/grading";
 import { formatUserError } from "@/lib/device";
 import { getSubjectColor } from "@/lib/subjectColors";
 import { Marks } from "@/types";
@@ -16,6 +16,8 @@ interface AdminDashboardProps {
 type TabKey = "students" | "subjects" | "security";
 type FilterKey = "all" | "active" | "unnamed" | "unprotected" | "legacy";
 type SortKey = "avg_desc" | "updated_desc" | "name_asc" | "reg_asc";
+
+const TEXT_COLLATOR = new Intl.Collator(undefined, { sensitivity: "base" });
 
 function sanitizeCsvCell(raw: string): string {
   const safe = /^[=+\-@\t\r]/.test(raw) ? `'${raw}` : raw;
@@ -141,28 +143,23 @@ export default function AdminDashboard({ username }: AdminDashboardProps) {
       const pMarks = marksByProfile.listMap.get(p.id) ?? [];
       const pMarksByCode = marksByProfile.codeMap.get(p.id);
       const pDevices = devicesByProfile.get(p.id) ?? [];
-      const trimTotals = subjectsForTrim.map((s) => {
-        const row = pMarksByCode?.get(s.code) ?? {};
-        return computeGrade(row, s.code);
-      });
-      const avg =
-        trimTotals.length > 0
-          ? trimTotals.reduce((acc, g) => acc + g.grandTotal, 0) / trimTotals.length
-          : 0;
-      const enteredSubjects = trimTotals.filter((g) => g.evaluatedMax > 0).length;
-      const anyMarks = pMarks.some(
-        (m) =>
-          m.cia1 != null ||
-          m.cia2 != null ||
-          m.class_participation != null ||
-          m.cia3 != null ||
-          m.end_sem != null
-      );
-      const lastSeen = pDevices.reduce<string | null>((latest, d) => {
-        if (!latest || d.last_seen_at > latest) return d.last_seen_at;
-        return latest;
-      }, null);
-      const hasLegacyDevice = pDevices.some((d) => !d.isClaimed && !d.revoked_at);
+      let total = 0;
+      let enteredSubjects = 0;
+      for (const s of subjectsForTrim) {
+        const row = pMarksByCode?.get(s.code);
+        if (!row) continue;
+        const g = computeGrade(row);
+        total += g.grandTotal;
+        if (g.evaluatedMax > 0) enteredSubjects++;
+      }
+      const avg = subjectsForTrim.length > 0 ? total / subjectsForTrim.length : 0;
+      const anyMarks = pMarks.some(hasEnteredMarks);
+      let lastSeen: string | null = null;
+      let hasLegacyDevice = false;
+      for (const d of pDevices) {
+        if (!lastSeen || d.last_seen_at > lastSeen) lastSeen = d.last_seen_at;
+        if (!d.isClaimed && !d.revoked_at) hasLegacyDevice = true;
+      }
 
       return {
         profile: p,
@@ -203,10 +200,10 @@ export default function AdminDashboard({ username }: AdminDashboardProps) {
       .sort((a, b) => {
         if (sortBy === "avg_desc") return b.avg - a.avg;
         if (sortBy === "name_asc") {
-          return (a.profile.name ?? "zzz").localeCompare(b.profile.name ?? "zzz");
+          return TEXT_COLLATOR.compare(a.profile.name ?? "zzz", b.profile.name ?? "zzz");
         }
         if (sortBy === "reg_asc") {
-          return (a.profile.reg_no ?? "zzz").localeCompare(b.profile.reg_no ?? "zzz");
+          return TEXT_COLLATOR.compare(a.profile.reg_no ?? "zzz", b.profile.reg_no ?? "zzz");
         }
         const aTime = a.lastSeen ?? a.profile.updated_at ?? "";
         const bTime = b.lastSeen ?? b.profile.updated_at ?? "";
@@ -215,26 +212,36 @@ export default function AdminDashboard({ username }: AdminDashboardProps) {
   }, [enrichedProfiles, filter, search, sortBy]);
 
   const stats = useMemo(() => {
-    const total = enrichedProfiles.length;
-    const withMarks = enrichedProfiles.filter((x) => x.anyMarks);
-    const trimActive = enrichedProfiles.filter((x) => x.enteredSubjects > 0);
-    const classAvg =
-      trimActive.length > 0
-        ? trimActive.reduce((s, x) => s + x.avg, 0) / trimActive.length
-        : 0;
-    const totalDevices = data?.devices.length ?? 0;
-    const revokedDevices = data?.devices.filter((d) => Boolean(d.revoked_at)).length ?? 0;
-    const legacyDevices =
-      data?.devices.filter((d) => !d.isClaimed && !d.revoked_at).length ?? 0;
+    let withMarksCount = 0;
+    let trimActiveCount = 0;
+    let trimAvgSum = 0;
+    for (const item of enrichedProfiles) {
+      if (item.anyMarks) withMarksCount++;
+      if (item.enteredSubjects > 0) {
+        trimActiveCount++;
+        trimAvgSum += item.avg;
+      }
+    }
+
+    const devices = data?.devices ?? [];
+    let revokedDevices = 0;
+    let legacyDevices = 0;
+    for (const d of devices) {
+      if (d.revoked_at) revokedDevices++;
+      else if (!d.isClaimed) legacyDevices++;
+    }
+
     const dayAgo = Date.now() - 86_400_000;
-    const recentEvents =
-      data?.securityEvents.filter((e) => Date.parse(e.created_at) >= dayAgo).length ?? 0;
+    let recentEvents = 0;
+    for (const e of data?.securityEvents ?? []) {
+      if (Date.parse(e.created_at) >= dayAgo) recentEvents++;
+    }
 
     return {
-      total,
-      withMarksCount: withMarks.length,
-      classAvg,
-      totalDevices,
+      total: enrichedProfiles.length,
+      withMarksCount,
+      classAvg: trimActiveCount > 0 ? trimAvgSum / trimActiveCount : 0,
+      totalDevices: devices.length,
       revokedDevices,
       legacyDevices,
       recentEvents,
@@ -242,18 +249,34 @@ export default function AdminDashboard({ username }: AdminDashboardProps) {
   }, [enrichedProfiles, data]);
 
   const subjectStats = useMemo(() => {
-    return subjectsForTrim.map((s) => {
-      const scores: number[] = [];
-      for (const item of enrichedProfiles) {
-        const row = item.marksByCode?.get(s.code);
+    const accMap = new Map<string, { count: number; sum: number; min: number; max: number }>();
+    for (const s of subjectsForTrim) {
+      accMap.set(s.code, { count: 0, sum: 0, min: Infinity, max: -Infinity });
+    }
+    for (const item of enrichedProfiles) {
+      if (!item.marksByCode) continue;
+      for (const s of subjectsForTrim) {
+        const row = item.marksByCode.get(s.code);
         if (!row) continue;
-        const g = computeGrade(row, s.code);
-        if (g.evaluatedMax > 0) scores.push(g.grandTotal);
+        const g = computeGrade(row);
+        if (g.evaluatedMax > 0) {
+          const acc = accMap.get(s.code)!;
+          acc.count++;
+          acc.sum += g.grandTotal;
+          if (g.grandTotal > acc.max) acc.max = g.grandTotal;
+          if (g.grandTotal < acc.min) acc.min = g.grandTotal;
+        }
       }
-      const avg = scores.length ? scores.reduce((a, b) => a + b, 0) / scores.length : 0;
-      const max = scores.length ? Math.max(...scores) : 0;
-      const min = scores.length ? Math.min(...scores) : 0;
-      return { subject: s, count: scores.length, avg, max, min };
+    }
+    return subjectsForTrim.map((s) => {
+      const acc = accMap.get(s.code)!;
+      return {
+        subject: s,
+        count: acc.count,
+        avg: acc.count > 0 ? acc.sum / acc.count : 0,
+        max: acc.count > 0 ? acc.max : 0,
+        min: acc.count > 0 ? acc.min : 0,
+      };
     });
   }, [subjectsForTrim, enrichedProfiles]);
 
@@ -367,7 +390,7 @@ export default function AdminDashboard({ username }: AdminDashboardProps) {
     const rows = filteredProfiles.map((item) => {
       const subjectScores = subjectsForTrim.map((s) => {
         const m = item.marksByCode?.get(s.code);
-        return m ? computeGrade(m, s.code).grandTotal.toFixed(1) : "";
+        return m ? computeGrade(m).grandTotal.toFixed(1) : "";
       });
       return [
         item.profile.id,

@@ -169,11 +169,6 @@ export interface DashboardResponse {
   };
 }
 
-export function getStoredDeviceId(): string | null {
-  if (typeof window === "undefined") return null;
-  return localStorage.getItem(DEVICE_ID_KEY);
-}
-
 export function getAuthHeaders(): Record<string, string> {
   if (typeof window === "undefined") return {};
   const deviceId = localStorage.getItem(DEVICE_ID_KEY);

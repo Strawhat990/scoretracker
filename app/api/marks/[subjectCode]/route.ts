@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { authenticateDevice } from "@/lib/server/auth";
+import { buildMergedMarksRow } from "@/lib/server/marksHelpers";
 import { verifySameOrigin } from "@/lib/server/origin";
 import { checkRateLimit } from "@/lib/server/rateLimit";
 import { isValidSubjectCode } from "@/lib/server/subjectsCache";
@@ -76,24 +77,7 @@ export async function PUT(
     }
 
     const now = new Date().toISOString();
-    const merged = {
-      profile_id: auth.profileId,
-      subject_code: subjectCode,
-      cia1: "cia1" in patch ? patch.cia1 ?? null : existing?.cia1 ?? null,
-      cia2: "cia2" in patch ? patch.cia2 ?? null : existing?.cia2 ?? null,
-      class_participation:
-        "class_participation" in patch
-          ? patch.class_participation ?? null
-          : existing?.class_participation ?? null,
-      mcq1: "mcq1" in patch ? patch.mcq1 ?? null : existing?.mcq1 ?? null,
-      mcq2: "mcq2" in patch ? patch.mcq2 ?? null : existing?.mcq2 ?? null,
-      mcq3: "mcq3" in patch ? patch.mcq3 ?? null : existing?.mcq3 ?? null,
-      mcq4: "mcq4" in patch ? patch.mcq4 ?? null : existing?.mcq4 ?? null,
-      mcq5: "mcq5" in patch ? patch.mcq5 ?? null : existing?.mcq5 ?? null,
-      cia3: "cia3" in patch ? patch.cia3 ?? null : existing?.cia3 ?? null,
-      end_sem: "end_sem" in patch ? patch.end_sem ?? null : existing?.end_sem ?? null,
-      updated_at: now,
-    };
+    const merged = buildMergedMarksRow(auth.profileId, subjectCode, patch, existing, now);
 
     const { error: upsertErr } = await supabase
       .from("marks")

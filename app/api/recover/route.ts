@@ -4,9 +4,9 @@ import { attachSessionCookie, authenticateDevice } from "@/lib/server/auth";
 import { logSecurityEvent } from "@/lib/server/audit";
 import { verifySameOrigin } from "@/lib/server/origin";
 import {
+  DUMMY_SCRYPT_HASH,
   generateDeviceSecret,
   getClientIpHash,
-  hashSecretScrypt,
   hmacHex,
   normalizeRecoveryKey,
   sha256Hex,
@@ -15,9 +15,6 @@ import {
 import { checkRateLimit } from "@/lib/server/rateLimit";
 import { getSupabaseAdmin } from "@/lib/server/supabaseAdmin";
 import { recoverSchema } from "@/lib/server/validation";
-
-// Precomputed dummy scrypt hash used to keep response timing uniform on failed lookups
-const DUMMY_SCRYPT_HASH = hashSecretScrypt("dummy-constant-time-check");
 
 function escapeLikeExact(input: string): string {
   return input.replace(/[\\%_]/g, (ch) => `\\${ch}`);

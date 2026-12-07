@@ -25,7 +25,7 @@ export function scaleEndSem(raw: number | null): number {
   return Math.max(0, Math.min(raw, MAX.end_sem_raw));
 }
 
-export function computeGrade(marks: Partial<Marks>, subjectCode?: string): GradeBreakdown {
+export function computeGrade(marks: Partial<Marks>): GradeBreakdown {
   const cia1 = marks.cia1 ?? 0;
   const cia2 = marks.cia2 ?? 0;
   const cp = marks.class_participation ?? 0;
@@ -35,18 +35,14 @@ export function computeGrade(marks: Partial<Marks>, subjectCode?: string): Grade
   if (marks.cia1 != null) evaluatedMax += MAX.cia1;
   if (marks.cia2 != null) evaluatedMax += MAX.cia2;
   if (marks.class_participation != null) {
-    const hasMcqs = marks.mcq1 != null || marks.mcq2 != null || marks.mcq3 != null || marks.mcq4 != null || marks.mcq5 != null;
-    if (hasMcqs) {
-      let mcqCount = 0;
-      if (marks.mcq1 != null) mcqCount++;
-      if (marks.mcq2 != null) mcqCount++;
-      if (marks.mcq3 != null) mcqCount++;
-      if (marks.mcq4 != null) mcqCount++;
-      if (marks.mcq5 != null) mcqCount++;
-      evaluatedMax += (mcqCount / 5) * MAX.class_participation;
-    } else {
-      evaluatedMax += MAX.class_participation;
-    }
+    const mcqCount =
+      (marks.mcq1 != null ? 1 : 0) +
+      (marks.mcq2 != null ? 1 : 0) +
+      (marks.mcq3 != null ? 1 : 0) +
+      (marks.mcq4 != null ? 1 : 0) +
+      (marks.mcq5 != null ? 1 : 0);
+    evaluatedMax +=
+      mcqCount > 0 ? (mcqCount / 5) * MAX.class_participation : MAX.class_participation;
   }
   if (marks.cia3 != null) evaluatedMax += MAX.cia3;
   if (marks.end_sem != null) evaluatedMax += MAX.end_sem_scaled;
@@ -62,6 +58,17 @@ export function computeGrade(marks: Partial<Marks>, subjectCode?: string): Grade
     percentage: (grandTotal / MAX.grand_total) * 100,
     evaluatedMax,
   };
+}
+
+export function hasEnteredMarks(marks: Partial<Marks> | undefined): boolean {
+  if (!marks) return false;
+  return (
+    marks.cia1 != null ||
+    marks.cia2 != null ||
+    marks.class_participation != null ||
+    marks.cia3 != null ||
+    marks.end_sem != null
+  );
 }
 
 /** Clamps a numeric input to [0, max], allowing null (empty field). */

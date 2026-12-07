@@ -1,18 +1,21 @@
 import "server-only";
+import crypto from "crypto";
 import { cookies } from "next/headers";
 import { NextResponse } from "next/server";
 import {
-  hashSecretScrypt,
+  DUMMY_SCRYPT_HASH,
+  hmacDigest,
   hmacHex,
+  parseCookieHeader,
+  sha256Buf,
   sha256Hex,
-  timingSafeEqualHex,
+  timingSafeEqualHexAgainstBuf,
   verifySecretScrypt,
 } from "./crypto";
 import { AdminEnv, getAdminEnv } from "./env";
 
 export const ADMIN_SESSION_COOKIE_NAME = "mba_admin_session";
 const ADMIN_SESSION_TTL_SECONDS = 60 * 60 * 8; // 8 hours
-const DUMMY_ADMIN_SCRYPT_HASH = hashSecretScrypt("dummy-admin-timing-check");
 
 export interface AdminSessionPayload {
   sub: "admin";
@@ -27,22 +30,19 @@ export interface AuthenticatedAdmin {
   exp: number;
 }
 
-function parseCookieHeader(cookieHeader: string | null, name: string): string | undefined {
-  if (!cookieHeader) return undefined;
-  const parts = cookieHeader.split(";");
-  for (const part of parts) {
-    const idx = part.indexOf("=");
-    if (idx === -1) continue;
-    const key = part.slice(0, idx).trim();
-    if (key === name) {
-      return decodeURIComponent(part.slice(idx + 1).trim());
-    }
-  }
-  return undefined;
-}
+let cachedEnvKey = "";
+let cachedUsernameBuf: Buffer | null = null;
+let cachedBinding = "";
 
-function getCredentialBinding(env: AdminEnv): string {
-  return sha256Hex(`${env.adminUsername}:${env.adminPasswordHash}`).slice(0, 16);
+function getDerivedAdminMeta(env: AdminEnv): { usernameBuf: Buffer; binding: string } {
+  const key = `${env.adminUsername}\0${env.adminPasswordHash}`;
+  if (key === cachedEnvKey && cachedUsernameBuf) {
+    return { usernameBuf: cachedUsernameBuf, binding: cachedBinding };
+  }
+  cachedEnvKey = key;
+  cachedUsernameBuf = sha256Buf(env.adminUsername);
+  cachedBinding = sha256Hex(key).slice(0, 16);
+  return { usernameBuf: cachedUsernameBuf, binding: cachedBinding };
 }
 
 export function verifyAdminCredentials(
@@ -52,14 +52,12 @@ export function verifyAdminCredentials(
 ): boolean {
   const env = envOverride ?? getAdminEnv();
   if (!env) {
-    verifySecretScrypt(password, DUMMY_ADMIN_SCRYPT_HASH);
+    verifySecretScrypt(password, DUMMY_SCRYPT_HASH);
     return false;
   }
 
-  const usernameMatches = timingSafeEqualHex(
-    sha256Hex(username.trim()),
-    sha256Hex(env.adminUsername)
-  );
+  const { usernameBuf } = getDerivedAdminMeta(env);
+  const usernameMatches = crypto.timingSafeEqual(sha256Buf(username.trim()), usernameBuf);
   const passwordMatches = verifySecretScrypt(password, env.adminPasswordHash);
   return usernameMatches && passwordMatches;
 }
@@ -74,7 +72,7 @@ export function signAdminSessionToken(username: string, envOverride?: AdminEnv):
   const payload: AdminSessionPayload = {
     sub: "admin",
     u: username,
-    v: getCredentialBinding(env),
+    v: getDerivedAdminMeta(env).binding,
     iat: now,
     exp: now + ADMIN_SESSION_TTL_SECONDS,
   };
@@ -97,20 +95,21 @@ export function verifyAdminSessionToken(
   const sig = token.slice(dotIdx + 1);
   if (!encoded || !sig) return null;
 
-  const expectedSig = hmacHex(encoded, "admin_session", env.sessionSecret);
-  if (!timingSafeEqualHex(sig, expectedSig)) return null;
+  const expectedSig = hmacDigest(encoded, "admin_session", env.sessionSecret);
+  if (!timingSafeEqualHexAgainstBuf(sig, expectedSig)) return null;
 
   try {
     const parsed = JSON.parse(
       Buffer.from(encoded, "base64url").toString("utf8")
     ) as AdminSessionPayload;
 
+    const { usernameBuf, binding } = getDerivedAdminMeta(env);
     const now = Math.floor(Date.now() / 1000);
     if (
       parsed?.sub !== "admin" ||
       typeof parsed?.u !== "string" ||
-      !timingSafeEqualHex(sha256Hex(parsed.u), sha256Hex(env.adminUsername)) ||
-      parsed?.v !== getCredentialBinding(env) ||
+      !crypto.timingSafeEqual(sha256Buf(parsed.u), usernameBuf) ||
+      parsed?.v !== binding ||
       typeof parsed?.exp !== "number" ||
       parsed.exp < now
     ) {

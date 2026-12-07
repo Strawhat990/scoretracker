@@ -1,12 +1,8 @@
 import { NextResponse } from "next/server";
-import crypto from "crypto";
 import { requireAdmin } from "@/lib/server/adminAuth";
 import { logSecurityEvent } from "@/lib/server/audit";
-import {
-  generateSixDigitCode,
-  getClientIpHash,
-  hmacHex,
-} from "@/lib/server/crypto";
+import { getClientIpHash } from "@/lib/server/crypto";
+import { allocateSyncCode } from "@/lib/server/marksHelpers";
 import { verifySameOrigin } from "@/lib/server/origin";
 import { getSupabaseAdmin } from "@/lib/server/supabaseAdmin";
 import { uuidSchema } from "@/lib/server/validation";
@@ -46,32 +42,11 @@ export async function POST(
       return NextResponse.json({ error: "Profile not found" }, { status: 404 });
     }
 
-    const code = generateSixDigitCode();
-    const codeHash = hmacHex(code, "sync_code");
-    const expiresAt = new Date(Date.now() + 10 * 60 * 1000).toISOString();
-
-    let inserted = false;
-    for (let attempt = 0; attempt < 5; attempt++) {
-      const surrogateId = crypto.randomBytes(3).toString("hex");
-      const { error } = await supabase.from("sync_codes").insert({
-        code: surrogateId,
-        code_hash: codeHash,
-        profile_id: profileId,
-        expires_at: expiresAt,
-      });
-      if (!error) {
-        inserted = true;
-        break;
-      }
-      if (!error.message.toLowerCase().includes("duplicate")) {
-        console.error("Admin sync insert error:", error.message);
-        return NextResponse.json({ error: "Failed to create sync code" }, { status: 500 });
-      }
+    const allocated = await allocateSyncCode(supabase, profileId);
+    if (!allocated.ok) {
+      return NextResponse.json({ error: allocated.error }, { status: 500 });
     }
-
-    if (!inserted) {
-      return NextResponse.json({ error: "Could not allocate sync code" }, { status: 500 });
-    }
+    const code = allocated.code;
 
     await logSecurityEvent({
       eventType: "admin_sync_code_created",
