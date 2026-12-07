@@ -1,6 +1,8 @@
 import { NextResponse } from "next/server";
 import { authenticateDevice } from "@/lib/server/auth";
 import { verifySameOrigin } from "@/lib/server/origin";
+import { checkRateLimit } from "@/lib/server/rateLimit";
+import { isValidSubjectCode } from "@/lib/server/subjectsCache";
 import { getSupabaseAdmin } from "@/lib/server/supabaseAdmin";
 import { marksPatchSchema } from "@/lib/server/validation";
 
@@ -44,27 +46,29 @@ export async function PUT(
 
     const supabase = getSupabaseAdmin();
 
-    const { data: subject, error: subjErr } = await supabase
-      .from("subjects")
-      .select("code")
-      .eq("code", subjectCode)
-      .maybeSingle();
+    const [burstRl, subjectExists, existingResult] = await Promise.all([
+      checkRateLimit(`marks_write:${auth.deviceId}`, 120, 60, false),
+      isValidSubjectCode(subjectCode),
+      supabase
+        .from("marks")
+        .select("cia1, cia2, class_participation, mcq1, mcq2, mcq3, mcq4, mcq5, cia3, end_sem")
+        .eq("profile_id", auth.profileId)
+        .eq("subject_code", subjectCode)
+        .maybeSingle(),
+    ]);
 
-    if (subjErr) {
-      console.error("Subject lookup error:", subjErr.message);
-      return NextResponse.json({ error: "Failed to verify subject" }, { status: 500 });
+    if (!burstRl.allowed) {
+      return NextResponse.json(
+        { error: "Too many save requests. Please pause briefly." },
+        { status: 429, headers: { "Retry-After": String(burstRl.retryAfterSeconds) } }
+      );
     }
 
-    if (!subject) {
+    if (!subjectExists) {
       return NextResponse.json({ error: "Unknown subject" }, { status: 404 });
     }
 
-    const { data: existing, error: existingErr } = await supabase
-      .from("marks")
-      .select("cia1, cia2, class_participation, mcq1, mcq2, mcq3, mcq4, mcq5, cia3, end_sem")
-      .eq("profile_id", auth.profileId)
-      .eq("subject_code", subjectCode)
-      .maybeSingle();
+    const { data: existing, error: existingErr } = existingResult;
 
     if (existingErr) {
       console.error("Marks read error:", existingErr.message);

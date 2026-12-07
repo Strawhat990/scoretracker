@@ -3,6 +3,7 @@ import { requireAdmin } from "@/lib/server/adminAuth";
 import { logSecurityEvent } from "@/lib/server/audit";
 import { getClientIpHash } from "@/lib/server/crypto";
 import { verifySameOrigin } from "@/lib/server/origin";
+import { isValidSubjectCode } from "@/lib/server/subjectsCache";
 import { getSupabaseAdmin } from "@/lib/server/supabaseAdmin";
 import { adminMarksPatchSchema, uuidSchema } from "@/lib/server/validation";
 
@@ -54,11 +55,11 @@ export async function PUT(
 
     const [
       { data: profile, error: profErr },
-      { data: subject, error: subjErr },
+      subjectExists,
       { data: existing, error: existingErr },
     ] = await Promise.all([
       supabase.from("profiles").select("id").eq("id", profileId).maybeSingle(),
-      supabase.from("subjects").select("code").eq("code", subjectCode).maybeSingle(),
+      isValidSubjectCode(subjectCode),
       supabase
         .from("marks")
         .select("cia1, cia2, class_participation, mcq1, mcq2, mcq3, mcq4, mcq5, cia3, end_sem")
@@ -67,14 +68,14 @@ export async function PUT(
         .maybeSingle(),
     ]);
 
-    if (profErr || subjErr || existingErr) {
-      console.error("Admin marks lookup error:", profErr?.message ?? subjErr?.message ?? existingErr?.message);
+    if (profErr || existingErr) {
+      console.error("Admin marks lookup error:", profErr?.message ?? existingErr?.message);
       return NextResponse.json({ error: "Failed to verify profile or marks" }, { status: 500 });
     }
     if (!profile) {
       return NextResponse.json({ error: "Profile not found" }, { status: 404 });
     }
-    if (!subject) {
+    if (!subjectExists) {
       return NextResponse.json({ error: "Unknown subject" }, { status: 404 });
     }
 

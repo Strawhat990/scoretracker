@@ -3,6 +3,7 @@ import { authenticateDevice } from "@/lib/server/auth";
 import { logSecurityEvent } from "@/lib/server/audit";
 import { getClientIpHash, hashSecretScrypt } from "@/lib/server/crypto";
 import { verifySameOrigin } from "@/lib/server/origin";
+import { checkRateLimit } from "@/lib/server/rateLimit";
 import { getSupabaseAdmin } from "@/lib/server/supabaseAdmin";
 import { profileUpdateSchema } from "@/lib/server/validation";
 
@@ -32,6 +33,16 @@ export async function PATCH(req: Request) {
     }
 
     const { name, reg_no, recoveryPin } = parsed.data;
+    if (recoveryPin !== undefined) {
+      const pinRl = await checkRateLimit(`profile_pin:${auth.profileId}`, 10, 900, true);
+      if (!pinRl.allowed) {
+        return NextResponse.json(
+          { error: "Too many PIN changes. Please wait 15 minutes." },
+          { status: 429, headers: { "Retry-After": String(pinRl.retryAfterSeconds) } }
+        );
+      }
+    }
+
     const updatePayload: Record<string, unknown> = {
       updated_at: new Date().toISOString(),
     };

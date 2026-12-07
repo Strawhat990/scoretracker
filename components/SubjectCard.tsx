@@ -9,8 +9,8 @@ import ProgressSeal from "./ProgressSeal";
 interface SubjectCardProps {
   subject: Subject;
   marks: Partial<Marks>;
-  onChange: (field: keyof Marks, value: number | null) => void;
-  onBatchChange?: (patch: Partial<Marks>) => void;
+  onChange: (subjectCode: string, field: keyof Marks, value: number | null) => void;
+  onBatchChange?: (subjectCode: string, patch: Partial<Marks>) => void;
   defaultOpen?: boolean;
   index?: number;
 }
@@ -140,13 +140,13 @@ function SubjectCard({ subject, marks, onChange, onBatchChange, defaultOpen, ind
                                 }
                                 const cpVal = anyAnswered ? Number(total.toFixed(1)) : null;
                                 if (onBatchChange) {
-                                  onBatchChange({
+                                  onBatchChange(subject.code, {
                                     [mcqKey]: val,
                                     class_participation: cpVal,
                                   });
                                 } else {
-                                  onChange(mcqKey, val);
-                                  onChange("class_participation", cpVal);
+                                  onChange(subject.code, mcqKey, val);
+                                  onChange(subject.code, "class_participation", cpVal);
                                 }
                               }}
                               onFocus={(e) => e.target.select()}
@@ -176,7 +176,7 @@ function SubjectCard({ subject, marks, onChange, onBatchChange, defaultOpen, ind
                     style={cardStyle}
                     placeholder="—"
                     value={marks[f.key] ?? ""}
-                    onChange={(e) => onChange(f.key, clampInput(e.target.value, currentMax))}
+                    onChange={(e) => onChange(subject.code, f.key, clampInput(e.target.value, currentMax))}
                     onFocus={(e) => e.target.select()}
                     min={0}
                     max={currentMax}
@@ -210,7 +210,7 @@ function SubjectCard({ subject, marks, onChange, onBatchChange, defaultOpen, ind
                 style={cardStyle}
                 placeholder="—"
                 value={marks.end_sem ?? ""}
-                onChange={(e) => onChange("end_sem", clampInput(e.target.value, MAX.end_sem_scaled))}
+                onChange={(e) => onChange(subject.code, "end_sem", clampInput(e.target.value, MAX.end_sem_scaled))}
                 onFocus={(e) => e.target.select()}
                 min={0}
                 max={MAX.end_sem_scaled}

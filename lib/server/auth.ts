@@ -16,6 +16,16 @@ export interface AuthenticatedDevice {
   deviceId: string;
   profileId: string;
   via: "cookie" | "header";
+  lastSeenAt?: string | null;
+}
+
+const LAST_SEEN_REFRESH_MS = 5 * 60 * 1000;
+
+export function shouldRefreshLastSeen(lastSeenAt?: string | null): boolean {
+  if (!lastSeenAt) return true;
+  const parsed = Date.parse(lastSeenAt);
+  if (!Number.isFinite(parsed)) return true;
+  return Date.now() - parsed >= LAST_SEEN_REFRESH_MS;
 }
 
 function parseCookieHeader(cookieHeader: string | null, name: string): string | undefined {
@@ -56,7 +66,7 @@ export async function authenticateDevice(req: Request): Promise<AuthenticatedDev
   if (cookiePayload && uuidSchema.safeParse(cookiePayload.deviceId).success) {
     const { data: device } = await supabase
       .from("devices")
-      .select("device_id, profile_id, revoked_at")
+      .select("device_id, profile_id, revoked_at, last_seen_at")
       .eq("device_id", cookiePayload.deviceId)
       .maybeSingle();
 
@@ -65,6 +75,7 @@ export async function authenticateDevice(req: Request): Promise<AuthenticatedDev
         deviceId: device.device_id,
         profileId: device.profile_id,
         via: "cookie",
+        lastSeenAt: device.last_seen_at ?? null,
       };
     }
   }
@@ -76,7 +87,7 @@ export async function authenticateDevice(req: Request): Promise<AuthenticatedDev
   if (headerDeviceId && headerSecret && uuidSchema.safeParse(headerDeviceId).success) {
     const { data: device } = await supabase
       .from("devices")
-      .select("device_id, profile_id, secret_hash, revoked_at")
+      .select("device_id, profile_id, secret_hash, revoked_at, last_seen_at")
       .eq("device_id", headerDeviceId)
       .maybeSingle();
 
@@ -90,6 +101,7 @@ export async function authenticateDevice(req: Request): Promise<AuthenticatedDev
         deviceId: device.device_id,
         profileId: device.profile_id,
         via: "header",
+        lastSeenAt: device.last_seen_at ?? null,
       };
     }
   }

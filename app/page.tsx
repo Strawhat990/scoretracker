@@ -1,7 +1,7 @@
 "use client";
 
 import dynamic from "next/dynamic";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 /** Count-up hook for the sidebar hero number (delight — rare/first-time) */
 function useCountUp(target: number, duration = 600) {
@@ -34,11 +34,53 @@ function useCountUp(target: number, duration = 600) {
   return display;
 }
 
+const SidebarOverallCard = memo(function SidebarOverallCard({
+  trimester,
+  overall,
+  subjectCount,
+}: {
+  trimester: number;
+  overall: number;
+  subjectCount: number;
+}) {
+  const overallDisplay = useCountUp(overall);
+  return (
+    <div
+      className="glass-card--static rounded-2xl p-5 sidebar-enter"
+      style={{ ["--accent" as any]: "#93C5FD", ["--glow" as any]: "rgba(147,197,253,0.3)", ["--delay" as any]: "80ms" }}
+    >
+      <p className="mb-1 font-mono text-[10px] uppercase tracking-widest text-white/40">
+        MBA · Trimester {trimester}
+      </p>
+      <p className="font-serif text-[13px] font-semibold text-white/60 mb-3">Overall Average</p>
+      <div className="flex items-end gap-1 mb-3">
+        <span className="font-mono text-4xl font-bold text-white leading-none">{overallDisplay.toFixed(1)}</span>
+        <span className="font-mono text-lg text-white/40 mb-0.5">/100</span>
+      </div>
+      <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/[0.08]">
+        <div
+          className="h-full rounded-full progress-bar"
+          style={{
+            width: `${Math.min(overall, 100)}%`,
+            background: "linear-gradient(90deg, #60A5FA, #93C5FD)",
+            boxShadow: "0 0 10px rgba(147,197,253,0.4)",
+          }}
+        />
+      </div>
+      <p className="mt-2 font-mono text-[10px] text-white/35">
+        Across {subjectCount} subjects
+      </p>
+    </div>
+  );
+});
+
 const TRIMESTER_KEY = "mba-tracker:trimester";
 const SUBJECTS_CACHE_KEY = "mba-tracker:subjects-cache";
 const SUBJECTS_CACHE_TTL = 86400000; // 24h
+const STABLE_EMPTY_MARKS: Partial<Marks> = {};
 
 import {
+  ApiError,
   PENDING_EXTRA_KEY,
   PENDING_MARKS_KEY,
   PIN_NUDGE_DISMISSED_KEY,
@@ -135,7 +177,7 @@ export default function DashboardPage() {
   const saveTimers = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
   const retryCounts = useRef<Record<string, number>>({});
 
-  async function flushSubject(subjectCode: string, keepalive = false) {
+  const flushSubject = useCallback(async (subjectCode: string, keepalive = false) => {
     const patch = pendingMarksRef.current[subjectCode];
     if (!patch || Object.keys(patch).length === 0) return;
 
@@ -163,8 +205,11 @@ export default function DashboardPage() {
         Object.keys(pendingMarksRef.current).length > 0 ||
         Object.keys(pendingExtraRef.current).length > 0;
       if (!anyLeft) setSaveState("saved");
-    } catch {
+    } catch (err) {
       setSaveState("error");
+      if (err instanceof ApiError && err.status >= 400 && err.status < 500) {
+        return;
+      }
       if (!keepalive) {
         const attempt = (retryCounts.current[subjectCode] ?? 0) + 1;
         retryCounts.current[subjectCode] = attempt;
@@ -175,9 +220,9 @@ export default function DashboardPage() {
         }, delay);
       }
     }
-  }
+  }, []);
 
-  async function flushExtra(key: ExtraKey, keepalive = false) {
+  const flushExtra = useCallback(async (key: ExtraKey, keepalive = false) => {
     if (!(key in pendingExtraRef.current)) return;
     const val = pendingExtraRef.current[key] ?? null;
     const timerKey = `extra_${key}`;
@@ -194,8 +239,11 @@ export default function DashboardPage() {
         Object.keys(pendingMarksRef.current).length > 0 ||
         Object.keys(pendingExtraRef.current).length > 0;
       if (!anyLeft) setSaveState("saved");
-    } catch {
+    } catch (err) {
       setSaveState("error");
+      if (err instanceof ApiError && err.status >= 400 && err.status < 500) {
+        return;
+      }
       if (!keepalive) {
         const attempt = (retryCounts.current[timerKey] ?? 0) + 1;
         retryCounts.current[timerKey] = attempt;
@@ -206,7 +254,7 @@ export default function DashboardPage() {
         }, delay);
       }
     }
-  }
+  }, []);
 
   function flushAllPending(keepalive = false) {
     Object.values(saveTimers.current).forEach(clearTimeout);
@@ -326,33 +374,39 @@ export default function DashboardPage() {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  function handleBatchChange(subjectCode: string, patch: Partial<Marks>) {
-    if (!profileId) return;
+  const handleBatchChange = useCallback(
+    (subjectCode: string, patch: Partial<Marks>) => {
+      if (!profileId) return;
 
-    setMarks((prev) => ({
-      ...prev,
-      [subjectCode]: { ...prev[subjectCode], ...patch },
-    }));
+      setMarks((prev) => ({
+        ...prev,
+        [subjectCode]: { ...prev[subjectCode], ...patch },
+      }));
 
-    pendingMarksRef.current = {
-      ...pendingMarksRef.current,
-      [subjectCode]: {
-        ...(pendingMarksRef.current[subjectCode] ?? {}),
-        ...patch,
-      },
-    };
-    writeJsonStorage(PENDING_MARKS_KEY, pendingMarksRef.current);
+      pendingMarksRef.current = {
+        ...pendingMarksRef.current,
+        [subjectCode]: {
+          ...(pendingMarksRef.current[subjectCode] ?? {}),
+          ...patch,
+        },
+      };
+      writeJsonStorage(PENDING_MARKS_KEY, pendingMarksRef.current);
 
-    clearTimeout(saveTimers.current[subjectCode]);
-    setSaveState("saving");
-    saveTimers.current[subjectCode] = setTimeout(() => {
-      flushSubject(subjectCode);
-    }, 400);
-  }
+      clearTimeout(saveTimers.current[subjectCode]);
+      setSaveState("saving");
+      saveTimers.current[subjectCode] = setTimeout(() => {
+        flushSubject(subjectCode);
+      }, 400);
+    },
+    [profileId, flushSubject]
+  );
 
-  function handleChange(subjectCode: string, field: keyof Marks, value: number | null) {
-    handleBatchChange(subjectCode, { [field]: value });
-  }
+  const handleChange = useCallback(
+    (subjectCode: string, field: keyof Marks, value: number | null) => {
+      handleBatchChange(subjectCode, { [field]: value });
+    },
+    [handleBatchChange]
+  );
 
   const availableTrimesters = useMemo(
     () => [...new Set(allSubjects.map((s) => s.trimester))].sort(),
@@ -384,9 +438,6 @@ export default function DashboardPage() {
     !hasRecoveryKey &&
     !pinNudgeDismissed &&
     (Boolean(profileName || profileRegNo) || hasAnySavedMarks);
-
-  // Count-up for sidebar hero number (delight — renders only on desktop lg+)
-  const overallDisplay = useCountUp(overall);
 
   if (loading) {
     return (
@@ -597,9 +648,9 @@ export default function DashboardPage() {
           <SubjectCard
             key={s.code}
             subject={s}
-            marks={marks[s.code] ?? {}}
-            onChange={(field, value) => handleChange(s.code, field, value)}
-            onBatchChange={(patch) => handleBatchChange(s.code, patch)}
+            marks={marks[s.code] ?? STABLE_EMPTY_MARKS}
+            onChange={handleChange}
+            onBatchChange={handleBatchChange}
             defaultOpen={false}
             index={i}
           />
@@ -675,33 +726,11 @@ export default function DashboardPage() {
           <div className="sticky top-6 space-y-4">
 
             {/* Overall score card */}
-            <div
-              className="glass-card--static rounded-2xl p-5 sidebar-enter"
-              style={{ ["--accent" as any]: "#93C5FD", ["--glow" as any]: "rgba(147,197,253,0.3)", ["--delay" as any]: "80ms" }}
-            >
-              <p className="mb-1 font-mono text-[10px] uppercase tracking-widest text-white/40">
-                MBA · Trimester {trimester}
-              </p>
-              <p className="font-serif text-[13px] font-semibold text-white/60 mb-3">Overall Average</p>
-              <div className="flex items-end gap-1 mb-3">
-                <span className="font-mono text-4xl font-bold text-white leading-none">{overallDisplay.toFixed(1)}</span>
-                <span className="font-mono text-lg text-white/40 mb-0.5">/100</span>
-              </div>
-              {/* Overall progress bar */}
-              <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/[0.08]">
-                <div
-                  className="h-full rounded-full progress-bar"
-                  style={{
-                    width: `${Math.min(overall, 100)}%`,
-                    background: "linear-gradient(90deg, #60A5FA, #93C5FD)",
-                    boxShadow: "0 0 10px rgba(147,197,253,0.4)",
-                  }}
-                />
-              </div>
-              <p className="mt-2 font-mono text-[10px] text-white/35">
-                Across {subjects.length} subjects
-              </p>
-            </div>
+            <SidebarOverallCard
+              trimester={trimester}
+              overall={overall}
+              subjectCount={subjects.length}
+            />
 
             {/* Per-subject mini scores */}
             {subjects.length > 0 && (

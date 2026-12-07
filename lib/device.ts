@@ -24,6 +24,15 @@ export function clearLocalSession(): void {
   clearPendingDrafts();
 }
 
+export class ApiError extends Error {
+  status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.name = "ApiError";
+    this.status = status;
+  }
+}
+
 export interface DashboardResponse {
   deviceId: string;
   profileId: string;
@@ -191,7 +200,7 @@ export async function saveSubjectMarks(
   });
   if (!res.ok) {
     const err = await res.json().catch(() => ({}));
-    throw new Error(err?.error ?? "Failed to save marks");
+    throw new ApiError(res.status, err?.error ?? "Failed to save marks");
   }
 }
 
@@ -207,7 +216,7 @@ export async function saveExtraMark(
   });
   if (!res.ok) {
     const err = await res.json().catch(() => ({}));
-    throw new Error(err?.error ?? "Failed to save extra marks");
+    throw new ApiError(res.status, err?.error ?? "Failed to save extra marks");
   }
 }
 

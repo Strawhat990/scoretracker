@@ -13,8 +13,14 @@ interface AdminProfileDrawerProps {
   profileExtraMarks: AdminExtraMark[];
   devices: AdminDevice[];
   onClose: () => void;
-  onUpdated: () => Promise<void>;
-  onDeleted: () => Promise<void>;
+  onProfilePatched: (
+    profileId: string,
+    patch: Partial<Pick<AdminProfile, "name" | "reg_no" | "hasRecoveryPin" | "hasRecoveryKey" | "updated_at">>
+  ) => void;
+  onSubjectSaved: (profileId: string, subjectCode: string, savedRow: Partial<Marks>, updatedAt: string) => void;
+  onExtraSaved: (profileId: string, type: "mentoring" | "aim", marks: number | null, updatedAt: string) => void;
+  onDeviceToggled: (deviceId: string, revokedAt: string | null) => void;
+  onDeleted: (profileId: string) => void;
 }
 
 const SCORE_FIELDS: {
@@ -36,7 +42,10 @@ export default function AdminProfileDrawer({
   profileExtraMarks,
   devices,
   onClose,
-  onUpdated,
+  onProfilePatched,
+  onSubjectSaved,
+  onExtraSaved,
+  onDeviceToggled,
   onDeleted,
 }: AdminProfileDrawerProps) {
   const [name, setName] = useState(profile.name ?? "");
@@ -81,7 +90,9 @@ export default function AdminProfileDrawer({
     const aimRow = profileExtraMarks.find((e) => e.type === "aim")?.marks ?? null;
     setMentoring(men);
     setAim(aimRow);
-  }, [profile, subjects, profileMarks, profileExtraMarks]);
+    // Reset drafts only when switching to a different student profile
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [profile.id]);
 
   async function patchProfile(payload: Record<string, unknown>, successText: string) {
     setProfileSaving(true);
@@ -101,7 +112,15 @@ export default function AdminProfileDrawer({
       }
       setNewPin("");
       setProfileMsg({ type: "ok", text: successText });
-      await onUpdated();
+      const patch: Partial<Pick<AdminProfile, "name" | "reg_no" | "hasRecoveryPin" | "hasRecoveryKey" | "updated_at">> = {
+        updated_at: data.updatedAt ?? new Date().toISOString(),
+      };
+      if ("name" in payload) patch.name = (payload.name as string | null) ?? null;
+      if ("reg_no" in payload) patch.reg_no = (payload.reg_no as string | null) ?? null;
+      if (payload.clearRecoveryPin) patch.hasRecoveryPin = false;
+      else if (payload.recoveryPin) patch.hasRecoveryPin = true;
+      if (payload.clearRecoveryKey) patch.hasRecoveryKey = false;
+      onProfilePatched(profile.id, patch);
     } catch {
       setProfileMsg({ type: "err", text: "Network error" });
     } finally {
@@ -204,7 +223,7 @@ export default function AdminProfileDrawer({
         return;
       }
       setSubjectNotice((prev) => ({ ...prev, [code]: "Saved ✓" }));
-      await onUpdated();
+      onSubjectSaved(profile.id, code, payload, data.updatedAt ?? new Date().toISOString());
     } catch {
       setSubjectNotice((prev) => ({ ...prev, [code]: "Network error" }));
     } finally {
@@ -225,8 +244,9 @@ export default function AdminProfileDrawer({
           body: JSON.stringify({ marks: value }),
         }
       );
+      const data = await res.json().catch(() => ({}));
       if (res.ok) {
-        await onUpdated();
+        onExtraSaved(profile.id, type, value, data.updatedAt ?? new Date().toISOString());
       }
     } finally {
       setSavingExtra(null);
@@ -243,8 +263,9 @@ export default function AdminProfileDrawer({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ revoked: !device.revoked_at }),
       });
+      const data = await res.json().catch(() => ({}));
       if (res.ok) {
-        await onUpdated();
+        onDeviceToggled(device.device_id, data.revoked_at ?? null);
       }
     } finally {
       setDeviceBusy(null);
@@ -261,7 +282,7 @@ export default function AdminProfileDrawer({
         cache: "no-store",
       });
       if (res.ok) {
-        await onDeleted();
+        onDeleted(profile.id);
       }
     } finally {
       setDeleting(false);

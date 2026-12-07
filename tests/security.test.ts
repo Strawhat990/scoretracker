@@ -182,6 +182,10 @@ describe("route handler security invariants", () => {
     const upsertedRows: any[] = [];
 
     const mockSupabase = {
+      rpc: vi.fn().mockResolvedValue({
+        data: [{ allowed: true, remaining: 119, retry_after_seconds: 0 }],
+        error: null,
+      }),
       from: vi.fn((table: string) => {
         if (table === "devices") {
           return {
@@ -358,6 +362,10 @@ describe("route handler security invariants", () => {
     const upsertSpy = vi.fn();
 
     const mockSupabase = {
+      rpc: vi.fn().mockResolvedValue({
+        data: [{ allowed: true, remaining: 119, retry_after_seconds: 0 }],
+        error: null,
+      }),
       from: vi.fn((table: string) => {
         if (table === "devices") {
           return {
@@ -931,5 +939,161 @@ describe("hardening and admin security invariants", () => {
       }
     );
     expect(csrfRes.status).toBe(403);
+  });
+
+  it("caches valid subject codes in memory to avoid repeated DB lookups", async () => {
+    const selectSpy = vi.fn(async () => ({
+      data: [{ code: "MBA131" }, { code: "MBA236" }],
+      error: null,
+    }));
+
+    vi.doMock("@/lib/server/supabaseAdmin", () => ({
+      getSupabaseAdmin: () => ({
+        from: (table: string) => {
+          if (table === "subjects") {
+            return { select: selectSpy };
+          }
+          return {};
+        },
+      }),
+    }));
+
+    const { isValidSubjectCode, clearSubjectsCache } = await import("@/lib/server/subjectsCache");
+    clearSubjectsCache();
+
+    expect(await isValidSubjectCode("MBA131")).toBe(true);
+    expect(await isValidSubjectCode("MBA236")).toBe(true);
+    expect(selectSpy).toHaveBeenCalledTimes(1);
+
+    // Unknown code triggers refresh once
+    expect(await isValidSubjectCode("NOPE999")).toBe(false);
+    expect(selectSpy).toHaveBeenCalledTimes(2);
+  });
+
+  it("skips redundant devices.last_seen_at updates when recently seen (<5m)", async () => {
+    const deviceId = "55555555-5555-4555-8555-555555555555";
+    const profileId = "66666666-6666-4666-8666-666666666666";
+    const updateSpy = vi.fn(() => ({ eq: async () => ({ error: null }) }));
+
+    const mockSupabase = {
+      from: vi.fn((table: string) => {
+        if (table === "devices") {
+          return {
+            select: () => ({
+              eq: () => ({
+                maybeSingle: async () => ({
+                  data: {
+                    device_id: deviceId,
+                    profile_id: profileId,
+                    revoked_at: null,
+                    last_seen_at: new Date().toISOString(),
+                  },
+                  error: null,
+                }),
+              }),
+            }),
+            update: updateSpy,
+          };
+        }
+        if (table === "subjects") {
+          return { select: () => ({ order: async () => ({ data: [], error: null }) }) };
+        }
+        if (table === "marks" || table === "extra_marks") {
+          return { select: () => ({ eq: async () => ({ data: [], error: null }) }) };
+        }
+        if (table === "profiles") {
+          return {
+            select: () => ({
+              eq: () => ({
+                single: async () => ({
+                  data: { name: null, reg_no: null, recovery_pin_hash: null, recovery_key_hash: null },
+                  error: null,
+                }),
+              }),
+            }),
+          };
+        }
+        return {};
+      }),
+    };
+
+    vi.doMock("@/lib/server/supabaseAdmin", () => ({
+      getSupabaseAdmin: () => mockSupabase,
+    }));
+
+    const { GET } = await import("@/app/api/dashboard/route");
+    const token = signSessionToken(deviceId, TEST_SECRET);
+    const res = await GET(
+      new Request("https://scoretracker-lyart.vercel.app/api/dashboard", {
+        headers: { cookie: `mba_device_session=${encodeURIComponent(token)}` },
+      })
+    );
+    expect(res.status).toBe(200);
+    expect(updateSpy).not.toHaveBeenCalled();
+  });
+
+  it("rate-limits recoveryPin updates on PATCH /api/profile and throws ApiError on 4xx saves", async () => {
+    const deviceId = "77777777-7777-4777-8777-777777777777";
+    const profileId = "88888888-8888-4888-8888-888888888888";
+
+    const mockSupabase = {
+      rpc: vi.fn().mockResolvedValue({
+        data: [{ allowed: false, remaining: 0, retry_after_seconds: 600 }],
+        error: null,
+      }),
+      from: vi.fn((table: string) => {
+        if (table === "devices") {
+          return {
+            select: () => ({
+              eq: () => ({
+                maybeSingle: async () => ({
+                  data: { device_id: deviceId, profile_id: profileId, revoked_at: null },
+                  error: null,
+                }),
+              }),
+            }),
+          };
+        }
+        return {};
+      }),
+    };
+
+    vi.doMock("@/lib/server/supabaseAdmin", () => ({
+      getSupabaseAdmin: () => mockSupabase,
+    }));
+
+    const { PATCH } = await import("@/app/api/profile/route");
+    const token = signSessionToken(deviceId, TEST_SECRET);
+    const res = await PATCH(
+      new Request("https://scoretracker-lyart.vercel.app/api/profile", {
+        method: "PATCH",
+        headers: {
+          "Content-Type": "application/json",
+          origin: "https://scoretracker-lyart.vercel.app",
+          cookie: `mba_device_session=${encodeURIComponent(token)}`,
+        },
+        body: JSON.stringify({ recoveryPin: "4829" }),
+      })
+    );
+    expect(res.status).toBe(429);
+    expect(res.headers.get("Retry-After")).toBe("600");
+
+    // Verify client ApiError preserves HTTP status for non-retryable 4xx
+    vi.stubGlobal("window", {});
+    vi.stubGlobal("localStorage", { getItem: () => null, setItem: () => {}, removeItem: () => {} });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response(JSON.stringify({ error: "Unauthorized" }), { status: 401 }))
+    );
+    try {
+      const { saveSubjectMarks, ApiError } = await import("@/lib/device");
+      await expect(saveSubjectMarks("MBA131", { cia1: 12 })).rejects.toMatchObject({
+        name: "ApiError",
+        status: 401,
+      });
+      expect(new ApiError(403, "Forbidden").status).toBe(403);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

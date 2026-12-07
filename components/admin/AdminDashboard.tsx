@@ -81,13 +81,21 @@ export default function AdminDashboard({ username }: AdminDashboardProps) {
   );
 
   const marksByProfile = useMemo(() => {
-    const map = new Map<string, Marks[]>();
+    const listMap = new Map<string, Marks[]>();
+    const codeMap = new Map<string, Map<string, Marks>>();
     for (const m of data?.marks ?? []) {
-      const arr = map.get(m.profile_id) ?? [];
+      const arr = listMap.get(m.profile_id) ?? [];
       arr.push(m);
-      map.set(m.profile_id, arr);
+      listMap.set(m.profile_id, arr);
+
+      let byCode = codeMap.get(m.profile_id);
+      if (!byCode) {
+        byCode = new Map<string, Marks>();
+        codeMap.set(m.profile_id, byCode);
+      }
+      byCode.set(m.subject_code, m);
     }
-    return map;
+    return { listMap, codeMap };
   }, [data?.marks]);
 
   const extraByProfile = useMemo(() => {
@@ -113,10 +121,11 @@ export default function AdminDashboard({ username }: AdminDashboardProps) {
   const enrichedProfiles = useMemo(() => {
     if (!data) return [];
     return data.profiles.map((p) => {
-      const pMarks = marksByProfile.get(p.id) ?? [];
+      const pMarks = marksByProfile.listMap.get(p.id) ?? [];
+      const pMarksByCode = marksByProfile.codeMap.get(p.id);
       const pDevices = devicesByProfile.get(p.id) ?? [];
       const trimTotals = subjectsForTrim.map((s) => {
-        const row = pMarks.find((m) => m.subject_code === s.code) ?? {};
+        const row = pMarksByCode?.get(s.code) ?? {};
         return computeGrade(row, s.code);
       });
       const avg =
@@ -141,6 +150,7 @@ export default function AdminDashboard({ username }: AdminDashboardProps) {
       return {
         profile: p,
         marks: pMarks,
+        marksByCode: pMarksByCode,
         devices: pDevices,
         avg,
         enteredSubjects,
@@ -218,7 +228,7 @@ export default function AdminDashboard({ username }: AdminDashboardProps) {
     return subjectsForTrim.map((s) => {
       const scores: number[] = [];
       for (const item of enrichedProfiles) {
-        const row = item.marks.find((m) => m.subject_code === s.code);
+        const row = item.marksByCode?.get(s.code);
         if (!row) continue;
         const g = computeGrade(row, s.code);
         if (g.evaluatedMax > 0) scores.push(g.grandTotal);
@@ -229,6 +239,101 @@ export default function AdminDashboard({ username }: AdminDashboardProps) {
       return { subject: s, count: scores.length, avg, max, min };
     });
   }, [subjectsForTrim, enrichedProfiles]);
+
+  const handleProfilePatched = useCallback(
+    (
+      profileId: string,
+      patch: Partial<Pick<AdminProfile, "name" | "reg_no" | "hasRecoveryPin" | "hasRecoveryKey" | "updated_at">>
+    ) => {
+      setData((prev) =>
+        prev
+          ? {
+              ...prev,
+              profiles: prev.profiles.map((p) => (p.id === profileId ? { ...p, ...patch } : p)),
+            }
+          : prev
+      );
+    },
+    []
+  );
+
+  const handleSubjectSaved = useCallback(
+    (profileId: string, subjectCode: string, savedRow: Partial<Marks>, updatedAt: string) => {
+      setData((prev) => {
+        if (!prev) return prev;
+        const idx = prev.marks.findIndex(
+          (m) => m.profile_id === profileId && m.subject_code === subjectCode
+        );
+        const nextRow: Marks = {
+          profile_id: profileId,
+          subject_code: subjectCode,
+          cia1: savedRow.cia1 ?? null,
+          cia2: savedRow.cia2 ?? null,
+          class_participation: savedRow.class_participation ?? null,
+          mcq1: savedRow.mcq1 ?? null,
+          mcq2: savedRow.mcq2 ?? null,
+          mcq3: savedRow.mcq3 ?? null,
+          mcq4: savedRow.mcq4 ?? null,
+          mcq5: savedRow.mcq5 ?? null,
+          cia3: savedRow.cia3 ?? null,
+          end_sem: savedRow.end_sem ?? null,
+          updated_at: updatedAt,
+        };
+        const nextMarks =
+          idx >= 0
+            ? prev.marks.map((m, i) => (i === idx ? nextRow : m))
+            : [...prev.marks, nextRow];
+        return { ...prev, marks: nextMarks };
+      });
+    },
+    []
+  );
+
+  const handleExtraSaved = useCallback(
+    (profileId: string, type: "mentoring" | "aim", marksVal: number | null, updatedAt: string) => {
+      setData((prev) => {
+        if (!prev) return prev;
+        const idx = prev.extraMarks.findIndex(
+          (e) => e.profile_id === profileId && e.type === type
+        );
+        const nextItem = { profile_id: profileId, type, marks: marksVal, updated_at: updatedAt };
+        const nextExtra =
+          idx >= 0
+            ? prev.extraMarks.map((e, i) => (i === idx ? nextItem : e))
+            : [...prev.extraMarks, nextItem];
+        return { ...prev, extraMarks: nextExtra };
+      });
+    },
+    []
+  );
+
+  const handleDeviceToggled = useCallback((deviceId: string, revokedAt: string | null) => {
+    setData((prev) =>
+      prev
+        ? {
+            ...prev,
+            devices: prev.devices.map((d) =>
+              d.device_id === deviceId ? { ...d, revoked_at: revokedAt } : d
+            ),
+          }
+        : prev
+    );
+  }, []);
+
+  const handleProfileDeleted = useCallback((profileId: string) => {
+    setSelectedProfileId(null);
+    setData((prev) =>
+      prev
+        ? {
+            ...prev,
+            profiles: prev.profiles.filter((p) => p.id !== profileId),
+            marks: prev.marks.filter((m) => m.profile_id !== profileId),
+            extraMarks: prev.extraMarks.filter((e) => e.profile_id !== profileId),
+            devices: prev.devices.filter((d) => d.profile_id !== profileId),
+          }
+        : prev
+    );
+  }, []);
 
   function handleExportCsv() {
     if (!data) return;
@@ -244,7 +349,7 @@ export default function AdminDashboard({ username }: AdminDashboardProps) {
     ];
     const rows = filteredProfiles.map((item) => {
       const subjectScores = subjectsForTrim.map((s) => {
-        const m = item.marks.find((r) => r.subject_code === s.code);
+        const m = item.marksByCode?.get(s.code);
         return m ? computeGrade(m, s.code).grandTotal.toFixed(1) : "";
       });
       return [
@@ -675,15 +780,15 @@ export default function AdminDashboard({ username }: AdminDashboardProps) {
         <AdminProfileDrawer
           profile={selectedProfile}
           subjects={data.subjects}
-          profileMarks={marksByProfile.get(selectedProfile.id) ?? []}
+          profileMarks={marksByProfile.listMap.get(selectedProfile.id) ?? []}
           profileExtraMarks={extraByProfile.get(selectedProfile.id) ?? []}
           devices={devicesByProfile.get(selectedProfile.id) ?? []}
           onClose={() => setSelectedProfileId(null)}
-          onUpdated={loadOverview}
-          onDeleted={async () => {
-            setSelectedProfileId(null);
-            await loadOverview();
-          }}
+          onProfilePatched={handleProfilePatched}
+          onSubjectSaved={handleSubjectSaved}
+          onExtraSaved={handleExtraSaved}
+          onDeviceToggled={handleDeviceToggled}
+          onDeleted={handleProfileDeleted}
         />
       )}
     </main>

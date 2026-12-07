@@ -1,5 +1,9 @@
 import { NextResponse } from "next/server";
-import { attachSessionCookie, authenticateDevice } from "@/lib/server/auth";
+import {
+  attachSessionCookie,
+  authenticateDevice,
+  shouldRefreshLastSeen,
+} from "@/lib/server/auth";
 import { getSupabaseAdmin } from "@/lib/server/supabaseAdmin";
 
 export const dynamic = "force-dynamic";
@@ -14,6 +18,8 @@ export async function GET(req: Request) {
     }
 
     const supabase = getSupabaseAdmin();
+
+    const refreshLastSeen = shouldRefreshLastSeen(auth.lastSeenAt);
 
     const [
       { data: subjects, error: subjErr },
@@ -40,10 +46,14 @@ export async function GET(req: Request) {
         .from("extra_marks")
         .select("type, marks, updated_at")
         .eq("profile_id", auth.profileId),
-      supabase
-        .from("devices")
-        .update({ last_seen_at: new Date().toISOString() })
-        .eq("device_id", auth.deviceId),
+      ...(refreshLastSeen
+        ? [
+            supabase
+              .from("devices")
+              .update({ last_seen_at: new Date().toISOString() })
+              .eq("device_id", auth.deviceId),
+          ]
+        : []),
     ]);
 
     if (subjErr || marksErr || profErr || extraErr) {

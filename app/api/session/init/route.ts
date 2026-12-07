@@ -1,6 +1,10 @@
 import { NextResponse } from "next/server";
 import crypto from "crypto";
-import { attachSessionCookie, authenticateDevice } from "@/lib/server/auth";
+import {
+  attachSessionCookie,
+  authenticateDevice,
+  shouldRefreshLastSeen,
+} from "@/lib/server/auth";
 import { logSecurityEvent } from "@/lib/server/audit";
 import { verifySameOrigin } from "@/lib/server/origin";
 import {
@@ -23,10 +27,12 @@ export async function POST(req: Request) {
     const now = new Date().toISOString();
 
     if (existingAuth) {
-      await supabase
-        .from("devices")
-        .update({ last_seen_at: now })
-        .eq("device_id", existingAuth.deviceId);
+      if (shouldRefreshLastSeen(existingAuth.lastSeenAt)) {
+        await supabase
+          .from("devices")
+          .update({ last_seen_at: now })
+          .eq("device_id", existingAuth.deviceId);
+      }
 
       const res = NextResponse.json({
         deviceId: existingAuth.deviceId,
@@ -98,11 +104,18 @@ export async function POST(req: Request) {
             return res;
           }
 
+          const claimFailRl = await checkRateLimit(`legacy_claim_fail:${ipHash}`, 5, 900);
           await logSecurityEvent({
             eventType: "legacy_claim_rejected",
             deviceId: legacyDeviceId,
             ipHash,
           });
+          if (!claimFailRl.allowed) {
+            return NextResponse.json(
+              { error: "Too many invalid claim attempts. Please wait." },
+              { status: 429, headers: { "Retry-After": String(claimFailRl.retryAfterSeconds) } }
+            );
+          }
           return NextResponse.json(
             { error: "Device already claimed" },
             { status: 401 }
