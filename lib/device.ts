@@ -249,6 +249,7 @@ export async function redeemSyncCode(code: string): Promise<string> {
   }
   clearPendingDrafts();
   localStorage.setItem(PROFILE_ID_KEY, data.profileId);
+  if (data.deviceSecret) localStorage.setItem(DEVICE_SECRET_KEY, data.deviceSecret);
   localStorage.setItem(RECOVERY_DONE_KEY, "true");
   return data.profileId as string;
 }

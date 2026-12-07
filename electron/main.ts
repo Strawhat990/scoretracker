@@ -98,9 +98,15 @@ function createWindow(savedState: WindowState | null) {
       webSecurity: true,              // enforce same-origin
       allowRunningInsecureContent: false,
       experimentalFeatures: false,
+      navigateOnDragDrop: false,
       session: ses,
       preload: path.join(__dirname, "preload.js"),
     },
+  });
+
+  // ── Disallow <webview> attachment ─────────────────────────────────────────
+  mainWindow.webContents.on("will-attach-webview", (event) => {
+    event.preventDefault();
   });
 
   // ── Block navigation to non-allow-listed origins ──────────────────────────

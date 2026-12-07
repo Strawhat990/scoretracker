@@ -618,3 +618,318 @@ describe("client session and draft hygiene", () => {
     }
   });
 });
+
+describe("hardening and admin security invariants", () => {
+  const ADMIN_PASS = "CorrectHorseBatteryStaple99!";
+  let adminEnv: {
+    adminUsername: string;
+    adminPasswordHash: string;
+    sessionSecret: string;
+  };
+
+  beforeEach(() => {
+    vi.resetModules();
+    adminEnv = {
+      adminUsername: "philip_admin",
+      adminPasswordHash: hashSecretScrypt(ADMIN_PASS),
+      sessionSecret: TEST_SECRET,
+    };
+    process.env.NEXT_PUBLIC_SUPABASE_URL = "https://example.supabase.co";
+    process.env.SUPABASE_SERVICE_ROLE_KEY = "test-service-role-key";
+    process.env.SESSION_SIGNING_SECRET = TEST_SECRET;
+    process.env.ADMIN_USERNAME = adminEnv.adminUsername;
+    process.env.ADMIN_PASSWORD_HASH = adminEnv.adminPasswordHash;
+  });
+
+  it("prefers trusted x-vercel-forwarded-for over spoofable x-forwarded-for", async () => {
+    const { getClientIpHash } = await import("@/lib/server/crypto");
+    const reqA = new Request("https://scoretracker-lyart.vercel.app/api/recover", {
+      headers: {
+        "x-vercel-forwarded-for": "203.0.113.10",
+        "x-forwarded-for": "198.51.100.1",
+      },
+    });
+    const reqB = new Request("https://scoretracker-lyart.vercel.app/api/recover", {
+      headers: {
+        "x-vercel-forwarded-for": "203.0.113.10",
+        "x-forwarded-for": "198.51.100.250",
+      },
+    });
+    expect(getClientIpHash(reqA, TEST_SECRET)).toBe(getClientIpHash(reqB, TEST_SECRET));
+  });
+
+  it("blocks cross-site Origin and Sec-Fetch-Site headers via verifySameOrigin", async () => {
+    const { verifySameOrigin } = await import("@/lib/server/origin");
+    expect(
+      verifySameOrigin(
+        new Request("https://scoretracker-lyart.vercel.app/api/admin/login", {
+          method: "POST",
+          headers: { origin: "https://evil.example.com" },
+        })
+      )
+    ).toBe(false);
+
+    expect(
+      verifySameOrigin(
+        new Request("https://scoretracker-lyart.vercel.app/api/admin/login", {
+          method: "POST",
+          headers: { "sec-fetch-site": "cross-site" },
+        })
+      )
+    ).toBe(false);
+
+    expect(
+      verifySameOrigin(
+        new Request("https://scoretracker-lyart.vercel.app/api/admin/login", {
+          method: "POST",
+          headers: {
+            origin: "https://scoretracker-lyart.vercel.app",
+            "sec-fetch-site": "same-origin",
+          },
+        })
+      )
+    ).toBe(true);
+  });
+
+  it("ignores unknown client legacyDeviceId and generates a fresh server UUID", async () => {
+    const clientChosenId = "99999999-9999-4999-8999-999999999999";
+    const createdProfileId = "77777777-7777-4777-8777-777777777777";
+    const insertedDevices: any[] = [];
+
+    const mockSupabase = {
+      rpc: vi.fn().mockResolvedValue({
+        data: [{ allowed: true, remaining: 24, retry_after_seconds: 0 }],
+        error: null,
+      }),
+      from: vi.fn((table: string) => {
+        if (table === "devices") {
+          return {
+            select: () => ({
+              eq: () => ({
+                maybeSingle: async () => ({ data: null, error: null }),
+              }),
+            }),
+            insert: async (row: any) => {
+              insertedDevices.push(row);
+              return { error: null };
+            },
+          };
+        }
+        if (table === "profiles") {
+          return {
+            insert: () => ({
+              select: () => ({
+                single: async () => ({ data: { id: createdProfileId }, error: null }),
+              }),
+            }),
+          };
+        }
+        return {};
+      }),
+    };
+
+    vi.doMock("@/lib/server/supabaseAdmin", () => ({
+      getSupabaseAdmin: () => mockSupabase,
+    }));
+
+    const { POST } = await import("@/app/api/session/init/route");
+    const res = await POST(
+      new Request("https://scoretracker-lyart.vercel.app/api/session/init", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          origin: "https://scoretracker-lyart.vercel.app",
+        },
+        body: JSON.stringify({ legacyDeviceId: clientChosenId }),
+      })
+    );
+    const body = await res.json();
+    expect(res.status).toBe(200);
+    expect(body.deviceId).not.toBe(clientChosenId);
+    expect(insertedDevices[0].device_id).toBe(body.deviceId);
+  });
+
+  it("verifies admin credentials, isolates admin tokens from device tokens, and invalidates on hash rotation", async () => {
+    const {
+      verifyAdminCredentials,
+      signAdminSessionToken,
+      verifyAdminSessionToken,
+    } = await import("@/lib/server/adminAuth");
+
+    expect(verifyAdminCredentials("philip_admin", ADMIN_PASS, adminEnv)).toBe(true);
+    expect(verifyAdminCredentials("philip_admin", "wrong-password", adminEnv)).toBe(false);
+    expect(verifyAdminCredentials("other_admin", ADMIN_PASS, adminEnv)).toBe(false);
+
+    const adminToken = signAdminSessionToken("philip_admin", adminEnv);
+    expect(verifyAdminSessionToken(adminToken, adminEnv)?.u).toBe("philip_admin");
+
+    // Device token must never validate as admin token
+    const deviceToken = signSessionToken("11111111-1111-4111-8111-111111111111", TEST_SECRET);
+    expect(verifyAdminSessionToken(deviceToken, adminEnv)).toBeNull();
+
+    // Rotating admin password invalidates prior admin tokens
+    const rotatedEnv = {
+      ...adminEnv,
+      adminPasswordHash: hashSecretScrypt("BrandNewPassword99!"),
+    };
+    expect(verifyAdminSessionToken(adminToken, rotatedEnv)).toBeNull();
+  });
+
+  it("enforces login rate-limit, rejects student cookies on /api/admin/overview, and strips secret hashes", async () => {
+    const mockSupabase = {
+      rpc: vi.fn().mockResolvedValue({
+        data: [{ allowed: true, remaining: 4, retry_after_seconds: 0 }],
+        error: null,
+      }),
+      from: vi.fn((table: string) => {
+        if (table === "subjects") {
+          return {
+            select: () => ({
+              order: async () => ({ data: [{ code: "MBA131", short_name: "A/C", full_name: "Accounting", sort_order: 1, trimester: 1 }], error: null }),
+            }),
+          };
+        }
+        if (table === "profiles") {
+          return {
+            select: () => ({
+              order: () => ({
+                range: async () => ({
+                  data: [
+                    {
+                      id: "22222222-2222-4222-8222-222222222222",
+                      created_date: "2026-11-01",
+                      created_time: "10:00",
+                      name: "Alice",
+                      reg_no: "2410001",
+                      recovery_pin_hash: "scrypt:secret:hash",
+                      recovery_key_hash: "hmac-secret-hash",
+                      updated_at: "2026-12-01T00:00:00Z",
+                    },
+                  ],
+                  error: null,
+                }),
+              }),
+            }),
+          };
+        }
+        if (table === "marks" || table === "extra_marks") {
+          return {
+            select: () => ({
+              order: () => ({
+                order: () => ({
+                  range: async () => ({ data: [], error: null }),
+                }),
+              }),
+            }),
+          };
+        }
+        if (table === "devices") {
+          return {
+            select: () => ({
+              order: () => ({
+                range: async () => ({
+                  data: [
+                    {
+                      device_id: "11111111-1111-4111-8111-111111111111",
+                      profile_id: "22222222-2222-4222-8222-222222222222",
+                      first_seen_at: "2026-11-01T00:00:00Z",
+                      last_seen_at: "2026-12-01T00:00:00Z",
+                      claimed_at: "2026-12-01T00:00:00Z",
+                      revoked_at: null,
+                      secret_hash: "sha256-secret-digest",
+                    },
+                  ],
+                  error: null,
+                }),
+              }),
+            }),
+          };
+        }
+        if (table === "security_events") {
+          return {
+            select: () => ({
+              order: () => ({
+                limit: async () => ({ data: [], error: null }),
+              }),
+            }),
+            insert: vi.fn().mockResolvedValue({ error: null }),
+          };
+        }
+        return {};
+      }),
+    };
+
+    vi.doMock("@/lib/server/supabaseAdmin", () => ({
+      getSupabaseAdmin: () => mockSupabase,
+    }));
+
+    const { POST: loginPost } = await import("@/app/api/admin/login/route");
+    const { GET: overviewGet } = await import("@/app/api/admin/overview/route");
+    const { PUT: adminMarksPut } = await import(
+      "@/app/api/admin/profiles/[profileId]/marks/[subjectCode]/route"
+    );
+
+    // 1. Unauthenticated or regular student device cookie -> 401
+    const studentToken = signSessionToken("11111111-1111-4111-8111-111111111111", TEST_SECRET);
+    const unauthOverview = await overviewGet(
+      new Request("https://scoretracker-lyart.vercel.app/api/admin/overview", {
+        headers: { cookie: `mba_device_session=${encodeURIComponent(studentToken)}` },
+      })
+    );
+    expect(unauthOverview.status).toBe(401);
+
+    // 2. Valid admin login sets Strict HttpOnly cookie
+    const loginRes = await loginPost(
+      new Request("https://scoretracker-lyart.vercel.app/api/admin/login", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          origin: "https://scoretracker-lyart.vercel.app",
+        },
+        body: JSON.stringify({ username: "philip_admin", password: ADMIN_PASS }),
+      })
+    );
+    expect(loginRes.status).toBe(200);
+    const setCookie = loginRes.headers.get("set-cookie") ?? "";
+    expect(setCookie).toContain("mba_admin_session=");
+    expect(setCookie.toLowerCase()).toContain("samesite=strict");
+    const adminCookie = setCookie.split(";")[0];
+
+    // 3. Authenticated overview strips all sensitive hashes
+    const okOverview = await overviewGet(
+      new Request("https://scoretracker-lyart.vercel.app/api/admin/overview", {
+        headers: { cookie: adminCookie },
+      })
+    );
+    expect(okOverview.status).toBe(200);
+    const overviewJson = await okOverview.json();
+    expect(overviewJson.profiles[0].hasRecoveryPin).toBe(true);
+    expect(overviewJson.profiles[0].recovery_pin_hash).toBeUndefined();
+    expect(overviewJson.profiles[0].recovery_key_hash).toBeUndefined();
+    expect(overviewJson.devices[0].isClaimed).toBe(true);
+    expect(overviewJson.devices[0].secret_hash).toBeUndefined();
+
+    // 4. Cross-site mutation blocked (403) even with valid admin cookie
+    const csrfRes = await adminMarksPut(
+      new Request(
+        "https://scoretracker-lyart.vercel.app/api/admin/profiles/22222222-2222-4222-8222-222222222222/marks/MBA131",
+        {
+          method: "PUT",
+          headers: {
+            "Content-Type": "application/json",
+            cookie: adminCookie,
+            origin: "https://attacker.example",
+          },
+          body: JSON.stringify({ cia1: 15 }),
+        }
+      ),
+      {
+        params: {
+          profileId: "22222222-2222-4222-8222-222222222222",
+          subjectCode: "MBA131",
+        },
+      }
+    );
+    expect(csrfRes.status).toBe(403);
+  });
+});

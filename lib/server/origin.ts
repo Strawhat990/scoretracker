@@ -1,0 +1,69 @@
+import "server-only";
+
+const STATIC_ALLOWED_ORIGINS = new Set(
+  [
+    "https://scoretracker-lyart.vercel.app",
+    process.env.NEXT_PUBLIC_SITE_URL,
+    process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : undefined,
+    process.env.VERCEL_PROJECT_PRODUCTION_URL
+      ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}`
+      : undefined,
+  ]
+    .filter(Boolean)
+    .map((url) => {
+      try {
+        return new URL(url as string).origin;
+      } catch {
+        return "";
+      }
+    })
+    .filter(Boolean)
+);
+
+function isAllowedOrigin(origin: string, req: Request): boolean {
+  if (STATIC_ALLOWED_ORIGINS.has(origin)) return true;
+
+  const host = req.headers.get("x-forwarded-host") || req.headers.get("host");
+  if (host) {
+    try {
+      const parsed = new URL(origin);
+      if (parsed.host === host) {
+        if (process.env.NODE_ENV !== "production") return true;
+        return parsed.protocol === "https:";
+      }
+    } catch {
+      return false;
+    }
+  }
+
+  if (process.env.NODE_ENV !== "production") {
+    return origin.startsWith("http://localhost:") || origin.startsWith("http://127.0.0.1:");
+  }
+  return false;
+}
+
+/**
+ * Enforces same-origin requests on mutating endpoints to block CSRF.
+ */
+export function verifySameOrigin(req: Request): boolean {
+  const secFetchSite = req.headers.get("sec-fetch-site")?.toLowerCase();
+  if (secFetchSite === "cross-site") {
+    return false;
+  }
+
+  const origin = req.headers.get("origin")?.trim();
+  if (origin) {
+    return isAllowedOrigin(origin, req);
+  }
+
+  const referer = req.headers.get("referer")?.trim();
+  if (referer) {
+    try {
+      return isAllowedOrigin(new URL(referer).origin, req);
+    } catch {
+      return false;
+    }
+  }
+
+  return true;
+}

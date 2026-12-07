@@ -1,0 +1,166 @@
+import { NextResponse } from "next/server";
+import { requireAdmin } from "@/lib/server/adminAuth";
+import { logSecurityEvent } from "@/lib/server/audit";
+import { getClientIpHash, hashSecretScrypt } from "@/lib/server/crypto";
+import { verifySameOrigin } from "@/lib/server/origin";
+import { getSupabaseAdmin } from "@/lib/server/supabaseAdmin";
+import { adminProfilePatchSchema, uuidSchema } from "@/lib/server/validation";
+
+export const dynamic = "force-dynamic";
+
+export async function PATCH(
+  req: Request,
+  context: { params: { profileId: string } }
+) {
+  try {
+    if (!verifySameOrigin(req)) {
+      return NextResponse.json({ error: "Forbidden origin" }, { status: 403 });
+    }
+    const admin = requireAdmin(req);
+    if (!admin) {
+      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    }
+
+    const profileId = context.params.profileId?.trim();
+    if (!uuidSchema.safeParse(profileId).success) {
+      return NextResponse.json({ error: "Invalid profile ID" }, { status: 400 });
+    }
+
+    let rawBody: unknown;
+    try {
+      rawBody = await req.json();
+    } catch {
+      return NextResponse.json({ error: "Invalid JSON" }, { status: 400 });
+    }
+
+    const parsed = adminProfilePatchSchema.safeParse(rawBody);
+    if (!parsed.success) {
+      return NextResponse.json(
+        { error: "Invalid profile payload", details: parsed.error.flatten().fieldErrors },
+        { status: 400 }
+      );
+    }
+
+    const supabase = getSupabaseAdmin();
+    const { data: existing, error: lookupErr } = await supabase
+      .from("profiles")
+      .select("id")
+      .eq("id", profileId)
+      .maybeSingle();
+
+    if (lookupErr) {
+      console.error("Admin profile lookup error:", lookupErr.message);
+      return NextResponse.json({ error: "Failed to verify profile" }, { status: 500 });
+    }
+    if (!existing) {
+      return NextResponse.json({ error: "Profile not found" }, { status: 404 });
+    }
+
+    const { name, reg_no, recoveryPin, clearRecoveryPin, clearRecoveryKey } = parsed.data;
+    const now = new Date().toISOString();
+    const updatePayload: Record<string, unknown> = { updated_at: now };
+
+    if (name !== undefined) updatePayload.name = name || null;
+    if (reg_no !== undefined) updatePayload.reg_no = reg_no || null;
+    if (clearRecoveryPin) {
+      updatePayload.recovery_pin_hash = null;
+    } else if (recoveryPin !== undefined) {
+      updatePayload.recovery_pin_hash = hashSecretScrypt(recoveryPin);
+    }
+    if (clearRecoveryKey) {
+      updatePayload.recovery_key_hash = null;
+    }
+
+    const { error: updErr } = await supabase
+      .from("profiles")
+      .update(updatePayload)
+      .eq("id", profileId);
+
+    if (updErr) {
+      console.error("Admin profile update error:", updErr.message);
+      return NextResponse.json({ error: "Failed to update profile" }, { status: 500 });
+    }
+
+    await logSecurityEvent({
+      eventType: "admin_profile_updated",
+      profileId,
+      ipHash: getClientIpHash(req),
+      metadata: {
+        admin: admin.username,
+        fields: Object.keys(parsed.data),
+      },
+    });
+
+    return NextResponse.json(
+      { ok: true, updatedAt: now },
+      { headers: { "Cache-Control": "no-store" } }
+    );
+  } catch (err) {
+    console.error("PATCH /api/admin/profiles/[profileId] error:", err);
+    return NextResponse.json({ error: "Internal server error" }, { status: 500 });
+  }
+}
+
+export async function DELETE(
+  req: Request,
+  context: { params: { profileId: string } }
+) {
+  try {
+    if (!verifySameOrigin(req)) {
+      return NextResponse.json({ error: "Forbidden origin" }, { status: 403 });
+    }
+    const admin = requireAdmin(req);
+    if (!admin) {
+      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    }
+
+    const profileId = context.params.profileId?.trim();
+    if (!uuidSchema.safeParse(profileId).success) {
+      return NextResponse.json({ error: "Invalid profile ID" }, { status: 400 });
+    }
+
+    const supabase = getSupabaseAdmin();
+    const { data: existing, error: lookupErr } = await supabase
+      .from("profiles")
+      .select("id, name, reg_no")
+      .eq("id", profileId)
+      .maybeSingle();
+
+    if (lookupErr) {
+      console.error("Admin delete lookup error:", lookupErr.message);
+      return NextResponse.json({ error: "Failed to verify profile" }, { status: 500 });
+    }
+    if (!existing) {
+      return NextResponse.json({ error: "Profile not found" }, { status: 404 });
+    }
+
+    const { error: delErr } = await supabase
+      .from("profiles")
+      .delete()
+      .eq("id", profileId);
+
+    if (delErr) {
+      console.error("Admin profile delete error:", delErr.message);
+      return NextResponse.json({ error: "Failed to delete profile" }, { status: 500 });
+    }
+
+    await logSecurityEvent({
+      eventType: "admin_profile_deleted",
+      ipHash: getClientIpHash(req),
+      metadata: {
+        admin: admin.username,
+        deletedProfileId: profileId,
+        name: existing.name,
+        reg_no: existing.reg_no,
+      },
+    });
+
+    return NextResponse.json(
+      { ok: true },
+      { headers: { "Cache-Control": "no-store" } }
+    );
+  } catch (err) {
+    console.error("DELETE /api/admin/profiles/[profileId] error:", err);
+    return NextResponse.json({ error: "Internal server error" }, { status: 500 });
+  }
+}

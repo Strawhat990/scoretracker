@@ -2,11 +2,15 @@ import { NextResponse } from "next/server";
 import { authenticateDevice } from "@/lib/server/auth";
 import { logSecurityEvent } from "@/lib/server/audit";
 import { getClientIpHash, hashSecretScrypt } from "@/lib/server/crypto";
+import { verifySameOrigin } from "@/lib/server/origin";
 import { getSupabaseAdmin } from "@/lib/server/supabaseAdmin";
 import { profileUpdateSchema } from "@/lib/server/validation";
 
 export async function PATCH(req: Request) {
   try {
+    if (!verifySameOrigin(req)) {
+      return NextResponse.json({ error: "Forbidden origin" }, { status: 403 });
+    }
     const auth = await authenticateDevice(req);
     if (!auth) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });

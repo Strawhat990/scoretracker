@@ -54,9 +54,13 @@ export function verifySecretScrypt(value: string, stored: string): boolean {
   const parts = stored.split(":");
   if (parts.length !== 3 || parts[0] !== "scrypt") return false;
   const [, salt, expectedHex] = parts;
-  if (!salt || !expectedHex) return false;
-  const actualHex = crypto.scryptSync(value, salt, 32).toString("hex");
-  return timingSafeEqualHex(actualHex, expectedHex);
+  if (!salt || !expectedHex || expectedHex.length !== 64) return false;
+  try {
+    const actualHex = crypto.scryptSync(value, salt, 32).toString("hex");
+    return timingSafeEqualHex(actualHex, expectedHex);
+  } catch {
+    return false;
+  }
 }
 
 export interface SessionPayload {
@@ -101,7 +105,9 @@ export function verifySessionToken(token: string | undefined, secret?: string): 
 }
 
 export function getClientIpHash(req: Request, secret?: string): string {
-  const forwarded = req.headers.get("x-forwarded-for");
-  const rawIp = forwarded ? forwarded.split(",")[0].trim() : req.headers.get("x-real-ip") ?? "unknown";
+  const vercelIp = req.headers.get("x-vercel-forwarded-for")?.split(",")[0]?.trim();
+  const realIp = req.headers.get("x-real-ip")?.trim();
+  const forwarded = req.headers.get("x-forwarded-for")?.split(",")[0]?.trim();
+  const rawIp = vercelIp || realIp || forwarded || "unknown";
   return hmacHex(rawIp, "ip", secret);
 }

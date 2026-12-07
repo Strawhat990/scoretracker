@@ -8,13 +8,27 @@ export const EXTRA_MAX = {
 
 export const uuidSchema = z.string().uuid();
 
+const stripControlChars = (val: string) =>
+  val.replace(/[\u0000-\u001F\u007F]/g, "").trim();
+
+const cleanOptionalText = (max: number) =>
+  z
+    .string()
+    .max(max + 20)
+    .transform(stripControlChars)
+    .pipe(z.string().max(max))
+    .nullable()
+    .optional();
+
 const scoreField = (max: number) =>
   z.number().finite().min(0).max(max).nullable().optional();
 
-export const sessionInitSchema = z.object({
-  legacyDeviceId: uuidSchema.optional(),
-  deviceSecret: z.string().min(16).max(256).optional(),
-});
+export const sessionInitSchema = z
+  .object({
+    legacyDeviceId: uuidSchema.optional(),
+    deviceSecret: z.string().min(16).max(256).optional(),
+  })
+  .strict();
 
 export const marksPatchSchema = z
   .object({
@@ -31,14 +45,16 @@ export const marksPatchSchema = z
   })
   .strict();
 
-export const extraMarkPatchSchema = z.object({
-  marks: z.number().finite().min(0).max(100).nullable(),
-});
+export const extraMarkPatchSchema = z
+  .object({
+    marks: z.number().finite().min(0).max(100).nullable(),
+  })
+  .strict();
 
 export const profileUpdateSchema = z
   .object({
-    name: z.string().trim().max(100).nullable().optional(),
-    reg_no: z.string().trim().max(40).nullable().optional(),
+    name: cleanOptionalText(100),
+    reg_no: cleanOptionalText(40),
     recoveryPin: z
       .string()
       .trim()
@@ -47,18 +63,61 @@ export const profileUpdateSchema = z
   })
   .strict();
 
-export const syncRedeemSchema = z.object({
-  code: z.string().trim().regex(/^\d{6}$/, "Code must be 6 digits"),
-});
+export const syncRedeemSchema = z
+  .object({
+    code: z.string().trim().regex(/^\d{6}$/, "Code must be 6 digits"),
+  })
+  .strict();
 
 export const recoverSchema = z.discriminatedUnion("mode", [
-  z.object({
-    mode: z.literal("key"),
-    recoveryKey: z.string().trim().min(10).max(64),
-  }),
-  z.object({
-    mode: z.literal("pin"),
-    regNo: z.string().trim().min(2).max(40),
-    pin: z.string().trim().regex(/^\d{4,6}$/, "PIN must be 4 to 6 digits"),
-  }),
+  z
+    .object({
+      mode: z.literal("key"),
+      recoveryKey: z
+        .string()
+        .transform(stripControlChars)
+        .pipe(z.string().min(10).max(64)),
+    })
+    .strict(),
+  z
+    .object({
+      mode: z.literal("pin"),
+      regNo: z
+        .string()
+        .transform(stripControlChars)
+        .pipe(z.string().min(2).max(40)),
+      pin: z.string().trim().regex(/^\d{4,6}$/, "PIN must be 4 to 6 digits"),
+    })
+    .strict(),
 ]);
+
+export const adminLoginSchema = z
+  .object({
+    username: z.string().trim().min(1).max(64),
+    password: z.string().min(1).max(256),
+  })
+  .strict();
+
+export const adminProfilePatchSchema = z
+  .object({
+    name: cleanOptionalText(100),
+    reg_no: cleanOptionalText(40),
+    recoveryPin: z
+      .string()
+      .trim()
+      .regex(/^\d{4,6}$/, "Recovery PIN must be 4 to 6 digits")
+      .optional(),
+    clearRecoveryPin: z.boolean().optional(),
+    clearRecoveryKey: z.boolean().optional(),
+  })
+  .strict();
+
+export const adminMarksPatchSchema = marksPatchSchema;
+
+export const adminExtraMarkPatchSchema = extraMarkPatchSchema;
+
+export const adminDevicePatchSchema = z
+  .object({
+    revoked: z.boolean(),
+  })
+  .strict();

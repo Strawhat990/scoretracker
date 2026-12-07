@@ -1,0 +1,125 @@
+"use client";
+
+import { useState } from "react";
+import { useRouter } from "next/navigation";
+
+export default function AdminLogin() {
+  const router = useRouter();
+  const [username, setUsername] = useState("");
+  const [password, setPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function handleSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    setError(null);
+    setLoading(true);
+    try {
+      const res = await fetch("/api/admin/login", {
+        method: "POST",
+        credentials: "include",
+        cache: "no-store",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ username, password }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setError(data?.error ?? "Sign-in failed");
+        return;
+      }
+      router.refresh();
+    } catch {
+      setError("Network error. Please try again.");
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  return (
+    <main className="mx-auto flex min-h-screen max-w-md flex-col items-center justify-center px-4">
+      <div className="mb-7 text-center">
+        <p className="mb-1.5 font-mono text-[11px] uppercase tracking-widest text-sky-300/70">
+          MBA · Score Tracker
+        </p>
+        <h1 className="font-serif text-2xl font-bold text-white">Admin Console</h1>
+        <p className="mt-1.5 text-sm text-white/45">
+          Sign in with administrator credentials to inspect and manage records.
+        </p>
+      </div>
+
+      <div className="glass-card--static w-full rounded-2xl p-6">
+        <form onSubmit={handleSubmit} className="space-y-4">
+          <label className="block">
+            <span className="mb-1.5 block font-mono text-[11px] uppercase tracking-wider text-white/45">
+              Username
+            </span>
+            <input
+              type="text"
+              autoComplete="username"
+              value={username}
+              onChange={(e) => {
+                setUsername(e.target.value);
+                setError(null);
+              }}
+              placeholder="Admin username"
+              className="glass-input px-4 text-left"
+              style={{ textAlign: "left" }}
+              autoFocus
+              required
+            />
+          </label>
+
+          <label className="block">
+            <span className="mb-1.5 block font-mono text-[11px] uppercase tracking-wider text-white/45">
+              Password
+            </span>
+            <div className="relative">
+              <input
+                type={showPassword ? "text" : "password"}
+                autoComplete="current-password"
+                value={password}
+                onChange={(e) => {
+                  setPassword(e.target.value);
+                  setError(null);
+                }}
+                placeholder="••••••••••••"
+                className="glass-input px-4 pr-16 text-left"
+                style={{ textAlign: "left" }}
+                required
+              />
+              <button
+                type="button"
+                onClick={() => setShowPassword((v) => !v)}
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded-md px-2 py-1 font-mono text-[10px] uppercase text-white/50 hover:bg-white/10 hover:text-white"
+              >
+                {showPassword ? "Hide" : "Show"}
+              </button>
+            </div>
+          </label>
+
+          {error && (
+            <div className="rounded-xl border border-rose-400/25 bg-rose-500/10 px-3.5 py-2.5 text-xs text-rose-300">
+              {error}
+            </div>
+          )}
+
+          <button
+            type="submit"
+            disabled={loading || !username.trim() || !password}
+            className="btn-press w-full rounded-xl bg-sky-400 py-2.5 text-sm font-semibold text-[#0a0e1a] transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40"
+          >
+            {loading ? "Signing in…" : "Sign in"}
+          </button>
+        </form>
+      </div>
+
+      <a
+        href="/"
+        className="mt-6 font-mono text-xs text-white/40 transition-colors hover:text-white/75"
+      >
+        ← Back to Grade Tracker
+      </a>
+    </main>
+  );
+}

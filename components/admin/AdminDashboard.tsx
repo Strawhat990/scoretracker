@@ -1,0 +1,691 @@
+"use client";
+
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { useRouter } from "next/navigation";
+import { computeGrade } from "@/lib/grading";
+import { getSubjectColor } from "@/lib/subjectColors";
+import { Marks } from "@/types";
+import AdminProfileDrawer from "./AdminProfileDrawer";
+import { AdminDevice, AdminOverviewData, AdminProfile } from "./types";
+
+interface AdminDashboardProps {
+  username: string;
+}
+
+type TabKey = "students" | "subjects" | "security";
+type FilterKey = "all" | "active" | "unnamed" | "unprotected" | "legacy";
+type SortKey = "avg_desc" | "updated_desc" | "name_asc" | "reg_asc";
+
+function sanitizeCsvCell(raw: string): string {
+  const safe = /^[=+\-@\t\r]/.test(raw) ? `'${raw}` : raw;
+  return `"${safe.replace(/"/g, '""')}"`;
+}
+
+export default function AdminDashboard({ username }: AdminDashboardProps) {
+  const router = useRouter();
+  const [data, setData] = useState<AdminOverviewData | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [tab, setTab] = useState<TabKey>("students");
+  const [trimester, setTrimester] = useState<number>(1);
+  const [search, setSearch] = useState("");
+  const [filter, setFilter] = useState<FilterKey>("all");
+  const [sortBy, setSortBy] = useState<SortKey>("avg_desc");
+  const [selectedProfileId, setSelectedProfileId] = useState<string | null>(null);
+
+  const loadOverview = useCallback(async () => {
+    setError(null);
+    try {
+      const res = await fetch("/api/admin/overview", {
+        method: "GET",
+        credentials: "include",
+        cache: "no-store",
+      });
+      if (res.status === 401) {
+        router.refresh();
+        return;
+      }
+      const json = await res.json();
+      if (!res.ok) {
+        throw new Error(json?.error ?? "Failed to load admin overview");
+      }
+      setData(json as AdminOverviewData);
+    } catch (err: any) {
+      setError(err?.message ?? "Failed to load admin dashboard");
+    } finally {
+      setLoading(false);
+    }
+  }, [router]);
+
+  useEffect(() => {
+    loadOverview();
+  }, [loadOverview]);
+
+  async function handleLogout() {
+    await fetch("/api/admin/logout", {
+      method: "POST",
+      credentials: "include",
+      cache: "no-store",
+    });
+    router.refresh();
+  }
+
+  const subjectsForTrim = useMemo(
+    () => (data?.subjects ?? []).filter((s) => s.trimester === trimester),
+    [data?.subjects, trimester]
+  );
+
+  const availableTrimesters = useMemo(
+    () => [...new Set((data?.subjects ?? []).map((s) => s.trimester))].sort(),
+    [data?.subjects]
+  );
+
+  const marksByProfile = useMemo(() => {
+    const map = new Map<string, Marks[]>();
+    for (const m of data?.marks ?? []) {
+      const arr = map.get(m.profile_id) ?? [];
+      arr.push(m);
+      map.set(m.profile_id, arr);
+    }
+    return map;
+  }, [data?.marks]);
+
+  const extraByProfile = useMemo(() => {
+    const map = new Map<string, AdminOverviewData["extraMarks"]>();
+    for (const em of data?.extraMarks ?? []) {
+      const arr = map.get(em.profile_id) ?? [];
+      arr.push(em);
+      map.set(em.profile_id, arr);
+    }
+    return map;
+  }, [data?.extraMarks]);
+
+  const devicesByProfile = useMemo(() => {
+    const map = new Map<string, AdminDevice[]>();
+    for (const d of data?.devices ?? []) {
+      const arr = map.get(d.profile_id) ?? [];
+      arr.push(d);
+      map.set(d.profile_id, arr);
+    }
+    return map;
+  }, [data?.devices]);
+
+  const enrichedProfiles = useMemo(() => {
+    if (!data) return [];
+    return data.profiles.map((p) => {
+      const pMarks = marksByProfile.get(p.id) ?? [];
+      const pDevices = devicesByProfile.get(p.id) ?? [];
+      const trimTotals = subjectsForTrim.map((s) => {
+        const row = pMarks.find((m) => m.subject_code === s.code) ?? {};
+        return computeGrade(row, s.code);
+      });
+      const avg =
+        trimTotals.length > 0
+          ? trimTotals.reduce((acc, g) => acc + g.grandTotal, 0) / trimTotals.length
+          : 0;
+      const enteredSubjects = trimTotals.filter((g) => g.evaluatedMax > 0).length;
+      const anyMarks = pMarks.some(
+        (m) =>
+          m.cia1 != null ||
+          m.cia2 != null ||
+          m.class_participation != null ||
+          m.cia3 != null ||
+          m.end_sem != null
+      );
+      const lastSeen = pDevices.reduce<string | null>((latest, d) => {
+        if (!latest || d.last_seen_at > latest) return d.last_seen_at;
+        return latest;
+      }, null);
+      const hasLegacyDevice = pDevices.some((d) => !d.isClaimed && !d.revoked_at);
+
+      return {
+        profile: p,
+        marks: pMarks,
+        devices: pDevices,
+        avg,
+        enteredSubjects,
+        anyMarks,
+        lastSeen,
+        hasLegacyDevice,
+      };
+    });
+  }, [data, marksByProfile, devicesByProfile, subjectsForTrim]);
+
+  const filteredProfiles = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return enrichedProfiles
+      .filter((item) => {
+        if (filter === "active" && !item.anyMarks) return false;
+        if (filter === "unnamed" && (item.profile.name || item.profile.reg_no)) return false;
+        if (
+          filter === "unprotected" &&
+          (item.profile.hasRecoveryPin || item.profile.hasRecoveryKey)
+        ) {
+          return false;
+        }
+        if (filter === "legacy" && !item.hasLegacyDevice) return false;
+
+        if (!q) return true;
+        return (
+          (item.profile.name ?? "").toLowerCase().includes(q) ||
+          (item.profile.reg_no ?? "").toLowerCase().includes(q) ||
+          item.profile.id.toLowerCase().includes(q) ||
+          item.devices.some((d) => d.device_id.toLowerCase().includes(q))
+        );
+      })
+      .sort((a, b) => {
+        if (sortBy === "avg_desc") return b.avg - a.avg;
+        if (sortBy === "name_asc") {
+          return (a.profile.name ?? "zzz").localeCompare(b.profile.name ?? "zzz");
+        }
+        if (sortBy === "reg_asc") {
+          return (a.profile.reg_no ?? "zzz").localeCompare(b.profile.reg_no ?? "zzz");
+        }
+        const aTime = a.lastSeen ?? a.profile.updated_at ?? "";
+        const bTime = b.lastSeen ?? b.profile.updated_at ?? "";
+        return bTime.localeCompare(aTime);
+      });
+  }, [enrichedProfiles, filter, search, sortBy]);
+
+  const stats = useMemo(() => {
+    const total = enrichedProfiles.length;
+    const withMarks = enrichedProfiles.filter((x) => x.anyMarks);
+    const trimActive = enrichedProfiles.filter((x) => x.enteredSubjects > 0);
+    const classAvg =
+      trimActive.length > 0
+        ? trimActive.reduce((s, x) => s + x.avg, 0) / trimActive.length
+        : 0;
+    const totalDevices = data?.devices.length ?? 0;
+    const revokedDevices = data?.devices.filter((d) => Boolean(d.revoked_at)).length ?? 0;
+    const legacyDevices =
+      data?.devices.filter((d) => !d.isClaimed && !d.revoked_at).length ?? 0;
+    const dayAgo = Date.now() - 86_400_000;
+    const recentEvents =
+      data?.securityEvents.filter((e) => Date.parse(e.created_at) >= dayAgo).length ?? 0;
+
+    return {
+      total,
+      withMarksCount: withMarks.length,
+      classAvg,
+      totalDevices,
+      revokedDevices,
+      legacyDevices,
+      recentEvents,
+    };
+  }, [enrichedProfiles, data]);
+
+  const subjectStats = useMemo(() => {
+    return subjectsForTrim.map((s) => {
+      const scores: number[] = [];
+      for (const item of enrichedProfiles) {
+        const row = item.marks.find((m) => m.subject_code === s.code);
+        if (!row) continue;
+        const g = computeGrade(row, s.code);
+        if (g.evaluatedMax > 0) scores.push(g.grandTotal);
+      }
+      const avg = scores.length ? scores.reduce((a, b) => a + b, 0) / scores.length : 0;
+      const max = scores.length ? Math.max(...scores) : 0;
+      const min = scores.length ? Math.min(...scores) : 0;
+      return { subject: s, count: scores.length, avg, max, min };
+    });
+  }, [subjectsForTrim, enrichedProfiles]);
+
+  function handleExportCsv() {
+    if (!data) return;
+    const headers = [
+      "Profile ID",
+      "Name",
+      "Reg No",
+      `Trimester ${trimester} Avg`,
+      ...subjectsForTrim.map((s) => `${s.code} (${s.short_name})`),
+      "Recovery PIN",
+      "Recovery Key",
+      "Devices",
+    ];
+    const rows = filteredProfiles.map((item) => {
+      const subjectScores = subjectsForTrim.map((s) => {
+        const m = item.marks.find((r) => r.subject_code === s.code);
+        return m ? computeGrade(m, s.code).grandTotal.toFixed(1) : "";
+      });
+      return [
+        item.profile.id,
+        item.profile.name ?? "",
+        item.profile.reg_no ?? "",
+        item.avg.toFixed(1),
+        ...subjectScores,
+        item.profile.hasRecoveryPin ? "Yes" : "No",
+        item.profile.hasRecoveryKey ? "Yes" : "No",
+        String(item.devices.length),
+      ]
+        .map(sanitizeCsvCell)
+        .join(",");
+    });
+
+    const csv = [headers.map(sanitizeCsvCell).join(","), ...rows].join("\r\n");
+    const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `scoretracker-trim${trimester}-${new Date().toISOString().slice(0, 10)}.csv`;
+    link.click();
+    URL.revokeObjectURL(url);
+  }
+
+  const selectedProfile: AdminProfile | null =
+    data?.profiles.find((p) => p.id === selectedProfileId) ?? null;
+
+  if (loading) {
+    return (
+      <main className="mx-auto min-h-screen max-w-6xl px-4 py-8 sm:px-6 lg:px-8">
+        <div className="skeleton mb-6 h-14 w-72 rounded-xl" />
+        <div className="mb-6 grid grid-cols-2 gap-3 sm:grid-cols-5">
+          {[1, 2, 3, 4, 5].map((i) => (
+            <div key={i} className="skeleton h-24 rounded-2xl" />
+          ))}
+        </div>
+        <div className="skeleton h-96 w-full rounded-2xl" />
+      </main>
+    );
+  }
+
+  if (error || !data) {
+    return (
+      <main className="mx-auto flex min-h-screen max-w-md flex-col items-center justify-center px-4 text-center">
+        <p className="font-mono text-sm text-rose-400">{error ?? "Unable to load admin data"}</p>
+        <button
+          onClick={loadOverview}
+          className="mt-4 rounded-full border border-white/15 bg-white/5 px-5 py-2 text-sm text-white/80 hover:bg-white/10"
+        >
+          Retry
+        </button>
+      </main>
+    );
+  }
+
+  return (
+    <main className="mx-auto min-h-screen max-w-6xl px-4 pb-16 pt-6 sm:px-6 lg:px-8">
+      {/* Header */}
+      <header className="mb-6 flex flex-wrap items-center justify-between gap-4">
+        <div>
+          <p className="font-mono text-[11px] uppercase tracking-widest text-sky-300/75">
+            Admin Console · Signed in as {username}
+          </p>
+          <h1 className="font-serif text-2xl font-bold text-white sm:text-3xl">
+            Score Tracker Control Center
+          </h1>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            onClick={loadOverview}
+            className="rounded-xl border border-white/15 bg-white/5 px-3 py-2 font-mono text-xs text-white/80 hover:bg-white/10"
+          >
+            Refresh
+          </button>
+          <button
+            onClick={handleExportCsv}
+            className="rounded-xl border border-emerald-400/30 bg-emerald-500/10 px-3 py-2 font-mono text-xs text-emerald-200 hover:bg-emerald-500/20"
+          >
+            Export CSV
+          </button>
+          <a
+            href="/"
+            className="rounded-xl border border-white/15 bg-white/5 px-3 py-2 font-mono text-xs text-white/80 hover:bg-white/10"
+          >
+            Student View
+          </a>
+          <button
+            onClick={handleLogout}
+            className="rounded-xl border border-rose-400/30 bg-rose-500/10 px-3 py-2 font-mono text-xs text-rose-200 hover:bg-rose-500/20"
+          >
+            Logout
+          </button>
+        </div>
+      </header>
+
+      {/* KPI Strip */}
+      <section className="mb-6 grid grid-cols-2 gap-3 sm:grid-cols-5">
+        <div className="glass-card--static rounded-2xl p-4">
+          <p className="font-mono text-[10px] uppercase tracking-wider text-white/40">Students</p>
+          <p className="mt-1 font-mono text-2xl font-bold text-white">{stats.total}</p>
+          <p className="font-mono text-[11px] text-white/45">{stats.withMarksCount} with marks</p>
+        </div>
+        <div className="glass-card--static rounded-2xl p-4">
+          <p className="font-mono text-[10px] uppercase tracking-wider text-white/40">
+            Trim {trimester} Avg
+          </p>
+          <p className="mt-1 font-mono text-2xl font-bold text-sky-300">
+            {stats.classAvg.toFixed(1)}
+          </p>
+          <p className="font-mono text-[11px] text-white/45">Active cohort /100</p>
+        </div>
+        <div className="glass-card--static rounded-2xl p-4">
+          <p className="font-mono text-[10px] uppercase tracking-wider text-white/40">Devices</p>
+          <p className="mt-1 font-mono text-2xl font-bold text-white">{stats.totalDevices}</p>
+          <p className="font-mono text-[11px] text-white/45">{stats.revokedDevices} revoked</p>
+        </div>
+        <div className="glass-card--static rounded-2xl p-4">
+          <p className="font-mono text-[10px] uppercase tracking-wider text-white/40">
+            Unclaimed Legacy
+          </p>
+          <p className="mt-1 font-mono text-2xl font-bold text-amber-300">
+            {stats.legacyDevices}
+          </p>
+          <p className="font-mono text-[11px] text-white/45">Pre-BFF devices</p>
+        </div>
+        <div className="glass-card--static col-span-2 rounded-2xl p-4 sm:col-span-1">
+          <p className="font-mono text-[10px] uppercase tracking-wider text-white/40">
+            Events (24h)
+          </p>
+          <p className="mt-1 font-mono text-2xl font-bold text-emerald-300">
+            {stats.recentEvents}
+          </p>
+          <p className="font-mono text-[11px] text-white/45">Security audit log</p>
+        </div>
+      </section>
+
+      {/* Tabs & Trimester Switcher */}
+      <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
+        <div className="flex rounded-xl border border-white/10 bg-white/[0.04] p-1">
+          {(
+            [
+              { key: "students", label: `Students (${filteredProfiles.length})` },
+              { key: "subjects", label: "Subjects" },
+              { key: "security", label: `Security Log (${data.securityEvents.length})` },
+            ] as { key: TabKey; label: string }[]
+          ).map((t) => (
+            <button
+              key={t.key}
+              onClick={() => setTab(t.key)}
+              className={`rounded-lg px-3.5 py-1.5 font-mono text-xs font-semibold transition-colors ${
+                tab === t.key ? "bg-white/15 text-white" : "text-white/50 hover:text-white/80"
+              }`}
+            >
+              {t.label}
+            </button>
+          ))}
+        </div>
+
+        <div className="flex items-center gap-2">
+          {(availableTrimesters.length ? availableTrimesters : [1, 2]).map((t) => (
+            <button
+              key={t}
+              onClick={() => setTrimester(t)}
+              className={`rounded-full border px-3 py-1 font-mono text-xs font-semibold ${
+                trimester === t
+                  ? "border-sky-400/50 bg-sky-500/20 text-sky-200"
+                  : "border-white/10 bg-white/[0.04] text-white/50 hover:text-white/80"
+              }`}
+            >
+              Trimester {t}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {/* TAB 1: STUDENTS */}
+      {tab === "students" && (
+        <section className="space-y-4">
+          <div className="flex flex-wrap items-center gap-3">
+            <input
+              type="text"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Search name, reg no, profile ID, or device ID…"
+              className="glass-input flex-1 min-w-[240px] px-4 py-2 text-left text-sm"
+              style={{ textAlign: "left" }}
+            />
+            <select
+              value={sortBy}
+              onChange={(e) => setSortBy(e.target.value as SortKey)}
+              className="rounded-xl border border-white/15 bg-[#0f1628] px-3 py-2 font-mono text-xs text-white/85"
+            >
+              <option value="avg_desc">Sort: Average ↓</option>
+              <option value="updated_desc">Sort: Last Active ↓</option>
+              <option value="name_asc">Sort: Name A–Z</option>
+              <option value="reg_asc">Sort: Reg No</option>
+            </select>
+          </div>
+
+          <div className="flex flex-wrap gap-1.5">
+            {(
+              [
+                { key: "all", label: "All" },
+                { key: "active", label: "Has Marks" },
+                { key: "unnamed", label: "Unnamed" },
+                { key: "unprotected", label: "No PIN/Key" },
+                { key: "legacy", label: "Legacy Device" },
+              ] as { key: FilterKey; label: string }[]
+            ).map((f) => (
+              <button
+                key={f.key}
+                onClick={() => setFilter(f.key)}
+                className={`rounded-full border px-3 py-1 font-mono text-[11px] ${
+                  filter === f.key
+                    ? "border-sky-400/50 bg-sky-500/20 text-sky-200"
+                    : "border-white/10 bg-white/[0.03] text-white/50 hover:text-white/80"
+                }`}
+              >
+                {f.label}
+              </button>
+            ))}
+          </div>
+
+          <div className="glass-card--static overflow-hidden rounded-2xl">
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead>
+                  <tr className="border-b border-white/10 font-mono text-[10px] uppercase tracking-wider text-white/40">
+                    <th className="px-4 py-3">Student</th>
+                    <th className="px-4 py-3">Reg No</th>
+                    <th className="px-4 py-3 text-right">Trim {trimester} Avg</th>
+                    <th className="px-4 py-3 text-center">Subjects</th>
+                    <th className="px-4 py-3">Recovery</th>
+                    <th className="px-4 py-3 text-center">Devices</th>
+                    <th className="px-4 py-3">Last Active</th>
+                    <th className="px-4 py-3 text-right">Action</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {filteredProfiles.map((item) => (
+                    <tr
+                      key={item.profile.id}
+                      className="border-b border-white/[0.05] transition-colors hover:bg-white/[0.03]"
+                    >
+                      <td className="px-4 py-3">
+                        <p className="font-medium text-white">
+                          {item.profile.name || (
+                            <span className="italic text-white/35">Unnamed</span>
+                          )}
+                        </p>
+                        <p className="font-mono text-[10px] text-white/30">
+                          {item.profile.id.slice(0, 8)}…
+                        </p>
+                      </td>
+                      <td className="px-4 py-3 font-mono text-white/75">
+                        {item.profile.reg_no || "—"}
+                      </td>
+                      <td className="px-4 py-3 text-right font-mono font-semibold text-sky-300">
+                        {item.avg.toFixed(1)}
+                        <span className="text-white/30">/100</span>
+                      </td>
+                      <td className="px-4 py-3 text-center font-mono text-white/70">
+                        {item.enteredSubjects}/{subjectsForTrim.length}
+                      </td>
+                      <td className="px-4 py-3">
+                        <div className="flex flex-wrap gap-1">
+                          {item.profile.hasRecoveryPin && (
+                            <span className="rounded-full bg-emerald-500/15 px-2 py-0.5 font-mono text-[10px] text-emerald-300">
+                              PIN
+                            </span>
+                          )}
+                          {item.profile.hasRecoveryKey && (
+                            <span className="rounded-full bg-sky-500/15 px-2 py-0.5 font-mono text-[10px] text-sky-300">
+                              Key
+                            </span>
+                          )}
+                          {!item.profile.hasRecoveryPin && !item.profile.hasRecoveryKey && (
+                            <span className="rounded-full bg-amber-500/10 px-2 py-0.5 font-mono text-[10px] text-amber-300/80">
+                              None
+                            </span>
+                          )}
+                        </div>
+                      </td>
+                      <td className="px-4 py-3 text-center font-mono text-white/70">
+                        {item.devices.length}
+                        {item.hasLegacyDevice && (
+                          <span className="ml-1 text-[10px] text-amber-300" title="Legacy unclaimed">
+                            *
+                          </span>
+                        )}
+                      </td>
+                      <td className="px-4 py-3 font-mono text-[11px] text-white/45">
+                        {item.lastSeen
+                          ? new Date(item.lastSeen).toLocaleDateString()
+                          : item.profile.created_date}
+                      </td>
+                      <td className="px-4 py-3 text-right">
+                        <button
+                          onClick={() => setSelectedProfileId(item.profile.id)}
+                          className="rounded-lg border border-sky-400/30 bg-sky-500/15 px-3 py-1 font-mono text-[11px] font-semibold text-sky-200 hover:bg-sky-500/25"
+                        >
+                          Manage
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                  {filteredProfiles.length === 0 && (
+                    <tr>
+                      <td colSpan={8} className="px-4 py-10 text-center text-sm text-white/40">
+                        No profiles match the current filter.
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+      )}
+
+      {/* TAB 2: SUBJECTS */}
+      {tab === "subjects" && (
+        <section className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+          {subjectStats.map(({ subject, count, avg, max, min }) => {
+            const color = getSubjectColor(subject.code);
+            return (
+              <div key={subject.code} className="glass-card--static rounded-2xl p-4">
+                <div className="flex items-center justify-between">
+                  <span className="font-mono text-xs font-semibold" style={{ color: color.accent }}>
+                    {subject.code} · {subject.short_name}
+                  </span>
+                  <span className="font-mono text-[11px] text-white/45">{count} entered</span>
+                </div>
+                <h3 className="mt-1 truncate font-serif text-base font-semibold text-white">
+                  {subject.full_name}
+                </h3>
+                <div className="mt-4 grid grid-cols-3 gap-2 text-center font-mono">
+                  <div className="rounded-xl bg-white/[0.03] p-2">
+                    <span className="block text-[9px] uppercase text-white/40">Avg</span>
+                    <span className="text-sm font-bold text-white">{avg.toFixed(1)}</span>
+                  </div>
+                  <div className="rounded-xl bg-white/[0.03] p-2">
+                    <span className="block text-[9px] uppercase text-emerald-400/70">High</span>
+                    <span className="text-sm font-bold text-emerald-300">{max.toFixed(1)}</span>
+                  </div>
+                  <div className="rounded-xl bg-white/[0.03] p-2">
+                    <span className="block text-[9px] uppercase text-rose-400/70">Low</span>
+                    <span className="text-sm font-bold text-rose-300">{min.toFixed(1)}</span>
+                  </div>
+                </div>
+              </div>
+            );
+          })}
+        </section>
+      )}
+
+      {/* TAB 3: SECURITY LOG */}
+      {tab === "security" && (
+        <section className="glass-card--static overflow-hidden rounded-2xl">
+          <div className="overflow-x-auto">
+            <table className="w-full text-left font-mono text-xs">
+              <thead>
+                <tr className="border-b border-white/10 text-[10px] uppercase tracking-wider text-white/40">
+                  <th className="px-4 py-3">Time</th>
+                  <th className="px-4 py-3">Event</th>
+                  <th className="px-4 py-3">Profile / Device</th>
+                  <th className="px-4 py-3">IP Tag</th>
+                  <th className="px-4 py-3">Details</th>
+                </tr>
+              </thead>
+              <tbody>
+                {data.securityEvents.map((ev) => {
+                  const isBad =
+                    ev.event_type.includes("failed") ||
+                    ev.event_type.includes("rejected") ||
+                    ev.event_type.includes("revoked") ||
+                    ev.event_type.includes("deleted");
+                  const isAdmin = ev.event_type.startsWith("admin_");
+                  return (
+                    <tr key={ev.id} className="border-b border-white/[0.05]">
+                      <td className="whitespace-nowrap px-4 py-2.5 text-[11px] text-white/50">
+                        {new Date(ev.created_at).toLocaleString()}
+                      </td>
+                      <td className="px-4 py-2.5">
+                        <span
+                          className={`rounded-full px-2 py-0.5 text-[10px] ${
+                            isBad
+                              ? "bg-rose-500/15 text-rose-300"
+                              : isAdmin
+                              ? "bg-sky-500/15 text-sky-300"
+                              : "bg-emerald-500/15 text-emerald-300"
+                          }`}
+                        >
+                          {ev.event_type}
+                        </span>
+                      </td>
+                      <td className="px-4 py-2.5 text-[11px] text-white/60">
+                        {ev.profile_id ? `p:${ev.profile_id.slice(0, 8)}` : "—"}
+                        {ev.device_id ? ` d:${ev.device_id.slice(0, 8)}` : ""}
+                      </td>
+                      <td className="px-4 py-2.5 text-[11px] text-white/45">
+                        {ev.ip_tag ?? "—"}
+                      </td>
+                      <td className="max-w-xs truncate px-4 py-2.5 text-[11px] text-white/45">
+                        {Object.keys(ev.metadata ?? {}).length > 0
+                          ? JSON.stringify(ev.metadata)
+                          : "—"}
+                      </td>
+                    </tr>
+                  );
+                })}
+                {data.securityEvents.length === 0 && (
+                  <tr>
+                    <td colSpan={5} className="px-4 py-10 text-center text-white/40">
+                      No security events recorded yet.
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      )}
+
+      {selectedProfile && (
+        <AdminProfileDrawer
+          profile={selectedProfile}
+          subjects={data.subjects}
+          profileMarks={marksByProfile.get(selectedProfile.id) ?? []}
+          profileExtraMarks={extraByProfile.get(selectedProfile.id) ?? []}
+          devices={devicesByProfile.get(selectedProfile.id) ?? []}
+          onClose={() => setSelectedProfileId(null)}
+          onUpdated={loadOverview}
+          onDeleted={async () => {
+            setSelectedProfileId(null);
+            await loadOverview();
+          }}
+        />
+      )}
+    </main>
+  );
+}

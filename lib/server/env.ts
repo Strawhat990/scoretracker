@@ -21,3 +21,31 @@ export function getServerEnv() {
     sessionSecret,
   };
 }
+
+export interface AdminEnv {
+  adminUsername: string;
+  adminPasswordHash: string;
+  sessionSecret: string;
+}
+
+export function getAdminEnv(): AdminEnv | null {
+  const adminUsername = process.env.ADMIN_USERNAME?.trim();
+  const adminPasswordHash = process.env.ADMIN_PASSWORD_HASH?.trim();
+  const sessionSecret = process.env.SESSION_SIGNING_SECRET;
+
+  if (
+    !adminUsername ||
+    !adminPasswordHash ||
+    !adminPasswordHash.startsWith("scrypt:") ||
+    !sessionSecret ||
+    sessionSecret.length < 32
+  ) {
+    return null;
+  }
+
+  return {
+    adminUsername,
+    adminPasswordHash,
+    sessionSecret,
+  };
+}

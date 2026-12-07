@@ -1,13 +1,22 @@
 import { NextResponse } from "next/server";
 import { attachSessionCookie, authenticateDevice } from "@/lib/server/auth";
 import { logSecurityEvent } from "@/lib/server/audit";
-import { getClientIpHash, hmacHex } from "@/lib/server/crypto";
+import {
+  generateDeviceSecret,
+  getClientIpHash,
+  hmacHex,
+  sha256Hex,
+} from "@/lib/server/crypto";
+import { verifySameOrigin } from "@/lib/server/origin";
 import { checkRateLimit } from "@/lib/server/rateLimit";
 import { getSupabaseAdmin } from "@/lib/server/supabaseAdmin";
 import { syncRedeemSchema } from "@/lib/server/validation";
 
 export async function POST(req: Request) {
   try {
+    if (!verifySameOrigin(req)) {
+      return NextResponse.json({ error: "Forbidden origin" }, { status: 403 });
+    }
     const auth = await authenticateDevice(req);
     if (!auth) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
@@ -70,10 +79,13 @@ export async function POST(req: Request) {
       );
     }
 
+    const rotatedSecret = generateDeviceSecret();
     const { error: updateErr } = await supabase
       .from("devices")
       .update({
         profile_id: redeemed.profile_id,
+        secret_hash: sha256Hex(rotatedSecret),
+        claimed_at: now,
         last_seen_at: now,
       })
       .eq("device_id", auth.deviceId);
@@ -93,6 +105,7 @@ export async function POST(req: Request) {
     const res = NextResponse.json({
       ok: true,
       profileId: redeemed.profile_id,
+      deviceSecret: rotatedSecret,
     });
     attachSessionCookie(res, auth.deviceId);
     return res;

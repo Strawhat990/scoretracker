@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import crypto from "crypto";
 import { attachSessionCookie, authenticateDevice } from "@/lib/server/auth";
 import { logSecurityEvent } from "@/lib/server/audit";
+import { verifySameOrigin } from "@/lib/server/origin";
 import {
   generateDeviceSecret,
   getClientIpHash,
@@ -24,6 +25,9 @@ function escapeLikeExact(input: string): string {
 
 export async function POST(req: Request) {
   try {
+    if (!verifySameOrigin(req)) {
+      return NextResponse.json({ error: "Forbidden origin" }, { status: 403 });
+    }
     const ipHash = getClientIpHash(req);
     const rl = await checkRateLimit(`recover:${ipHash}`, 5, 900);
     if (!rl.allowed) {
@@ -81,20 +85,35 @@ export async function POST(req: Request) {
         .select("id, name, reg_no, recovery_pin_hash")
         .not("recovery_pin_hash", "is", null)
         .ilike("reg_no", escapeLikeExact(regNo))
-        .limit(5);
+        .limit(20);
 
-      const exact = (candidates ?? []).find(
-        (p) => p.reg_no?.trim().toLowerCase() === regNo.toLowerCase()
+      const exactRows = (candidates ?? []).filter(
+        (p) => p.reg_no?.trim().toLowerCase() === regNo.toLowerCase() && Boolean(p.recovery_pin_hash)
       );
 
-      if (exact?.recovery_pin_hash) {
-        const ok = verifySecretScrypt(parsed.data.pin, exact.recovery_pin_hash);
-        if (ok) {
-          matchedProfileId = exact.id;
-          matchedProfileName = exact.name;
-        }
-      } else {
+      if (exactRows.length === 0) {
         verifySecretScrypt(parsed.data.pin, DUMMY_SCRYPT_HASH);
+      } else {
+        const pinMatched: { id: string; name: string | null }[] = [];
+        for (const row of exactRows) {
+          if (row.recovery_pin_hash && verifySecretScrypt(parsed.data.pin, row.recovery_pin_hash)) {
+            pinMatched.push({ id: row.id, name: row.name });
+          }
+        }
+        if (pinMatched.length > 1) {
+          await logSecurityEvent({
+            eventType: "recovery_ambiguous_reg_no",
+            ipHash,
+          });
+          return NextResponse.json(
+            { error: "Multiple profiles matched. Use your Backup Recovery Key or contact admin." },
+            { status: 409 }
+          );
+        }
+        if (pinMatched.length === 1) {
+          matchedProfileId = pinMatched[0].id;
+          matchedProfileName = pinMatched[0].name;
+        }
       }
     }
 
@@ -114,24 +133,19 @@ export async function POST(req: Request) {
     const now = new Date().toISOString();
 
     let targetDeviceId: string;
-    let issuedSecret: string | undefined;
+    const issuedSecret = generateDeviceSecret();
+    const secretHash = sha256Hex(issuedSecret);
 
     if (existingAuth) {
       targetDeviceId = existingAuth.deviceId;
-      const hasBackupHeader = Boolean(req.headers.get("x-device-secret")?.trim());
-      const updateFields: Record<string, string> = {
-        profile_id: matchedProfileId,
-        last_seen_at: now,
-      };
-      if (!hasBackupHeader) {
-        issuedSecret = generateDeviceSecret();
-        updateFields.secret_hash = sha256Hex(issuedSecret);
-        updateFields.claimed_at = now;
-      }
-
       const { error: updErr } = await supabase
         .from("devices")
-        .update(updateFields)
+        .update({
+          profile_id: matchedProfileId,
+          secret_hash: secretHash,
+          claimed_at: now,
+          last_seen_at: now,
+        })
         .eq("device_id", targetDeviceId);
 
       if (updErr) {
@@ -140,11 +154,10 @@ export async function POST(req: Request) {
       }
     } else {
       targetDeviceId = crypto.randomUUID();
-      issuedSecret = generateDeviceSecret();
       const { error: insErr } = await supabase.from("devices").insert({
         device_id: targetDeviceId,
         profile_id: matchedProfileId,
-        secret_hash: sha256Hex(issuedSecret),
+        secret_hash: secretHash,
         claimed_at: now,
         last_seen_at: now,
       });
@@ -167,7 +180,7 @@ export async function POST(req: Request) {
       deviceId: targetDeviceId,
       profileId: matchedProfileId,
       profileName: matchedProfileName,
-      ...(issuedSecret ? { deviceSecret: issuedSecret } : {}),
+      deviceSecret: issuedSecret,
     });
     attachSessionCookie(res, targetDeviceId);
     return res;

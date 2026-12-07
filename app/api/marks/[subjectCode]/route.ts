@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { authenticateDevice } from "@/lib/server/auth";
+import { verifySameOrigin } from "@/lib/server/origin";
 import { getSupabaseAdmin } from "@/lib/server/supabaseAdmin";
 import { marksPatchSchema } from "@/lib/server/validation";
 
@@ -8,6 +9,9 @@ export async function PUT(
   context: { params: { subjectCode: string } }
 ) {
   try {
+    if (!verifySameOrigin(req)) {
+      return NextResponse.json({ error: "Forbidden origin" }, { status: 403 });
+    }
     const auth = await authenticateDevice(req);
     if (!auth) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });

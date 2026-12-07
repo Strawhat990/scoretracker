@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import crypto from "crypto";
 import { authenticateDevice } from "@/lib/server/auth";
 import { logSecurityEvent } from "@/lib/server/audit";
+import { verifySameOrigin } from "@/lib/server/origin";
 import {
   generateSixDigitCode,
   getClientIpHash,
@@ -12,6 +13,9 @@ import { getSupabaseAdmin } from "@/lib/server/supabaseAdmin";
 
 export async function POST(req: Request) {
   try {
+    if (!verifySameOrigin(req)) {
+      return NextResponse.json({ error: "Forbidden origin" }, { status: 403 });
+    }
     const auth = await authenticateDevice(req);
     if (!auth) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });

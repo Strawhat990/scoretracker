@@ -1,0 +1,146 @@
+import { NextResponse } from "next/server";
+import { requireAdmin } from "@/lib/server/adminAuth";
+import { getSupabaseAdmin } from "@/lib/server/supabaseAdmin";
+
+export const dynamic = "force-dynamic";
+export const fetchCache = "force-no-store";
+export const revalidate = 0;
+
+const PAGE_SIZE = 1000;
+
+async function fetchAllPaginated<T>(
+  fetchPage: (from: number, to: number) => PromiseLike<{ data: T[] | null; error: { message: string } | null }>
+): Promise<T[]> {
+  const rows: T[] = [];
+  for (let page = 0; page < 25; page++) {
+    const from = page * PAGE_SIZE;
+    const to = from + PAGE_SIZE - 1;
+    const { data, error } = await fetchPage(from, to);
+    if (error) {
+      throw new Error(error.message);
+    }
+    if (!data || data.length === 0) break;
+    rows.push(...data);
+    if (data.length < PAGE_SIZE) break;
+  }
+  return rows;
+}
+
+export async function GET(req: Request) {
+  try {
+    const admin = requireAdmin(req);
+    if (!admin) {
+      return NextResponse.json(
+        { error: "Unauthorized" },
+        { status: 401, headers: { "Cache-Control": "no-store" } }
+      );
+    }
+
+    const supabase = getSupabaseAdmin();
+
+    const [
+      { data: subjects, error: subjErr },
+      profiles,
+      marks,
+      extraMarks,
+      devices,
+      { data: events, error: eventsErr },
+    ] = await Promise.all([
+      supabase
+        .from("subjects")
+        .select("code, short_name, full_name, sort_order, trimester")
+        .order("sort_order"),
+      fetchAllPaginated<any>((from, to) =>
+        supabase
+          .from("profiles")
+          .select("id, created_date, created_time, name, reg_no, recovery_pin_hash, recovery_key_hash, updated_at")
+          .order("updated_at", { ascending: false })
+          .range(from, to)
+      ),
+      fetchAllPaginated<any>((from, to) =>
+        supabase
+          .from("marks")
+          .select("profile_id, subject_code, cia1, cia2, class_participation, mcq1, mcq2, mcq3, mcq4, mcq5, cia3, end_sem, updated_at")
+          .order("profile_id")
+          .order("subject_code")
+          .range(from, to)
+      ),
+      fetchAllPaginated<any>((from, to) =>
+        supabase
+          .from("extra_marks")
+          .select("profile_id, type, marks, updated_at")
+          .order("profile_id")
+          .order("type")
+          .range(from, to)
+      ),
+      fetchAllPaginated<any>((from, to) =>
+        supabase
+          .from("devices")
+          .select("device_id, profile_id, first_seen_at, last_seen_at, claimed_at, revoked_at, secret_hash")
+          .order("last_seen_at", { ascending: false })
+          .range(from, to)
+      ),
+      supabase
+        .from("security_events")
+        .select("id, event_type, profile_id, device_id, ip_hash, metadata, created_at")
+        .order("created_at", { ascending: false })
+        .limit(100),
+    ]);
+
+    if (subjErr || eventsErr) {
+      console.error("Admin overview load error:", subjErr?.message ?? eventsErr?.message);
+      return NextResponse.json({ error: "Failed to load admin data" }, { status: 500 });
+    }
+
+    const sanitizedProfiles = profiles.map((p) => ({
+      id: p.id,
+      created_date: p.created_date,
+      created_time: p.created_time,
+      name: p.name,
+      reg_no: p.reg_no,
+      updated_at: p.updated_at,
+      hasRecoveryPin: Boolean(p.recovery_pin_hash),
+      hasRecoveryKey: Boolean(p.recovery_key_hash),
+    }));
+
+    const sanitizedDevices = devices.map((d) => ({
+      device_id: d.device_id,
+      profile_id: d.profile_id,
+      first_seen_at: d.first_seen_at,
+      last_seen_at: d.last_seen_at,
+      claimed_at: d.claimed_at,
+      revoked_at: d.revoked_at,
+      isClaimed: Boolean(d.secret_hash),
+    }));
+
+    const sanitizedEvents = (events ?? []).map((ev) => ({
+      id: ev.id,
+      event_type: ev.event_type,
+      profile_id: ev.profile_id,
+      device_id: ev.device_id,
+      ip_tag: typeof ev.ip_hash === "string" ? ev.ip_hash.slice(0, 12) : null,
+      metadata: ev.metadata,
+      created_at: ev.created_at,
+    }));
+
+    return NextResponse.json(
+      {
+        admin: { username: admin.username, exp: admin.exp },
+        subjects: subjects ?? [],
+        profiles: sanitizedProfiles,
+        marks,
+        extraMarks,
+        devices: sanitizedDevices,
+        securityEvents: sanitizedEvents,
+      },
+      {
+        headers: {
+          "Cache-Control": "private, no-store, no-cache, must-revalidate",
+        },
+      }
+    );
+  } catch (err) {
+    console.error("GET /api/admin/overview error:", err);
+    return NextResponse.json({ error: "Internal server error" }, { status: 500 });
+  }
+}

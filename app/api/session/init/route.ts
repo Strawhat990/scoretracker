@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import crypto from "crypto";
 import { attachSessionCookie, authenticateDevice } from "@/lib/server/auth";
 import { logSecurityEvent } from "@/lib/server/audit";
+import { verifySameOrigin } from "@/lib/server/origin";
 import {
   generateDeviceSecret,
   getClientIpHash,
@@ -14,6 +15,9 @@ import { sessionInitSchema } from "@/lib/server/validation";
 
 export async function POST(req: Request) {
   try {
+    if (!verifySameOrigin(req)) {
+      return NextResponse.json({ error: "Forbidden origin" }, { status: 403 });
+    }
     const existingAuth = await authenticateDevice(req);
     const supabase = getSupabaseAdmin();
     const now = new Date().toISOString();
@@ -151,8 +155,8 @@ export async function POST(req: Request) {
       }
     }
 
-    // Brand-new device (or unknown local UUID with no DB row)
-    const newDeviceId = legacyDeviceId ?? crypto.randomUUID();
+    // Brand-new device (or unknown local UUID with no DB row): always allocate UUID server-side
+    const newDeviceId = crypto.randomUUID();
     const newSecret = generateDeviceSecret();
     const secretHash = sha256Hex(newSecret);
 

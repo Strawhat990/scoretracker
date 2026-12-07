@@ -1,0 +1,103 @@
+import { NextResponse } from "next/server";
+import { requireAdmin } from "@/lib/server/adminAuth";
+import { logSecurityEvent } from "@/lib/server/audit";
+import { getClientIpHash } from "@/lib/server/crypto";
+import { verifySameOrigin } from "@/lib/server/origin";
+import { getSupabaseAdmin } from "@/lib/server/supabaseAdmin";
+import {
+  EXTRA_MAX,
+  adminExtraMarkPatchSchema,
+  uuidSchema,
+} from "@/lib/server/validation";
+
+export const dynamic = "force-dynamic";
+
+export async function PUT(
+  req: Request,
+  context: { params: { profileId: string; type: string } }
+) {
+  try {
+    if (!verifySameOrigin(req)) {
+      return NextResponse.json({ error: "Forbidden origin" }, { status: 403 });
+    }
+    const admin = requireAdmin(req);
+    if (!admin) {
+      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    }
+
+    const profileId = context.params.profileId?.trim();
+    const type = context.params.type?.trim();
+    if (!uuidSchema.safeParse(profileId).success) {
+      return NextResponse.json({ error: "Invalid profile ID" }, { status: 400 });
+    }
+    if (type !== "mentoring" && type !== "aim") {
+      return NextResponse.json({ error: "Invalid extra mark type" }, { status: 400 });
+    }
+
+    let rawBody: unknown;
+    try {
+      rawBody = await req.json();
+    } catch {
+      return NextResponse.json({ error: "Invalid JSON" }, { status: 400 });
+    }
+
+    const parsed = adminExtraMarkPatchSchema.safeParse(rawBody);
+    if (!parsed.success) {
+      return NextResponse.json({ error: "Invalid mark value" }, { status: 400 });
+    }
+
+    const maxAllowed = EXTRA_MAX[type];
+    if (parsed.data.marks !== null && parsed.data.marks > maxAllowed) {
+      return NextResponse.json(
+        { error: `Marks for ${type} cannot exceed ${maxAllowed}` },
+        { status: 400 }
+      );
+    }
+
+    const supabase = getSupabaseAdmin();
+    const { data: profile, error: profErr } = await supabase
+      .from("profiles")
+      .select("id")
+      .eq("id", profileId)
+      .maybeSingle();
+
+    if (profErr) {
+      console.error("Admin extra-mark lookup error:", profErr.message);
+      return NextResponse.json({ error: "Failed to verify profile" }, { status: 500 });
+    }
+    if (!profile) {
+      return NextResponse.json({ error: "Profile not found" }, { status: 404 });
+    }
+
+    const now = new Date().toISOString();
+    const { error } = await supabase.from("extra_marks").upsert(
+      {
+        profile_id: profileId,
+        type,
+        marks: parsed.data.marks,
+        updated_at: now,
+      },
+      { onConflict: "profile_id,type" }
+    );
+
+    if (error) {
+      console.error("Admin extra marks upsert error:", error.message);
+      return NextResponse.json({ error: "Failed to save extra marks" }, { status: 500 });
+    }
+
+    await logSecurityEvent({
+      eventType: "admin_extra_marks_updated",
+      profileId,
+      ipHash: getClientIpHash(req),
+      metadata: { admin: admin.username, type },
+    });
+
+    return NextResponse.json(
+      { ok: true, updatedAt: now },
+      { headers: { "Cache-Control": "no-store" } }
+    );
+  } catch (err) {
+    console.error("PUT /api/admin/profiles/[profileId]/extra-marks/[type] error:", err);
+    return NextResponse.json({ error: "Internal server error" }, { status: 500 });
+  }
+}
