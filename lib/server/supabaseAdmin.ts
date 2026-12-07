@@ -16,6 +16,10 @@ export function getSupabaseAdmin(): SupabaseClient {
       persistSession: false,
       autoRefreshToken: false,
     },
+    global: {
+      // Bypass Next.js 14 Data Cache inside GET Route Handlers
+      fetch: (input, init) => fetch(input, { ...init, cache: "no-store" }),
+    },
   });
   return cachedAdmin;
 }

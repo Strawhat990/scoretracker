@@ -418,6 +418,95 @@ describe("route handler security invariants", () => {
     expect(res.status).toBe(500);
     expect(upsertSpy).not.toHaveBeenCalled();
   });
+
+  it("sets Cache-Control no-store on GET /api/dashboard and passes cache: no-store to Supabase fetch", async () => {
+    const deviceId = "12121212-1212-4121-8121-121212121212";
+    const profileId = "34343434-3434-4343-8343-343434343434";
+
+    const mockSupabase = {
+      from: vi.fn((table: string) => {
+        if (table === "devices") {
+          return {
+            select: () => ({
+              eq: () => ({
+                maybeSingle: async () => ({
+                  data: { device_id: deviceId, profile_id: profileId, revoked_at: null },
+                  error: null,
+                }),
+              }),
+            }),
+            update: () => ({
+              eq: async () => ({ error: null }),
+            }),
+          };
+        }
+        if (table === "subjects") {
+          return {
+            select: () => ({
+              order: async () => ({ data: [], error: null }),
+            }),
+          };
+        }
+        if (table === "marks" || table === "extra_marks") {
+          return {
+            select: () => ({
+              eq: async () => ({ data: [], error: null }),
+            }),
+          };
+        }
+        if (table === "profiles") {
+          return {
+            select: () => ({
+              eq: () => ({
+                single: async () => ({
+                  data: { name: null, reg_no: null, recovery_pin_hash: null, recovery_key_hash: null },
+                  error: null,
+                }),
+              }),
+            }),
+          };
+        }
+        return {};
+      }),
+    };
+
+    vi.doMock("@/lib/server/supabaseAdmin", () => ({
+      getSupabaseAdmin: () => mockSupabase,
+    }));
+
+    const { GET, fetchCache, revalidate } = await import("@/app/api/dashboard/route");
+    expect(fetchCache).toBe("force-no-store");
+    expect(revalidate).toBe(0);
+
+    const token = signSessionToken(deviceId, TEST_SECRET);
+    const req = new Request("http://localhost/api/dashboard", {
+      method: "GET",
+      headers: { cookie: `mba_device_session=${encodeURIComponent(token)}` },
+    });
+    const res = await GET(req);
+    expect(res.status).toBe(200);
+    expect(res.headers.get("cache-control")).toContain("no-store");
+
+    // Verify unmocked supabaseAdmin passes cache: "no-store"
+    vi.doUnmock("@/lib/server/supabaseAdmin");
+    vi.resetModules();
+    const capturedInits: RequestInit[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (_input: any, init?: RequestInit) => {
+        if (init) capturedInits.push(init);
+        return new Response("[]", { status: 200 });
+      })
+    );
+    try {
+      const { getSupabaseAdmin } = await import("@/lib/server/supabaseAdmin");
+      const admin = getSupabaseAdmin();
+      await admin.from("subjects").select("code");
+      expect(capturedInits.some((i) => i.cache === "no-store")).toBe(true);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
 });
 
 describe("client session and draft hygiene", () => {

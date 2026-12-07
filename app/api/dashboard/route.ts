@@ -3,6 +3,8 @@ import { attachSessionCookie, authenticateDevice } from "@/lib/server/auth";
 import { getSupabaseAdmin } from "@/lib/server/supabaseAdmin";
 
 export const dynamic = "force-dynamic";
+export const fetchCache = "force-no-store";
+export const revalidate = 0;
 
 export async function GET(req: Request) {
   try {
@@ -54,19 +56,26 @@ export async function GET(req: Request) {
       return NextResponse.json({ error: "Failed to load grade data" }, { status: 500 });
     }
 
-    const res = NextResponse.json({
-      deviceId: auth.deviceId,
-      profileId: auth.profileId,
-      subjects: subjects ?? [],
-      marks: marks ?? [],
-      extraMarks: extraMarks ?? [],
-      profile: {
-        name: profile?.name ?? null,
-        reg_no: profile?.reg_no ?? null,
-        hasRecoveryPin: Boolean(profile?.recovery_pin_hash),
-        hasRecoveryKey: Boolean(profile?.recovery_key_hash),
+    const res = NextResponse.json(
+      {
+        deviceId: auth.deviceId,
+        profileId: auth.profileId,
+        subjects: subjects ?? [],
+        marks: marks ?? [],
+        extraMarks: extraMarks ?? [],
+        profile: {
+          name: profile?.name ?? null,
+          reg_no: profile?.reg_no ?? null,
+          hasRecoveryPin: Boolean(profile?.recovery_pin_hash),
+          hasRecoveryKey: Boolean(profile?.recovery_key_hash),
+        },
       },
-    });
+      {
+        headers: {
+          "Cache-Control": "private, no-store, no-cache, must-revalidate",
+        },
+      }
+    );
 
     if (auth.via === "header") {
       attachSessionCookie(res, auth.deviceId);

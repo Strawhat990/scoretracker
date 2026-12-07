@@ -69,6 +69,7 @@ export async function apiFetch(
     headers.set("Content-Type", "application/json");
   }
   return fetch(input, {
+    cache: init.cache ?? "no-store",
     ...init,
     credentials: "include",
     headers,
