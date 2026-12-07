@@ -71,3 +71,34 @@ export function clampInput(value: string, max: number): number | null {
   if (isNaN(n)) return null;
   return Math.max(0, Math.min(n, max));
 }
+
+export interface ParsedMarkDraft {
+  accept: boolean;
+  display: string;
+  numeric: number | null;
+  clampedHigh: boolean;
+}
+
+/**
+ * Parses an in-progress decimal input string without destroying intermediate
+ * typing states like "." or "12.", while returning the clamped numeric value.
+ */
+export function parseMarkDraft(raw: string, max: number): ParsedMarkDraft {
+  const cleaned = raw.trim();
+  if (cleaned === "") {
+    return { accept: true, display: "", numeric: null, clampedHigh: false };
+  }
+  if (!/^\d*\.?\d*$/.test(cleaned)) {
+    return { accept: false, display: raw, numeric: null, clampedHigh: false };
+  }
+  if (cleaned === ".") {
+    return { accept: true, display: ".", numeric: null, clampedHigh: false };
+  }
+  const num = Number(cleaned);
+  if (!Number.isFinite(num)) {
+    return { accept: false, display: raw, numeric: null, clampedHigh: false };
+  }
+  const clampedHigh = num > max;
+  const numeric = Math.max(0, Math.min(num, max));
+  return { accept: true, display: cleaned, numeric, clampedHigh };
+}

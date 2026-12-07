@@ -1,9 +1,11 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { MAX, clampInput, computeGrade } from "@/lib/grading";
+import { useCallback, useEffect, useState } from "react";
+import { formatUserError } from "@/lib/device";
+import { MAX, computeGrade } from "@/lib/grading";
 import { getSubjectColor } from "@/lib/subjectColors";
 import { Marks, Subject } from "@/types";
+import MarkInput from "@/components/MarkInput";
 import { AdminDevice, AdminExtraMark, AdminProfile } from "./types";
 
 interface AdminProfileDrawerProps {
@@ -59,16 +61,53 @@ export default function AdminProfileDrawer({
 
   const [trimesterTab, setTrimesterTab] = useState<number>(1);
   const [draftMarks, setDraftMarks] = useState<Record<string, Partial<Marks>>>({});
+  const [dirtySubjects, setDirtySubjects] = useState<Set<string>>(new Set());
   const [savingSubject, setSavingSubject] = useState<string | null>(null);
-  const [subjectNotice, setSubjectNotice] = useState<Record<string, string>>({});
+  const [savingAll, setSavingAll] = useState(false);
+  const [subjectNotice, setSubjectNotice] = useState<
+    Record<string, { type: "ok" | "err"; text: string }>
+  >({});
 
   const [mentoring, setMentoring] = useState<number | null>(null);
   const [aim, setAim] = useState<number | null>(null);
+  const [dirtyExtra, setDirtyExtra] = useState<Set<"mentoring" | "aim">>(new Set());
   const [savingExtra, setSavingExtra] = useState<string | null>(null);
+  const [extraNotice, setExtraNotice] = useState<{ type: "ok" | "err"; text: string } | null>(null);
 
   const [deviceBusy, setDeviceBusy] = useState<string | null>(null);
+  const [deviceError, setDeviceError] = useState<string | null>(null);
   const [deleteConfirm, setDeleteConfirm] = useState("");
   const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
+  const [confirmDiscard, setConfirmDiscard] = useState(false);
+
+  const profileDirty =
+    name !== (profile.name ?? "") ||
+    regNo !== (profile.reg_no ?? "") ||
+    newPin !== "";
+  const hasUnsavedChanges =
+    profileDirty || dirtySubjects.size > 0 || dirtyExtra.size > 0;
+
+  const requestClose = useCallback(() => {
+    if (hasUnsavedChanges) {
+      setConfirmDiscard(true);
+      return;
+    }
+    onClose();
+  }, [hasUnsavedChanges, onClose]);
+
+  useEffect(() => {
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") requestClose();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [requestClose]);
 
   useEffect(() => {
     setName(profile.name ?? "");
@@ -77,6 +116,10 @@ export default function AdminProfileDrawer({
     setProfileMsg(null);
     setSyncCode(null);
     setDeleteConfirm("");
+    setDeleteError(null);
+    setDeviceError(null);
+    setExtraNotice(null);
+    setConfirmDiscard(false);
 
     const mMap: Record<string, Partial<Marks>> = {};
     for (const s of subjects) {
@@ -84,12 +127,14 @@ export default function AdminProfileDrawer({
       mMap[s.code] = found ? { ...found } : {};
     }
     setDraftMarks(mMap);
+    setDirtySubjects(new Set());
     setSubjectNotice({});
 
     const men = profileExtraMarks.find((e) => e.type === "mentoring")?.marks ?? null;
     const aimRow = profileExtraMarks.find((e) => e.type === "aim")?.marks ?? null;
     setMentoring(men);
     setAim(aimRow);
+    setDirtyExtra(new Set());
     // Reset drafts only when switching to a different student profile
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [profile.id]);
@@ -112,6 +157,7 @@ export default function AdminProfileDrawer({
       }
       setNewPin("");
       setProfileMsg({ type: "ok", text: successText });
+      setConfirmDiscard(false);
       const patch: Partial<Pick<AdminProfile, "name" | "reg_no" | "hasRecoveryPin" | "hasRecoveryKey" | "updated_at">> = {
         updated_at: data.updatedAt ?? new Date().toISOString(),
       };
@@ -121,8 +167,8 @@ export default function AdminProfileDrawer({
       else if (payload.recoveryPin) patch.hasRecoveryPin = true;
       if (payload.clearRecoveryKey) patch.hasRecoveryKey = false;
       onProfilePatched(profile.id, patch);
-    } catch {
-      setProfileMsg({ type: "err", text: "Network error" });
+    } catch (err: unknown) {
+      setProfileMsg({ type: "err", text: formatUserError(err, "Network error") });
     } finally {
       setProfileSaving(false);
     }
@@ -159,8 +205,8 @@ export default function AdminProfileDrawer({
         return;
       }
       setSyncCode(data.code);
-    } catch {
-      setProfileMsg({ type: "err", text: "Network error" });
+    } catch (err: unknown) {
+      setProfileMsg({ type: "err", text: formatUserError(err, "Network error") });
     } finally {
       setSyncLoading(false);
     }
@@ -171,6 +217,8 @@ export default function AdminProfileDrawer({
       ...prev,
       [code]: { ...(prev[code] ?? {}), [field]: val },
     }));
+    setDirtySubjects((prev) => new Set(prev).add(code));
+    setConfirmDiscard(false);
   }
 
   function updateMcqField(code: string, mcqKey: keyof Marks, val: number | null) {
@@ -188,12 +236,18 @@ export default function AdminProfileDrawer({
       cur.class_participation = any ? Number(total.toFixed(1)) : null;
       return { ...prev, [code]: cur };
     });
+    setDirtySubjects((prev) => new Set(prev).add(code));
+    setConfirmDiscard(false);
   }
 
-  async function handleSaveSubject(code: string) {
+  async function handleSaveSubject(code: string): Promise<boolean> {
     const m = draftMarks[code] ?? {};
     setSavingSubject(code);
-    setSubjectNotice((prev) => ({ ...prev, [code]: "" }));
+    setSubjectNotice((prev) => {
+      const next = { ...prev };
+      delete next[code];
+      return next;
+    });
     try {
       const payload = {
         cia1: m.cia1 ?? null,
@@ -219,20 +273,37 @@ export default function AdminProfileDrawer({
       );
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        setSubjectNotice((prev) => ({ ...prev, [code]: data?.error ?? "Save failed" }));
-        return;
+        setSubjectNotice((prev) => ({
+          ...prev,
+          [code]: { type: "err", text: data?.error ?? "Save failed" },
+        }));
+        return false;
       }
-      setSubjectNotice((prev) => ({ ...prev, [code]: "Saved ✓" }));
+      setSubjectNotice((prev) => ({
+        ...prev,
+        [code]: { type: "ok", text: "Saved ✓" },
+      }));
+      setDirtySubjects((prev) => {
+        const next = new Set(prev);
+        next.delete(code);
+        return next;
+      });
       onSubjectSaved(profile.id, code, payload, data.updatedAt ?? new Date().toISOString());
-    } catch {
-      setSubjectNotice((prev) => ({ ...prev, [code]: "Network error" }));
+      return true;
+    } catch (err: unknown) {
+      setSubjectNotice((prev) => ({
+        ...prev,
+        [code]: { type: "err", text: formatUserError(err, "Network error") },
+      }));
+      return false;
     } finally {
       setSavingSubject(null);
     }
   }
 
-  async function handleSaveExtra(type: "mentoring" | "aim", value: number | null) {
+  async function handleSaveExtra(type: "mentoring" | "aim", value: number | null): Promise<boolean> {
     setSavingExtra(type);
+    setExtraNotice(null);
     try {
       const res = await fetch(
         `/api/admin/profiles/${encodeURIComponent(profile.id)}/extra-marks/${type}`,
@@ -245,16 +316,43 @@ export default function AdminProfileDrawer({
         }
       );
       const data = await res.json().catch(() => ({}));
-      if (res.ok) {
-        onExtraSaved(profile.id, type, value, data.updatedAt ?? new Date().toISOString());
+      if (!res.ok) {
+        setExtraNotice({ type: "err", text: data?.error ?? `Failed to save ${type}` });
+        return false;
       }
+      setDirtyExtra((prev) => {
+        const next = new Set(prev);
+        next.delete(type);
+        return next;
+      });
+      setExtraNotice({ type: "ok", text: `${type.toUpperCase()} saved ✓` });
+      onExtraSaved(profile.id, type, value, data.updatedAt ?? new Date().toISOString());
+      return true;
+    } catch (err: unknown) {
+      setExtraNotice({ type: "err", text: formatUserError(err, "Network error") });
+      return false;
     } finally {
       setSavingExtra(null);
     }
   }
 
+  async function handleSaveAllDirtyMarks() {
+    setSavingAll(true);
+    try {
+      for (const code of Array.from(dirtySubjects)) {
+        await handleSaveSubject(code);
+      }
+      for (const extraType of Array.from(dirtyExtra)) {
+        await handleSaveExtra(extraType, extraType === "mentoring" ? mentoring : aim);
+      }
+    } finally {
+      setSavingAll(false);
+    }
+  }
+
   async function handleToggleDevice(device: AdminDevice) {
     setDeviceBusy(device.device_id);
+    setDeviceError(null);
     try {
       const res = await fetch(`/api/admin/devices/${encodeURIComponent(device.device_id)}`, {
         method: "PATCH",
@@ -264,9 +362,13 @@ export default function AdminProfileDrawer({
         body: JSON.stringify({ revoked: !device.revoked_at }),
       });
       const data = await res.json().catch(() => ({}));
-      if (res.ok) {
-        onDeviceToggled(device.device_id, data.revoked_at ?? null);
+      if (!res.ok) {
+        setDeviceError(data?.error ?? "Failed to update device status.");
+        return;
       }
+      onDeviceToggled(device.device_id, data.revoked_at ?? null);
+    } catch (err: unknown) {
+      setDeviceError(formatUserError(err, "Network error updating device."));
     } finally {
       setDeviceBusy(null);
     }
@@ -275,15 +377,21 @@ export default function AdminProfileDrawer({
   async function handleDeleteProfile() {
     if (deleteConfirm !== "DELETE") return;
     setDeleting(true);
+    setDeleteError(null);
     try {
       const res = await fetch(`/api/admin/profiles/${encodeURIComponent(profile.id)}`, {
         method: "DELETE",
         credentials: "include",
         cache: "no-store",
       });
-      if (res.ok) {
-        onDeleted(profile.id);
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setDeleteError(data?.error ?? "Failed to delete profile.");
+        return;
       }
+      onDeleted(profile.id);
+    } catch (err: unknown) {
+      setDeleteError(formatUserError(err, "Network error deleting profile."));
     } finally {
       setDeleting(false);
     }
@@ -294,10 +402,10 @@ export default function AdminProfileDrawer({
 
   return (
     <div className="fixed inset-0 z-50 flex justify-end bg-black/70 backdrop-blur-sm">
-      <div className="absolute inset-0" onClick={onClose} />
+      <div className="absolute inset-0" onClick={requestClose} />
       <aside className="relative z-10 flex h-full w-full max-w-2xl flex-col border-l border-white/10 bg-[#0b1020]/95 shadow-2xl">
         {/* Header */}
-        <div className="flex items-start justify-between gap-4 border-b border-white/10 px-6 py-4">
+        <div className="flex items-start justify-between gap-4 border-b border-white/10 px-4 py-4 sm:px-6">
           <div className="min-w-0">
             <p className="font-mono text-[10px] uppercase tracking-widest text-sky-300/70">
               Student Record
@@ -315,8 +423,10 @@ export default function AdminProfileDrawer({
             </p>
           </div>
           <button
-            onClick={onClose}
-            className="rounded-full p-1.5 text-white/50 hover:bg-white/10 hover:text-white"
+            type="button"
+            aria-label="Close"
+            onClick={requestClose}
+            className="-mr-1.5 rounded-full p-2 text-white/55 hover:bg-white/10 hover:text-white"
           >
             <svg className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
               <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
@@ -324,8 +434,30 @@ export default function AdminProfileDrawer({
           </button>
         </div>
 
+        {confirmDiscard && hasUnsavedChanges && (
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-amber-400/25 bg-amber-500/15 px-4 py-3 text-xs text-amber-100 sm:px-6">
+            <span>You have unsaved edits in this drawer. Discard them?</span>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setConfirmDiscard(false)}
+                className="rounded-lg border border-white/20 px-2.5 py-1 font-mono text-[11px] text-white hover:bg-white/10"
+              >
+                Keep editing
+              </button>
+              <button
+                type="button"
+                onClick={onClose}
+                className="rounded-lg bg-rose-500/30 px-2.5 py-1 font-mono text-[11px] font-semibold text-rose-100 hover:bg-rose-500/45"
+              >
+                Discard &amp; Close
+              </button>
+            </div>
+          </div>
+        )}
+
         {/* Scrollable body */}
-        <div className="flex-1 space-y-6 overflow-y-auto px-6 py-5">
+        <div className="flex-1 space-y-6 overflow-y-auto px-4 py-5 sm:px-6">
           {/* 1. Profile & Recovery Controls */}
           <section className="rounded-2xl border border-white/10 bg-white/[0.03] p-4">
             <h3 className="mb-3 font-mono text-xs font-semibold uppercase tracking-wider text-white/70">
@@ -430,10 +562,24 @@ export default function AdminProfileDrawer({
 
           {/* 2. Marks Editor */}
           <section className="rounded-2xl border border-white/10 bg-white/[0.03] p-4">
-            <div className="mb-3 flex items-center justify-between gap-2">
-              <h3 className="font-mono text-xs font-semibold uppercase tracking-wider text-white/70">
-                Subject Marks
-              </h3>
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <h3 className="font-mono text-xs font-semibold uppercase tracking-wider text-white/70">
+                  Subject Marks
+                </h3>
+                {(dirtySubjects.size > 0 || dirtyExtra.size > 0) && (
+                  <button
+                    type="button"
+                    disabled={savingAll}
+                    onClick={handleSaveAllDirtyMarks}
+                    className="rounded-lg border border-emerald-400/35 bg-emerald-500/15 px-2.5 py-1 font-mono text-[10px] font-semibold text-emerald-200 hover:bg-emerald-500/25 disabled:opacity-50"
+                  >
+                    {savingAll
+                      ? "Saving all…"
+                      : `Save All (${dirtySubjects.size + dirtyExtra.size})`}
+                  </button>
+                )}
+              </div>
               <div className="flex gap-1 rounded-lg bg-white/5 p-1">
                 {trimesters.map((t) => (
                   <button
@@ -456,17 +602,30 @@ export default function AdminProfileDrawer({
                 const grade = computeGrade(m, s.code);
                 const color = getSubjectColor(s.code);
                 const hasMcqs = s.code === "MBA134" || s.code === "MBA236";
+                const isDirty = dirtySubjects.has(s.code);
+                const notice = subjectNotice[s.code];
 
                 return (
                   <div
                     key={s.code}
-                    className="rounded-xl border border-white/10 bg-white/[0.025] p-3.5"
+                    className={`rounded-xl border p-3.5 ${
+                      isDirty
+                        ? "border-amber-400/35 bg-amber-500/[0.03]"
+                        : "border-white/10 bg-white/[0.025]"
+                    }`}
                   >
                     <div className="mb-2.5 flex items-center justify-between gap-2">
                       <div className="min-w-0">
-                        <span className="font-mono text-xs font-semibold" style={{ color: color.accent }}>
-                          {s.code} · {s.short_name}
-                        </span>
+                        <div className="flex items-center gap-2">
+                          <span className="font-mono text-xs font-semibold" style={{ color: color.accent }}>
+                            {s.code} · {s.short_name}
+                          </span>
+                          {isDirty && (
+                            <span className="rounded-full bg-amber-500/20 px-1.5 py-0.5 font-mono text-[9px] text-amber-200">
+                              Unsaved
+                            </span>
+                          )}
+                        </div>
                         <p className="truncate text-xs text-white/70">{s.full_name}</p>
                       </div>
                       <div className="flex shrink-0 items-center gap-2">
@@ -484,24 +643,19 @@ export default function AdminProfileDrawer({
                       </div>
                     </div>
 
-                    <div className="grid grid-cols-5 gap-2">
+                    <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
                       {SCORE_FIELDS.map((f) => (
-                        <label key={f.key} className="block">
+                        <label key={f.key} className="flex flex-col justify-between">
                           <span className="mb-1 block font-mono text-[10px] text-white/45">
                             {f.label} /{f.max}
                           </span>
-                          <input
-                            type="number"
-                            inputMode="decimal"
-                            min={0}
+                          <MarkInput
+                            ariaLabel={`${s.code} ${f.label}`}
+                            disabled={hasMcqs && f.key === "class_participation"}
+                            value={m[f.key]}
                             max={f.max}
                             step={0.5}
-                            disabled={hasMcqs && f.key === "class_participation"}
-                            value={m[f.key] ?? ""}
-                            placeholder="—"
-                            onChange={(e) =>
-                              updateDraftField(s.code, f.key, clampInput(e.target.value, f.max))
-                            }
+                            onChange={(val) => updateDraftField(s.code, f.key, val)}
                             className="glass-input px-1.5 py-1.5 text-xs disabled:opacity-60"
                           />
                         </label>
@@ -509,25 +663,20 @@ export default function AdminProfileDrawer({
                     </div>
 
                     {hasMcqs && (
-                      <div className="mt-2.5 grid grid-cols-5 gap-2 border-t border-white/5 pt-2.5">
+                      <div className="mt-2.5 grid grid-cols-3 gap-2 border-t border-white/5 pt-2.5 sm:grid-cols-5">
                         {[1, 2, 3, 4, 5].map((q) => {
                           const mcqKey = `mcq${q}` as keyof Marks;
                           return (
-                            <label key={mcqKey} className="block">
-                              <span className="mb-1 block font-mono text-[9px] text-white/40">
+                            <label key={mcqKey} className="flex flex-col justify-between">
+                              <span className="mb-1 block font-mono text-[9px] text-white/45">
                                 Q{q} /15
                               </span>
-                              <input
-                                type="number"
-                                inputMode="decimal"
-                                min={0}
+                              <MarkInput
+                                ariaLabel={`${s.code} MCQ Q${q}`}
+                                value={m[mcqKey] as number | null | undefined}
                                 max={15}
                                 step={0.5}
-                                value={m[mcqKey] ?? ""}
-                                placeholder="—"
-                                onChange={(e) =>
-                                  updateMcqField(s.code, mcqKey, clampInput(e.target.value, 15))
-                                }
+                                onChange={(val) => updateMcqField(s.code, mcqKey, val)}
                                 className="glass-input px-1 py-1 text-xs"
                               />
                             </label>
@@ -536,9 +685,13 @@ export default function AdminProfileDrawer({
                       </div>
                     )}
 
-                    {subjectNotice[s.code] && (
-                      <p className="mt-2 font-mono text-[11px] text-emerald-400">
-                        {subjectNotice[s.code]}
+                    {notice && (
+                      <p
+                        className={`mt-2 font-mono text-[11px] ${
+                          notice.type === "err" ? "text-rose-400" : "text-emerald-400"
+                        }`}
+                      >
+                        {notice.text}
                       </p>
                     )}
                   </div>
@@ -551,16 +704,18 @@ export default function AdminProfileDrawer({
               <div className="flex items-end gap-2 rounded-xl border border-white/10 bg-white/[0.02] p-3">
                 <label className="flex-1">
                   <span className="mb-1 block font-mono text-[10px] text-white/50">
-                    Mentoring /50
+                    Mentoring /50 {dirtyExtra.has("mentoring") && "•"}
                   </span>
-                  <input
-                    type="number"
-                    min={0}
+                  <MarkInput
+                    ariaLabel="Mentoring"
+                    value={mentoring}
                     max={50}
                     step={0.5}
-                    value={mentoring ?? ""}
-                    placeholder="—"
-                    onChange={(e) => setMentoring(clampInput(e.target.value, 50))}
+                    onChange={(val) => {
+                      setMentoring(val);
+                      setDirtyExtra((prev) => new Set(prev).add("mentoring"));
+                      setConfirmDiscard(false);
+                    }}
                     className="glass-input py-1.5 text-xs"
                   />
                 </label>
@@ -575,15 +730,19 @@ export default function AdminProfileDrawer({
               </div>
               <div className="flex items-end gap-2 rounded-xl border border-white/10 bg-white/[0.02] p-3">
                 <label className="flex-1">
-                  <span className="mb-1 block font-mono text-[10px] text-white/50">AIM /100</span>
-                  <input
-                    type="number"
-                    min={0}
+                  <span className="mb-1 block font-mono text-[10px] text-white/50">
+                    AIM /100 {dirtyExtra.has("aim") && "•"}
+                  </span>
+                  <MarkInput
+                    ariaLabel="AIM"
+                    value={aim}
                     max={100}
                     step={0.5}
-                    value={aim ?? ""}
-                    placeholder="—"
-                    onChange={(e) => setAim(clampInput(e.target.value, 100))}
+                    onChange={(val) => {
+                      setAim(val);
+                      setDirtyExtra((prev) => new Set(prev).add("aim"));
+                      setConfirmDiscard(false);
+                    }}
                     className="glass-input py-1.5 text-xs"
                   />
                 </label>
@@ -597,6 +756,15 @@ export default function AdminProfileDrawer({
                 </button>
               </div>
             </div>
+            {extraNotice && (
+              <p
+                className={`mt-2 font-mono text-[11px] ${
+                  extraNotice.type === "err" ? "text-rose-400" : "text-emerald-400"
+                }`}
+              >
+                {extraNotice.text}
+              </p>
+            )}
           </section>
 
           {/* 3. Linked Devices */}
@@ -604,6 +772,9 @@ export default function AdminProfileDrawer({
             <h3 className="mb-3 font-mono text-xs font-semibold uppercase tracking-wider text-white/70">
               Linked Devices ({devices.length})
             </h3>
+            {deviceError && (
+              <p className="mb-2.5 font-mono text-xs text-rose-400">{deviceError}</p>
+            )}
             {devices.length === 0 ? (
               <p className="text-xs text-white/40">No devices attached to this profile.</p>
             ) : (
@@ -665,7 +836,7 @@ export default function AdminProfileDrawer({
               Permanently deletes this profile, all marks, and all linked devices. Type{" "}
               <code className="font-mono text-rose-300">DELETE</code> to confirm.
             </p>
-            <div className="flex gap-2">
+            <div className="flex flex-wrap gap-2">
               <input
                 type="text"
                 value={deleteConfirm}
@@ -683,6 +854,9 @@ export default function AdminProfileDrawer({
                 {deleting ? "Deleting…" : "Delete Profile"}
               </button>
             </div>
+            {deleteError && (
+              <p className="mt-2 font-mono text-xs text-rose-400">{deleteError}</p>
+            )}
           </section>
         </div>
       </aside>

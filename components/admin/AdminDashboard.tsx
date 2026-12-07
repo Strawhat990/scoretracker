@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { computeGrade } from "@/lib/grading";
+import { formatUserError } from "@/lib/device";
 import { getSubjectColor } from "@/lib/subjectColors";
 import { Marks } from "@/types";
 import AdminProfileDrawer from "./AdminProfileDrawer";
@@ -25,6 +26,9 @@ export default function AdminDashboard({ username }: AdminDashboardProps) {
   const router = useRouter();
   const [data, setData] = useState<AdminOverviewData | null>(null);
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [loggingOut, setLoggingOut] = useState(false);
+  const [actionError, setActionError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [tab, setTab] = useState<TabKey>("students");
   const [trimester, setTrimester] = useState<number>(1);
@@ -35,6 +39,8 @@ export default function AdminDashboard({ username }: AdminDashboardProps) {
 
   const loadOverview = useCallback(async () => {
     setError(null);
+    setActionError(null);
+    setRefreshing(true);
     try {
       const res = await fetch("/api/admin/overview", {
         method: "GET",
@@ -50,10 +56,11 @@ export default function AdminDashboard({ username }: AdminDashboardProps) {
         throw new Error(json?.error ?? "Failed to load admin overview");
       }
       setData(json as AdminOverviewData);
-    } catch (err: any) {
-      setError(err?.message ?? "Failed to load admin dashboard");
+    } catch (err: unknown) {
+      setError(formatUserError(err, "Failed to load admin dashboard"));
     } finally {
       setLoading(false);
+      setRefreshing(false);
     }
   }, [router]);
 
@@ -62,12 +69,22 @@ export default function AdminDashboard({ username }: AdminDashboardProps) {
   }, [loadOverview]);
 
   async function handleLogout() {
-    await fetch("/api/admin/logout", {
-      method: "POST",
-      credentials: "include",
-      cache: "no-store",
-    });
-    router.refresh();
+    setLoggingOut(true);
+    setActionError(null);
+    try {
+      const res = await fetch("/api/admin/logout", {
+        method: "POST",
+        credentials: "include",
+        cache: "no-store",
+      });
+      if (!res.ok) {
+        throw new Error("Could not sign out cleanly. Try again.");
+      }
+      router.refresh();
+    } catch (err: unknown) {
+      setActionError(formatUserError(err, "Sign-out failed."));
+      setLoggingOut(false);
+    }
   }
 
   const subjectsForTrim = useMemo(
@@ -421,14 +438,18 @@ export default function AdminDashboard({ username }: AdminDashboardProps) {
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <button
+            type="button"
+            disabled={refreshing}
             onClick={loadOverview}
-            className="rounded-xl border border-white/15 bg-white/5 px-3 py-2 font-mono text-xs text-white/80 hover:bg-white/10"
+            className="rounded-xl border border-white/15 bg-white/5 px-3 py-2 font-mono text-xs text-white/80 hover:bg-white/10 disabled:opacity-50"
           >
-            Refresh
+            {refreshing ? "Refreshing…" : "Refresh"}
           </button>
           <button
+            type="button"
+            disabled={filteredProfiles.length === 0}
             onClick={handleExportCsv}
-            className="rounded-xl border border-emerald-400/30 bg-emerald-500/10 px-3 py-2 font-mono text-xs text-emerald-200 hover:bg-emerald-500/20"
+            className="rounded-xl border border-emerald-400/30 bg-emerald-500/10 px-3 py-2 font-mono text-xs text-emerald-200 hover:bg-emerald-500/20 disabled:cursor-not-allowed disabled:opacity-40"
           >
             Export CSV
           </button>
@@ -439,13 +460,21 @@ export default function AdminDashboard({ username }: AdminDashboardProps) {
             Student View
           </a>
           <button
+            type="button"
+            disabled={loggingOut}
             onClick={handleLogout}
-            className="rounded-xl border border-rose-400/30 bg-rose-500/10 px-3 py-2 font-mono text-xs text-rose-200 hover:bg-rose-500/20"
+            className="rounded-xl border border-rose-400/30 bg-rose-500/10 px-3 py-2 font-mono text-xs text-rose-200 hover:bg-rose-500/20 disabled:opacity-50"
           >
-            Logout
+            {loggingOut ? "Signing out…" : "Logout"}
           </button>
         </div>
       </header>
+
+      {actionError && (
+        <div className="mb-4 rounded-xl border border-rose-400/30 bg-rose-500/10 px-4 py-2.5 font-mono text-xs text-rose-300">
+          {actionError}
+        </div>
+      )}
 
       {/* KPI Strip */}
       <section className="mb-6 grid grid-cols-2 gap-3 sm:grid-cols-5">
@@ -490,7 +519,7 @@ export default function AdminDashboard({ username }: AdminDashboardProps) {
 
       {/* Tabs & Trimester Switcher */}
       <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
-        <div className="flex rounded-xl border border-white/10 bg-white/[0.04] p-1">
+        <div className="flex max-w-full flex-wrap gap-1 rounded-xl border border-white/10 bg-white/[0.04] p-1">
           {(
             [
               { key: "students", label: `Students (${filteredProfiles.length})` },
@@ -499,9 +528,10 @@ export default function AdminDashboard({ username }: AdminDashboardProps) {
             ] as { key: TabKey; label: string }[]
           ).map((t) => (
             <button
+              type="button"
               key={t.key}
               onClick={() => setTab(t.key)}
-              className={`rounded-lg px-3.5 py-1.5 font-mono text-xs font-semibold transition-colors ${
+              className={`rounded-lg px-3 py-1.5 font-mono text-xs font-semibold transition-colors sm:px-3.5 ${
                 tab === t.key ? "bg-white/15 text-white" : "text-white/50 hover:text-white/80"
               }`}
             >
@@ -675,6 +705,11 @@ export default function AdminDashboard({ username }: AdminDashboardProps) {
       {/* TAB 2: SUBJECTS */}
       {tab === "subjects" && (
         <section className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+          {subjectStats.length === 0 && (
+            <div className="col-span-full rounded-2xl border border-dashed border-white/10 py-12 text-center font-mono text-xs text-white/45">
+              No subjects configured for Trimester {trimester}.
+            </div>
+          )}
           {subjectStats.map(({ subject, count, avg, max, min }) => {
             const color = getSubjectColor(subject.code);
             return (

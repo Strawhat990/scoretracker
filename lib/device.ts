@@ -1,4 +1,4 @@
-import { Marks, Subject } from "@/types";
+import { EMPTY_MARKS, Marks, Subject } from "@/types";
 
 export const DEVICE_ID_KEY = "mba-tracker:device-id";
 export const PROFILE_ID_KEY = "mba-tracker:profile-id";
@@ -7,11 +7,27 @@ export const RECOVERY_DONE_KEY = "mba-tracker:recovery-done";
 export const PENDING_MARKS_KEY = "mba-tracker:pending-marks";
 export const PENDING_EXTRA_KEY = "mba-tracker:pending-extra";
 export const PIN_NUDGE_DISMISSED_KEY = "mba-tracker:pin-nudge-dismissed";
+export const DASHBOARD_CACHE_KEY = "mba-tracker:dashboard-cache";
+export const PROFILE_DRAFT_KEY = "mba-tracker:profile-draft";
+export const PROFILE_PROMPT_DISMISSED_KEY = "mba-tracker:profile-prompt-dismissed";
+export const OPEN_SUBJECTS_KEY = "mba-tracker:open-subjects";
+
+export interface CachedDashboardSnapshot {
+  data: DashboardResponse;
+  cachedAt: number;
+}
 
 export function clearPendingDrafts(): void {
   if (typeof window === "undefined") return;
   localStorage.removeItem(PENDING_MARKS_KEY);
   localStorage.removeItem(PENDING_EXTRA_KEY);
+}
+
+export function clearProfileCaches(): void {
+  if (typeof window === "undefined") return;
+  localStorage.removeItem(DASHBOARD_CACHE_KEY);
+  localStorage.removeItem(PROFILE_DRAFT_KEY);
+  localStorage.removeItem(OPEN_SUBJECTS_KEY);
 }
 
 export function clearLocalSession(): void {
@@ -21,7 +37,113 @@ export function clearLocalSession(): void {
   localStorage.removeItem(DEVICE_SECRET_KEY);
   localStorage.removeItem(RECOVERY_DONE_KEY);
   localStorage.removeItem(PIN_NUDGE_DISMISSED_KEY);
+  localStorage.removeItem(PROFILE_PROMPT_DISMISSED_KEY);
   clearPendingDrafts();
+  clearProfileCaches();
+}
+
+export function readDashboardCache(): CachedDashboardSnapshot | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const raw = localStorage.getItem(DASHBOARD_CACHE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<CachedDashboardSnapshot>;
+    if (!parsed?.data || !Array.isArray(parsed.data.subjects) || !parsed.data.profileId) {
+      return null;
+    }
+    return {
+      data: parsed.data,
+      cachedAt: typeof parsed.cachedAt === "number" ? parsed.cachedAt : Date.now(),
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function writeDashboardCache(data: DashboardResponse): void {
+  if (typeof window === "undefined") return;
+  try {
+    const snapshot: CachedDashboardSnapshot = { data, cachedAt: Date.now() };
+    localStorage.setItem(DASHBOARD_CACHE_KEY, JSON.stringify(snapshot));
+  } catch {
+    /* ignore storage quota errors */
+  }
+}
+
+export function reconcileDashboardData(
+  dashboard: Pick<DashboardResponse, "subjects" | "marks" | "extraMarks">,
+  pendingMarks: Record<string, Partial<Marks>>,
+  pendingExtra: Record<string, number | null | undefined>,
+  fallbackSubjects: Subject[] = []
+): {
+  subjects: Subject[];
+  marksMap: Record<string, Partial<Marks>>;
+  extraMap: Record<string, number | null>;
+} {
+  const subjects = dashboard.subjects.length ? dashboard.subjects : fallbackSubjects;
+  const marksMap: Record<string, Partial<Marks>> = {};
+  subjects.forEach((s) => {
+    marksMap[s.code] = { ...EMPTY_MARKS };
+  });
+  dashboard.marks.forEach((m) => {
+    marksMap[m.subject_code] = { ...EMPTY_MARKS, ...m };
+  });
+  for (const [code, patch] of Object.entries(pendingMarks)) {
+    if (patch && Object.keys(patch).length > 0) {
+      marksMap[code] = { ...EMPTY_MARKS, ...marksMap[code], ...patch };
+    }
+  }
+
+  const extraMap: Record<string, number | null> = { mentoring: null, aim: null };
+  dashboard.extraMarks.forEach((r) => {
+    extraMap[r.type] = r.marks;
+  });
+  for (const [k, v] of Object.entries(pendingExtra)) {
+    extraMap[k] = v ?? null;
+  }
+
+  return { subjects, marksMap, extraMap };
+}
+
+export function isNetworkError(err: unknown): boolean {
+  if (err instanceof ApiError) return false;
+  if (typeof navigator !== "undefined" && navigator.onLine === false) {
+    return true;
+  }
+  if (err instanceof Error) {
+    if (err.name === "AbortError" || err.name === "TimeoutError") return true;
+    const msg = err.message.toLowerCase();
+    return (
+      msg.includes("failed to fetch") ||
+      msg.includes("load failed") ||
+      msg.includes("networkerror") ||
+      msg.includes("network request failed") ||
+      msg.includes("fetch failed") ||
+      msg.includes("err_internet_disconnected") ||
+      msg.includes("timed out")
+    );
+  }
+  return false;
+}
+
+export function isAuthRejectionError(err: unknown): boolean {
+  return err instanceof ApiError && (err.status === 401 || err.status === 403);
+}
+
+export function formatUserError(err: unknown, fallback = "Something went wrong. Try again."): string {
+  if (err instanceof ApiError) {
+    return err.message || fallback;
+  }
+  if (isNetworkError(err)) {
+    if (err instanceof Error && (err.name === "AbortError" || err.name === "TimeoutError")) {
+      return "Connection timed out. Check your internet and try again.";
+    }
+    return "No internet connection. Check your network and try again.";
+  }
+  if (err instanceof Error && err.message) {
+    return err.message;
+  }
+  return fallback;
 }
 
 export class ApiError extends Error {
@@ -67,7 +189,8 @@ export function getAuthHeaders(): Record<string, string> {
 
 export async function apiFetch(
   input: string,
-  init: RequestInit = {}
+  init: RequestInit = {},
+  timeoutMs = 12000
 ): Promise<Response> {
   const headers = new Headers(init.headers);
   const authHeaders = getAuthHeaders();
@@ -77,12 +200,22 @@ export async function apiFetch(
   if (init.body && !headers.has("Content-Type")) {
     headers.set("Content-Type", "application/json");
   }
-  return fetch(input, {
-    cache: init.cache ?? "no-store",
-    ...init,
-    credentials: "include",
-    headers,
-  });
+
+  const shouldTimeout = !init.keepalive && !init.signal && timeoutMs > 0;
+  const controller = shouldTimeout ? new AbortController() : null;
+  const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
+
+  try {
+    return await fetch(input, {
+      cache: init.cache ?? "no-store",
+      ...init,
+      signal: init.signal ?? controller?.signal,
+      credentials: "include",
+      headers,
+    });
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
 }
 
 let sessionInitPromise: Promise<{ deviceId: string; profileId: string }> | null = null;
@@ -138,7 +271,7 @@ export async function ensureSession(): Promise<{
 
     const data = await res.json();
     if (!res.ok) {
-      throw new Error(data?.error ?? "Failed to initialize device session");
+      throw new ApiError(res.status, data?.error ?? "Failed to initialize device session");
     }
 
     if (data.deviceId) localStorage.setItem(DEVICE_ID_KEY, data.deviceId);
@@ -174,7 +307,7 @@ export async function loadDashboard(): Promise<DashboardResponse> {
     }
     if (fastRes.status !== 401) {
       const errJson = await fastRes.json().catch(() => ({}));
-      throw new Error(errJson?.error ?? "Failed to load grade data");
+      throw new ApiError(fastRes.status, errJson?.error ?? "Failed to load grade data");
     }
   }
 
@@ -182,7 +315,7 @@ export async function loadDashboard(): Promise<DashboardResponse> {
   const res = await apiFetch("/api/dashboard", { method: "GET" });
   const json = await res.json();
   if (!res.ok) {
-    throw new Error(json?.error ?? "Failed to load grade data");
+    throw new ApiError(res.status, json?.error ?? "Failed to load grade data");
   }
   if (json.profileId) localStorage.setItem(PROFILE_ID_KEY, json.profileId);
   return json as DashboardResponse;
@@ -257,6 +390,7 @@ export async function redeemSyncCode(code: string): Promise<string> {
     throw new Error(data?.error ?? "Invalid or expired code");
   }
   clearPendingDrafts();
+  clearProfileCaches();
   localStorage.setItem(PROFILE_ID_KEY, data.profileId);
   if (data.deviceSecret) localStorage.setItem(DEVICE_SECRET_KEY, data.deviceSecret);
   localStorage.setItem(RECOVERY_DONE_KEY, "true");
@@ -286,6 +420,7 @@ export async function recoverAccount(
     throw new Error(data?.error ?? "Recovery failed");
   }
   clearPendingDrafts();
+  clearProfileCaches();
   if (data.deviceId) localStorage.setItem(DEVICE_ID_KEY, data.deviceId);
   if (data.profileId) localStorage.setItem(PROFILE_ID_KEY, data.profileId);
   if (data.deviceSecret) localStorage.setItem(DEVICE_SECRET_KEY, data.deviceSecret);

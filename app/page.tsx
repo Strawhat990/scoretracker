@@ -81,13 +81,27 @@ const STABLE_EMPTY_MARKS: Partial<Marks> = {};
 
 import {
   ApiError,
+  DASHBOARD_CACHE_KEY,
+  DEVICE_ID_KEY,
+  DashboardResponse,
+  OPEN_SUBJECTS_KEY,
   PENDING_EXTRA_KEY,
   PENDING_MARKS_KEY,
   PIN_NUDGE_DISMISSED_KEY,
+  PROFILE_DRAFT_KEY,
+  PROFILE_ID_KEY,
+  PROFILE_PROMPT_DISMISSED_KEY,
   clearLocalSession,
+  ensureSession,
+  formatUserError,
+  isAuthRejectionError,
+  isNetworkError,
   loadDashboard,
+  readDashboardCache,
+  reconcileDashboardData,
   saveExtraMark,
   saveSubjectMarks,
+  writeDashboardCache,
 } from "@/lib/device";
 import { Subject, Marks, EMPTY_MARKS } from "@/types";
 import { computeGrade } from "@/lib/grading";
@@ -117,6 +131,7 @@ type ExtraMarksMap = Record<string, number | null>;
 type MarksMap = Record<string, Partial<Marks>>;
 type PendingMarksDrafts = Record<string, Partial<Marks>>;
 type PendingExtraDrafts = Partial<Record<ExtraKey, number | null>>;
+type SaveState = "idle" | "saving" | "saved" | "offline" | "error" | "auth_error";
 
 function readJsonStorage<T>(key: string, fallback: T): T {
   try {
@@ -138,6 +153,10 @@ function writeJsonStorage(key: string, value: unknown): void {
 export default function DashboardPage() {
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [loadErrorIsNetwork, setLoadErrorIsNetwork] = useState(false);
+  const [resetConfirm, setResetConfirm] = useState(false);
+  const [isOffline, setIsOffline] = useState(false);
+  const [syncNotice, setSyncNotice] = useState<string | null>(null);
   const [deviceId, setDeviceId] = useState<string | null>(null);
   const [profileId, setProfileId] = useState<string | null>(null);
   const [allSubjects, setAllSubjects] = useState<Subject[]>([]);
@@ -156,7 +175,7 @@ export default function DashboardPage() {
     }
     return false;
   });
-  const [saveState, setSaveState] = useState<"idle" | "saving" | "saved" | "error">("idle");
+  const [saveState, setSaveState] = useState<SaveState>("idle");
   const [trimester, setTrimester] = useState<number>(() => {
     if (typeof window !== "undefined") {
       const saved = localStorage.getItem(TRIMESTER_KEY);
@@ -166,6 +185,13 @@ export default function DashboardPage() {
     return 1;
   });
   const [trimesterOpen, setTrimesterOpen] = useState(false);
+  const [openSubjects, setOpenSubjects] = useState<string[]>(() => {
+    if (typeof window !== "undefined") {
+      const saved = readJsonStorage<unknown>(OPEN_SUBJECTS_KEY, []);
+      return Array.isArray(saved) ? saved.filter((x): x is string => typeof x === "string") : [];
+    }
+    return [];
+  });
 
   const subjects = useMemo(
     () => allSubjects.filter((s) => s.trimester === trimester),
@@ -176,95 +202,413 @@ export default function DashboardPage() {
   const pendingExtraRef = useRef<PendingExtraDrafts>({});
   const saveTimers = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
   const retryCounts = useRef<Record<string, number>>({});
+  const inFlightKeysRef = useRef<Set<string>>(new Set());
+  const failedKeysRef = useRef<Record<string, "offline" | "error" | "auth_error">>({});
+  const dashboardSnapshotRef = useRef<DashboardResponse | null>(null);
+  const serverSyncedOnceRef = useRef(false);
+  const reauthPromiseRef = useRef<Promise<boolean> | null>(null);
 
-  const flushSubject = useCallback(async (subjectCode: string, keepalive = false) => {
-    const patch = pendingMarksRef.current[subjectCode];
-    if (!patch || Object.keys(patch).length === 0) return;
+  const recomputeSaveState = useCallback((justSaved = false) => {
+    if (inFlightKeysRef.current.size > 0) {
+      setSaveState("saving");
+      return;
+    }
+    const failures = Object.values(failedKeysRef.current);
+    if (failures.includes("auth_error")) {
+      setSaveState("auth_error");
+      return;
+    }
+    if (failures.includes("offline")) {
+      setSaveState("offline");
+      return;
+    }
+    if (failures.includes("error")) {
+      setSaveState("error");
+      return;
+    }
+    const hasPending =
+      Object.keys(pendingMarksRef.current).length > 0 ||
+      Object.keys(pendingExtraRef.current).length > 0;
+    if (hasPending) {
+      if (typeof navigator !== "undefined" && navigator.onLine === false) {
+        setSaveState("offline");
+      } else {
+        setSaveState("saving");
+      }
+      return;
+    }
+    if (justSaved) {
+      setSaveState("saved");
+    } else {
+      setSaveState((prev) => (prev === "saved" ? "saved" : "idle"));
+    }
+  }, []);
 
-    const snapshot = { ...patch };
-    setSaveState("saving");
-    try {
-      await saveSubjectMarks(subjectCode, snapshot, keepalive);
-      retryCounts.current[subjectCode] = 0;
+  const attemptReauth = useCallback(async (): Promise<boolean> => {
+    if (reauthPromiseRef.current) return reauthPromiseRef.current;
+    reauthPromiseRef.current = ensureSession()
+      .then(() => true)
+      .catch(() => false)
+      .finally(() => {
+        reauthPromiseRef.current = null;
+      });
+    return reauthPromiseRef.current;
+  }, []);
 
-      // Clear only keys whose value still matches the snapshot sent
-      const currentPending = pendingMarksRef.current[subjectCode];
-      if (currentPending) {
-        for (const [k, v] of Object.entries(snapshot)) {
-          if (currentPending[k as keyof Marks] === v) {
-            delete currentPending[k as keyof Marks];
+  const updateCachedSnapshotMarks = useCallback(
+    (subjectCode: string, patch: Partial<Marks>) => {
+      const snap = dashboardSnapshotRef.current;
+      if (!snap) return;
+      const idx = snap.marks.findIndex((m) => m.subject_code === subjectCode);
+      const nextMarks = [...snap.marks];
+      if (idx >= 0) {
+        nextMarks[idx] = { ...nextMarks[idx], ...patch };
+      } else {
+        nextMarks.push({
+          profile_id: snap.profileId,
+          subject_code: subjectCode,
+          ...EMPTY_MARKS,
+          ...patch,
+        } as Marks);
+      }
+      const nextSnap: DashboardResponse = { ...snap, marks: nextMarks };
+      dashboardSnapshotRef.current = nextSnap;
+      writeDashboardCache(nextSnap);
+    },
+    []
+  );
+
+  const updateCachedSnapshotExtra = useCallback(
+    (type: ExtraKey, val: number | null) => {
+      const snap = dashboardSnapshotRef.current;
+      if (!snap) return;
+      const idx = snap.extraMarks.findIndex((r) => r.type === type);
+      const nextExtra = [...snap.extraMarks];
+      if (idx >= 0) {
+        nextExtra[idx] = { ...nextExtra[idx], marks: val };
+      } else {
+        nextExtra.push({ type, marks: val });
+      }
+      const nextSnap: DashboardResponse = { ...snap, extraMarks: nextExtra };
+      dashboardSnapshotRef.current = nextSnap;
+      writeDashboardCache(nextSnap);
+    },
+    []
+  );
+
+  const flushSubject = useCallback(
+    async (subjectCode: string, keepalive = false) => {
+      const patch = pendingMarksRef.current[subjectCode];
+      if (!patch || Object.keys(patch).length === 0) return;
+
+      if (typeof navigator !== "undefined" && navigator.onLine === false && !keepalive) {
+        setIsOffline(true);
+        failedKeysRef.current[subjectCode] = "offline";
+        recomputeSaveState();
+        return;
+      }
+
+      const snapshot = { ...patch };
+      inFlightKeysRef.current.add(subjectCode);
+      delete failedKeysRef.current[subjectCode];
+      recomputeSaveState();
+
+      try {
+        await saveSubjectMarks(subjectCode, snapshot, keepalive);
+        retryCounts.current[subjectCode] = 0;
+        delete failedKeysRef.current[subjectCode];
+        setIsOffline(false);
+        setSyncNotice(null);
+
+        // Clear only keys whose value still matches the snapshot sent
+        const currentPending = pendingMarksRef.current[subjectCode];
+        if (currentPending) {
+          for (const [k, v] of Object.entries(snapshot)) {
+            if (currentPending[k as keyof Marks] === v) {
+              delete currentPending[k as keyof Marks];
+            }
+          }
+          if (Object.keys(currentPending).length === 0) {
+            delete pendingMarksRef.current[subjectCode];
           }
         }
-        if (Object.keys(currentPending).length === 0) {
-          delete pendingMarksRef.current[subjectCode];
+        writeJsonStorage(PENDING_MARKS_KEY, pendingMarksRef.current);
+        updateCachedSnapshotMarks(subjectCode, snapshot);
+      } catch (err) {
+        if (err instanceof ApiError) {
+          if (err.status === 401 && !keepalive) {
+            const recovered = await attemptReauth();
+            if (recovered) {
+              inFlightKeysRef.current.delete(subjectCode);
+              void flushSubject(subjectCode, false);
+              return;
+            }
+            failedKeysRef.current[subjectCode] = "auth_error";
+          } else if (err.status === 429) {
+            failedKeysRef.current[subjectCode] = "error";
+            if (!keepalive) {
+              clearTimeout(saveTimers.current[subjectCode]);
+              saveTimers.current[subjectCode] = setTimeout(() => {
+                flushSubject(subjectCode);
+              }, 15000);
+            }
+          } else if (err.status >= 400 && err.status < 500) {
+            // Quarantine invalid permanent 4xx patch so reloads don't retry forever
+            const currentPending = pendingMarksRef.current[subjectCode];
+            if (currentPending) {
+              for (const [k, v] of Object.entries(snapshot)) {
+                if (currentPending[k as keyof Marks] === v) {
+                  delete currentPending[k as keyof Marks];
+                }
+              }
+              if (Object.keys(currentPending).length === 0) {
+                delete pendingMarksRef.current[subjectCode];
+              }
+              writeJsonStorage(PENDING_MARKS_KEY, pendingMarksRef.current);
+            }
+            failedKeysRef.current[subjectCode] = err.status === 403 ? "auth_error" : "error";
+            setSyncNotice(err.message || "Some mark changes could not be saved.");
+          } else {
+            failedKeysRef.current[subjectCode] = "error";
+            if (!keepalive) {
+              const attempt = (retryCounts.current[subjectCode] ?? 0) + 1;
+              retryCounts.current[subjectCode] = attempt;
+              const delay = Math.min(2000 * Math.pow(2, attempt - 1), 30000);
+              clearTimeout(saveTimers.current[subjectCode]);
+              saveTimers.current[subjectCode] = setTimeout(() => {
+                flushSubject(subjectCode);
+              }, delay);
+            }
+          }
+        } else {
+          setIsOffline(true);
+          failedKeysRef.current[subjectCode] = "offline";
+          if (!keepalive && (typeof navigator === "undefined" || navigator.onLine !== false)) {
+            const attempt = (retryCounts.current[subjectCode] ?? 0) + 1;
+            retryCounts.current[subjectCode] = attempt;
+            const delay = Math.min(2000 * Math.pow(2, attempt - 1), 30000);
+            clearTimeout(saveTimers.current[subjectCode]);
+            saveTimers.current[subjectCode] = setTimeout(() => {
+              flushSubject(subjectCode);
+            }, delay);
+          }
+        }
+      } finally {
+        inFlightKeysRef.current.delete(subjectCode);
+        recomputeSaveState(true);
+      }
+    },
+    [attemptReauth, recomputeSaveState, updateCachedSnapshotMarks]
+  );
+
+  const flushExtra = useCallback(
+    async (key: ExtraKey, keepalive = false) => {
+      if (!(key in pendingExtraRef.current)) return;
+      const timerKey = `extra_${key}`;
+
+      if (typeof navigator !== "undefined" && navigator.onLine === false && !keepalive) {
+        setIsOffline(true);
+        failedKeysRef.current[timerKey] = "offline";
+        recomputeSaveState();
+        return;
+      }
+
+      const val = pendingExtraRef.current[key] ?? null;
+      inFlightKeysRef.current.add(timerKey);
+      delete failedKeysRef.current[timerKey];
+      recomputeSaveState();
+
+      try {
+        await saveExtraMark(key, val, keepalive);
+        retryCounts.current[timerKey] = 0;
+        delete failedKeysRef.current[timerKey];
+        setIsOffline(false);
+        setSyncNotice(null);
+
+        if (pendingExtraRef.current[key] === val) {
+          delete pendingExtraRef.current[key];
+        }
+        writeJsonStorage(PENDING_EXTRA_KEY, pendingExtraRef.current);
+        updateCachedSnapshotExtra(key, val);
+      } catch (err) {
+        if (err instanceof ApiError) {
+          if (err.status === 401 && !keepalive) {
+            const recovered = await attemptReauth();
+            if (recovered) {
+              inFlightKeysRef.current.delete(timerKey);
+              void flushExtra(key, false);
+              return;
+            }
+            failedKeysRef.current[timerKey] = "auth_error";
+          } else if (err.status === 429) {
+            failedKeysRef.current[timerKey] = "error";
+            if (!keepalive) {
+              clearTimeout(saveTimers.current[timerKey]);
+              saveTimers.current[timerKey] = setTimeout(() => {
+                flushExtra(key);
+              }, 15000);
+            }
+          } else if (err.status >= 400 && err.status < 500) {
+            if (pendingExtraRef.current[key] === val) {
+              delete pendingExtraRef.current[key];
+              writeJsonStorage(PENDING_EXTRA_KEY, pendingExtraRef.current);
+            }
+            failedKeysRef.current[timerKey] = err.status === 403 ? "auth_error" : "error";
+            setSyncNotice(err.message || "Could not save extra marks.");
+          } else {
+            failedKeysRef.current[timerKey] = "error";
+            if (!keepalive) {
+              const attempt = (retryCounts.current[timerKey] ?? 0) + 1;
+              retryCounts.current[timerKey] = attempt;
+              const delay = Math.min(2000 * Math.pow(2, attempt - 1), 30000);
+              clearTimeout(saveTimers.current[timerKey]);
+              saveTimers.current[timerKey] = setTimeout(() => {
+                flushExtra(key);
+              }, delay);
+            }
+          }
+        } else {
+          setIsOffline(true);
+          failedKeysRef.current[timerKey] = "offline";
+          if (!keepalive && (typeof navigator === "undefined" || navigator.onLine !== false)) {
+            const attempt = (retryCounts.current[timerKey] ?? 0) + 1;
+            retryCounts.current[timerKey] = attempt;
+            const delay = Math.min(2000 * Math.pow(2, attempt - 1), 30000);
+            clearTimeout(saveTimers.current[timerKey]);
+            saveTimers.current[timerKey] = setTimeout(() => {
+              flushExtra(key);
+            }, delay);
+          }
+        }
+      } finally {
+        inFlightKeysRef.current.delete(timerKey);
+        recomputeSaveState(true);
+      }
+    },
+    [attemptReauth, recomputeSaveState, updateCachedSnapshotExtra]
+  );
+
+  const flushAllPending = useCallback(
+    (keepalive = false) => {
+      Object.values(saveTimers.current).forEach(clearTimeout);
+      for (const code of Object.keys(pendingMarksRef.current)) {
+        void flushSubject(code, keepalive);
+      }
+      for (const key of Object.keys(pendingExtraRef.current) as ExtraKey[]) {
+        void flushExtra(key, keepalive);
+      }
+    },
+    [flushExtra, flushSubject]
+  );
+
+  const applyDashboardSnapshot = useCallback(
+    (
+      dashboard: DashboardResponse,
+      fallbackSubjects: Subject[],
+      options: { fromServer: boolean }
+    ) => {
+      dashboardSnapshotRef.current = dashboard;
+      setDeviceId(dashboard.deviceId);
+      setProfileId(dashboard.profileId);
+      setProfileName(dashboard.profile.name);
+      setProfileRegNo(dashboard.profile.reg_no);
+      setHasRecoveryPin(dashboard.profile.hasRecoveryPin);
+      setHasRecoveryKey(dashboard.profile.hasRecoveryKey);
+
+      const { subjects: resolvedSubjects, marksMap, extraMap } = reconcileDashboardData(
+        dashboard,
+        pendingMarksRef.current,
+        pendingExtraRef.current,
+        fallbackSubjects
+      );
+
+      setAllSubjects(resolvedSubjects);
+      setMarks(marksMap);
+      setExtraMarks(extraMap);
+
+      if (resolvedSubjects.length > 0) {
+        const available = [...new Set(resolvedSubjects.map((s) => s.trimester))].sort();
+        setTrimester((prev) => {
+          if (available.includes(prev)) return prev;
+          const next = available[0] ?? 1;
+          localStorage.setItem(TRIMESTER_KEY, String(next));
+          return next;
+        });
+      }
+
+      if (options.fromServer) {
+        serverSyncedOnceRef.current = true;
+        setIsOffline(false);
+        setLoadError(null);
+        setLoadErrorIsNetwork(false);
+        writeDashboardCache(dashboard);
+        writeJsonStorage(SUBJECTS_CACHE_KEY, {
+          data: resolvedSubjects,
+          ts: Date.now(),
+        });
+
+        const promptDismissed =
+          localStorage.getItem(PROFILE_PROMPT_DISMISSED_KEY) === "true";
+        const hasDraft = Boolean(readJsonStorage(PROFILE_DRAFT_KEY, null));
+        if (!dashboard.profile.name && !dashboard.profile.reg_no && !promptDismissed && !hasDraft) {
+          setProfileModalOpen(true);
         }
       }
-      writeJsonStorage(PENDING_MARKS_KEY, pendingMarksRef.current);
+    },
+    []
+  );
 
-      const anyLeft =
-        Object.keys(pendingMarksRef.current).length > 0 ||
-        Object.keys(pendingExtraRef.current).length > 0;
-      if (!anyLeft) setSaveState("saved");
-    } catch (err) {
-      setSaveState("error");
-      if (err instanceof ApiError && err.status >= 400 && err.status < 500) {
-        return;
-      }
-      if (!keepalive) {
-        const attempt = (retryCounts.current[subjectCode] ?? 0) + 1;
-        retryCounts.current[subjectCode] = attempt;
-        const delay = Math.min(2000 * Math.pow(2, attempt - 1), 30000);
-        clearTimeout(saveTimers.current[subjectCode]);
-        saveTimers.current[subjectCode] = setTimeout(() => {
-          flushSubject(subjectCode);
-        }, delay);
-      }
-    }
-  }, []);
-
-  const flushExtra = useCallback(async (key: ExtraKey, keepalive = false) => {
-    if (!(key in pendingExtraRef.current)) return;
-    const val = pendingExtraRef.current[key] ?? null;
-    const timerKey = `extra_${key}`;
-    setSaveState("saving");
+  const syncFromServer = useCallback(async () => {
+    let cachedSubjects: Subject[] = [];
     try {
-      await saveExtraMark(key, val, keepalive);
-      retryCounts.current[timerKey] = 0;
-      if (pendingExtraRef.current[key] === val) {
-        delete pendingExtraRef.current[key];
+      const raw = localStorage.getItem(SUBJECTS_CACHE_KEY);
+      if (raw) {
+        const { data } = JSON.parse(raw);
+        if (Array.isArray(data)) {
+          cachedSubjects = data;
+        }
       }
-      writeJsonStorage(PENDING_EXTRA_KEY, pendingExtraRef.current);
+    } catch {
+      /* ignore corrupt cache */
+    }
 
-      const anyLeft =
+    try {
+      const dashboard = await loadDashboard();
+      applyDashboardSnapshot(dashboard, cachedSubjects, { fromServer: true });
+      if (
         Object.keys(pendingMarksRef.current).length > 0 ||
-        Object.keys(pendingExtraRef.current).length > 0;
-      if (!anyLeft) setSaveState("saved");
+        Object.keys(pendingExtraRef.current).length > 0
+      ) {
+        flushAllPending(false);
+      } else {
+        recomputeSaveState();
+      }
     } catch (err) {
-      setSaveState("error");
-      if (err instanceof ApiError && err.status >= 400 && err.status < 500) {
+      if (isAuthRejectionError(err)) {
+        setIsOffline(false);
+        setLoadError(formatUserError(err, "Device session expired or revoked."));
+        setLoadErrorIsNetwork(false);
         return;
       }
-      if (!keepalive) {
-        const attempt = (retryCounts.current[timerKey] ?? 0) + 1;
-        retryCounts.current[timerKey] = attempt;
-        const delay = Math.min(2000 * Math.pow(2, attempt - 1), 30000);
-        clearTimeout(saveTimers.current[timerKey]);
-        saveTimers.current[timerKey] = setTimeout(() => {
-          flushExtra(key);
-        }, delay);
-      }
-    }
-  }, []);
 
-  function flushAllPending(keepalive = false) {
-    Object.values(saveTimers.current).forEach(clearTimeout);
-    for (const code of Object.keys(pendingMarksRef.current)) {
-      flushSubject(code, keepalive);
+      const networkFail = isNetworkError(err);
+      if (dashboardSnapshotRef.current) {
+        setIsOffline(true);
+        if (
+          Object.keys(pendingMarksRef.current).length > 0 ||
+          Object.keys(pendingExtraRef.current).length > 0
+        ) {
+          setSaveState("offline");
+        }
+        return;
+      }
+
+      setLoadError(formatUserError(err, "Failed to load grade data."));
+      setLoadErrorIsNetwork(networkFail);
+    } finally {
+      setLoading(false);
     }
-    for (const key of Object.keys(pendingExtraRef.current) as ExtraKey[]) {
-      flushExtra(key, keepalive);
-    }
-  }
+  }, [applyDashboardSnapshot, flushAllPending, recomputeSaveState]);
 
   function switchTrimester(t: number) {
     setTrimester(t);
@@ -273,110 +617,134 @@ export default function DashboardPage() {
     setAnalyticsOpen(false);
   }
 
+  function toggleSubjectOpen(code: string) {
+    setOpenSubjects((prev) => {
+      const next = prev.includes(code)
+        ? prev.filter((c) => c !== code)
+        : [...prev, code];
+      writeJsonStorage(OPEN_SUBJECTS_KEY, next);
+      return next;
+    });
+  }
+
   useEffect(() => {
-    // Hydrate cached subjects immediately for instant perceived render
-    let cachedSubjects: Subject[] = [];
+    // Load any un-synced local drafts first so hydration & edits never lose work
+    pendingMarksRef.current = readJsonStorage<PendingMarksDrafts>(PENDING_MARKS_KEY, {});
+    pendingExtraRef.current = readJsonStorage<PendingExtraDrafts>(PENDING_EXTRA_KEY, {});
+
+    let staleSubjects: Subject[] = [];
     try {
       const raw = localStorage.getItem(SUBJECTS_CACHE_KEY);
       if (raw) {
         const { data, ts } = JSON.parse(raw);
-        if (Date.now() - ts < SUBJECTS_CACHE_TTL && Array.isArray(data)) {
-          cachedSubjects = data;
-          setAllSubjects(data);
+        if (Array.isArray(data)) {
+          staleSubjects = data;
+          if (Date.now() - ts < SUBJECTS_CACHE_TTL) {
+            setAllSubjects(data);
+          }
         }
       }
     } catch {
       /* ignore corrupt cache */
     }
 
-    (async () => {
-      try {
-        const dashboard = await loadDashboard();
-        setDeviceId(dashboard.deviceId);
-        setProfileId(dashboard.profileId);
-
-        const freshSubjects = dashboard.subjects.length ? dashboard.subjects : cachedSubjects;
-        setAllSubjects(freshSubjects);
-        writeJsonStorage(SUBJECTS_CACHE_KEY, {
-          data: freshSubjects,
-          ts: Date.now(),
-        });
-
-        setProfileName(dashboard.profile.name);
-        setProfileRegNo(dashboard.profile.reg_no);
-        setHasRecoveryPin(dashboard.profile.hasRecoveryPin);
-        setHasRecoveryKey(dashboard.profile.hasRecoveryKey);
-
-        if (!dashboard.profile.name && !dashboard.profile.reg_no) {
-          setProfileModalOpen(true);
-        }
-
-        const map: MarksMap = {};
-        freshSubjects.forEach((s) => {
-          map[s.code] = { ...EMPTY_MARKS };
-        });
-        dashboard.marks.forEach((m) => {
-          map[m.subject_code] = m;
-        });
-
-        // Reconcile any un-synced local drafts from an interrupted/offline session
-        const savedPendingMarks = readJsonStorage<PendingMarksDrafts>(PENDING_MARKS_KEY, {});
-        for (const [code, patch] of Object.entries(savedPendingMarks)) {
-          if (patch && Object.keys(patch).length > 0) {
-            map[code] = { ...map[code], ...patch };
-          }
-        }
-        pendingMarksRef.current = savedPendingMarks;
-        setMarks(map);
-
-        const em: ExtraMarksMap = { mentoring: null, aim: null };
-        dashboard.extraMarks.forEach((r) => {
-          em[r.type] = r.marks;
-        });
-        const savedPendingExtra = readJsonStorage<PendingExtraDrafts>(PENDING_EXTRA_KEY, {});
-        for (const [k, v] of Object.entries(savedPendingExtra)) {
-          em[k] = v ?? null;
-        }
-        pendingExtraRef.current = savedPendingExtra;
-        setExtraMarks(em);
-
+    const cachedSnapshot = readDashboardCache();
+    if (cachedSnapshot) {
+      applyDashboardSnapshot(cachedSnapshot.data, staleSubjects, { fromServer: false });
+      setLoading(false);
+      if (typeof navigator !== "undefined" && navigator.onLine === false) {
+        setIsOffline(true);
         if (
-          Object.keys(savedPendingMarks).length > 0 ||
-          Object.keys(savedPendingExtra).length > 0
+          Object.keys(pendingMarksRef.current).length > 0 ||
+          Object.keys(pendingExtraRef.current).length > 0
         ) {
-          flushAllPending(false);
+          setSaveState("offline");
         }
-      } catch (err: any) {
-        console.error(err);
-        setLoadError(err?.message ?? "Failed to load grade data.");
-      } finally {
-        setLoading(false);
       }
-    })();
+    }
+
+    void syncFromServer();
 
     const onVisibilityChange = () => {
       if (document.visibilityState === "hidden") {
         flushAllPending(true);
+      } else if (document.visibilityState === "visible") {
+        if (typeof navigator === "undefined" || navigator.onLine !== false) {
+          if (!serverSyncedOnceRef.current) {
+            void syncFromServer();
+          } else {
+            flushAllPending(false);
+          }
+        }
       }
     };
     const onPageHide = () => flushAllPending(true);
-    const onOnline = () => flushAllPending(false);
+    const onBeforeUnload = () => flushAllPending(true);
+    const onOnline = () => {
+      setIsOffline(false);
+      if (!serverSyncedOnceRef.current) {
+        void syncFromServer();
+      } else {
+        flushAllPending(false);
+      }
+    };
+    const onOffline = () => {
+      setIsOffline(true);
+      Object.values(saveTimers.current).forEach(clearTimeout);
+      recomputeSaveState();
+    };
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === TRIMESTER_KEY && e.newValue) {
+        const parsed = Number(e.newValue);
+        if (Number.isInteger(parsed) && parsed >= 1) setTrimester(parsed);
+      } else if (e.key === DEVICE_ID_KEY || e.key === PROFILE_ID_KEY) {
+        if (e.oldValue !== e.newValue) {
+          void syncFromServer();
+        }
+      } else if (
+        (e.key === PENDING_MARKS_KEY ||
+          e.key === PENDING_EXTRA_KEY ||
+          e.key === DASHBOARD_CACHE_KEY) &&
+        dashboardSnapshotRef.current
+      ) {
+        pendingMarksRef.current = readJsonStorage<PendingMarksDrafts>(PENDING_MARKS_KEY, {});
+        pendingExtraRef.current = readJsonStorage<PendingExtraDrafts>(PENDING_EXTRA_KEY, {});
+        const latest = readDashboardCache()?.data ?? dashboardSnapshotRef.current;
+        applyDashboardSnapshot(latest, staleSubjects, { fromServer: false });
+      }
+    };
 
     document.addEventListener("visibilitychange", onVisibilityChange);
     window.addEventListener("pagehide", onPageHide);
+    window.addEventListener("beforeunload", onBeforeUnload);
     window.addEventListener("online", onOnline);
+    window.addEventListener("offline", onOffline);
+    window.addEventListener("storage", onStorage);
 
     return () => {
       document.removeEventListener("visibilitychange", onVisibilityChange);
       window.removeEventListener("pagehide", onPageHide);
+      window.removeEventListener("beforeunload", onBeforeUnload);
       window.removeEventListener("online", onOnline);
+      window.removeEventListener("offline", onOffline);
+      window.removeEventListener("storage", onStorage);
     };
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [applyDashboardSnapshot, flushAllPending, recomputeSaveState, syncFromServer]);
+
+  useEffect(() => {
+    if (!trimesterOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setTrimesterOpen(false);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [trimesterOpen]);
 
   const handleBatchChange = useCallback(
     (subjectCode: string, patch: Partial<Marks>) => {
-      if (!profileId) return;
+      const effectiveProfileId =
+        profileId ?? (typeof window !== "undefined" ? localStorage.getItem(PROFILE_ID_KEY) : null);
+      if (!effectiveProfileId) return;
 
       setMarks((prev) => ({
         ...prev,
@@ -393,12 +761,19 @@ export default function DashboardPage() {
       writeJsonStorage(PENDING_MARKS_KEY, pendingMarksRef.current);
 
       clearTimeout(saveTimers.current[subjectCode]);
+      if (typeof navigator !== "undefined" && navigator.onLine === false) {
+        setIsOffline(true);
+        failedKeysRef.current[subjectCode] = "offline";
+        recomputeSaveState();
+        return;
+      }
+
       setSaveState("saving");
       saveTimers.current[subjectCode] = setTimeout(() => {
-        flushSubject(subjectCode);
+        void flushSubject(subjectCode);
       }, 400);
     },
-    [profileId, flushSubject]
+    [profileId, flushSubject, recomputeSaveState]
   );
 
   const handleChange = useCallback(
@@ -460,12 +835,19 @@ export default function DashboardPage() {
     return (
       <main className="mx-auto flex min-h-screen max-w-md flex-col items-center justify-center px-4 text-center">
         <p className="font-mono text-sm text-rose-400">{loadError}</p>
-        <p className="mt-2 text-xs text-white/45">
-          If this device session expired or mismatched, recover your existing profile or start a fresh session.
+        <p className="mt-2 text-xs text-white/50">
+          {loadErrorIsNetwork
+            ? "Check your internet connection and retry. Your saved local drafts stay safe."
+            : "If this device session expired or mismatched, recover your existing profile or start a fresh session."}
         </p>
         <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">
           <button
-            onClick={() => window.location.reload()}
+            type="button"
+            onClick={() => {
+              setLoading(true);
+              setLoadError(null);
+              void syncFromServer();
+            }}
             className="rounded-full border border-white/15 bg-white/[0.06] px-5 py-2 text-sm text-white/80 hover:bg-white/10"
           >
             Retry
@@ -476,16 +858,42 @@ export default function DashboardPage() {
           >
             Recover Account
           </a>
-          <button
-            onClick={() => {
-              clearLocalSession();
-              window.location.reload();
-            }}
-            className="rounded-full border border-white/10 bg-white/[0.03] px-4 py-2 text-xs text-white/55 hover:bg-white/10 hover:text-white/80"
-          >
-            Reset Browser Session
-          </button>
+          {!loadErrorIsNetwork && !resetConfirm && (
+            <button
+              type="button"
+              onClick={() => setResetConfirm(true)}
+              className="rounded-full border border-white/10 bg-white/[0.03] px-4 py-2 text-xs text-white/55 hover:bg-white/10 hover:text-white/80"
+            >
+              Reset Browser Session
+            </button>
+          )}
         </div>
+        {resetConfirm && (
+          <div className="mt-4 rounded-xl border border-rose-400/25 bg-rose-500/10 p-3 text-xs text-rose-200">
+            <p className="mb-2">
+              This unlinks this browser and discards any unsynced local marks. Continue?
+            </p>
+            <div className="flex justify-center gap-2">
+              <button
+                type="button"
+                onClick={() => setResetConfirm(false)}
+                className="rounded-full border border-white/15 px-3 py-1 text-white/75 hover:bg-white/10"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  clearLocalSession();
+                  window.location.reload();
+                }}
+                className="rounded-full bg-rose-500/30 px-3 py-1 font-semibold text-rose-100 hover:bg-rose-500/45"
+              >
+                Confirm Reset
+              </button>
+            </div>
+          </div>
+        )}
       </main>
     );
   }
@@ -494,7 +902,7 @@ export default function DashboardPage() {
     <main className="mx-auto min-h-screen max-w-2xl px-4 pb-16 pt-6 sm:px-6 lg:max-w-6xl lg:px-8">
       {/* Top Author Badge */}
       <div className="mb-7 flex justify-center lg:justify-start">
-        <div className="inline-flex flex-wrap items-center justify-center gap-2 rounded-full border border-white/15 bg-white/[0.05] px-4 py-1.5 shadow-lg backdrop-blur-md transition-all hover:border-white/25 hover:bg-white/[0.08]">
+        <div className="inline-flex max-w-full flex-wrap items-center justify-center gap-x-2 gap-y-1 rounded-2xl border border-white/15 bg-white/[0.05] px-3.5 py-1.5 shadow-lg backdrop-blur-md transition-all hover:border-white/25 hover:bg-white/[0.08] sm:rounded-full sm:px-4">
           <span className="flex h-2 w-2 relative">
             <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
             <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-400"></span>
@@ -510,10 +918,10 @@ export default function DashboardPage() {
       <div className="lg:grid lg:grid-cols-[1fr_300px] lg:gap-8 xl:grid-cols-[1fr_320px]">
 
         {/* ── LEFT COLUMN: header + cards ── */}
-        <div>
+        <div className="min-w-0">
       {/* Header */}
-      <header className="mb-6 flex flex-col gap-5 sm:flex-row sm:items-start sm:justify-between">
-        <div>
+      <header className="relative z-30 mb-6 flex flex-col gap-5 sm:flex-row sm:items-start sm:justify-between">
+        <div className="min-w-0 flex-1">
           <p className="mb-1 font-mono text-xs uppercase tracking-widest text-white/40">
             MBA · Trimester {trimester}
           </p>
@@ -525,8 +933,14 @@ export default function DashboardPage() {
               Grade Tracker
             </h1>
             <button
+              type="button"
               onClick={() => setProfileModalOpen(true)}
-              className="rounded-full border border-white/10 bg-white/5 px-2.5 py-1 font-mono text-[10px] uppercase tracking-wide text-white/60 transition-colors hover:bg-white/10 hover:text-white"
+              title={
+                profileName || profileRegNo
+                  ? `${profileName ?? ""}${profileRegNo ? ` (${profileRegNo})` : ""}`.trim()
+                  : "Add your details"
+              }
+              className="max-w-full truncate rounded-full border border-white/10 bg-white/5 px-2.5 py-1 font-mono text-[10px] uppercase tracking-wide text-white/60 transition-colors hover:bg-white/10 hover:text-white sm:max-w-[260px]"
             >
               {profileName || profileRegNo ? (
                 <>
@@ -542,6 +956,9 @@ export default function DashboardPage() {
             {/* Trimester switcher */}
             <div className="relative">
               <button
+                type="button"
+                aria-haspopup="listbox"
+                aria-expanded={trimesterOpen}
                 onClick={() => setTrimesterOpen((v) => !v)}
                 className="flex items-center gap-1.5 rounded-full border border-white/15 bg-white/[0.06] px-3 py-1.5 font-mono text-[11px] font-semibold uppercase tracking-wide text-white/80 transition-all hover:bg-white/10 hover:text-white"
               >
@@ -553,10 +970,17 @@ export default function DashboardPage() {
               {trimesterOpen && (
                 <>
                   <div className="fixed inset-0 z-30" onClick={() => setTrimesterOpen(false)} />
-                  <div className="absolute left-0 top-full z-40 mt-1.5 min-w-[140px] overflow-hidden rounded-xl border border-white/10 bg-[#0d1526]/95 shadow-2xl backdrop-blur-xl">
+                  <div
+                    role="listbox"
+                    aria-label="Select Trimester"
+                    className="absolute left-0 top-full z-40 mt-1.5 min-w-[140px] max-w-[calc(100vw-2rem)] overflow-hidden rounded-xl border border-white/10 bg-[#0d1526]/95 shadow-2xl backdrop-blur-xl"
+                  >
                     {(availableTrimesters.length > 0 ? availableTrimesters : [1, 2]).map((t) => (
                       <button
                         key={t}
+                        type="button"
+                        role="option"
+                        aria-selected={t === trimester}
                         onClick={() => switchTrimester(t)}
                         className={`flex w-full items-center gap-2 px-3 py-2.5 text-left font-mono text-[12px] transition-colors ${
                           t === trimester
@@ -581,8 +1005,9 @@ export default function DashboardPage() {
             <span className="text-white/40">/100</span>
           </p>
         </div>
-        <div className="flex flex-wrap items-center gap-2 sm:justify-end">
+        <div className="flex shrink-0 flex-wrap items-center gap-2 sm:justify-end">
           <button
+            type="button"
             onClick={() => setAnalyticsOpen(true)}
             className="btn-press glass-card flex shrink-0 items-center gap-1.5 rounded-[10px] px-3 py-2 text-xs font-medium text-white/80 hover:text-white"
             style={{ ["--accent" as any]: "#10B981", ["--glow" as any]: "rgba(16,185,129,0.4)" }}
@@ -593,6 +1018,7 @@ export default function DashboardPage() {
             Analytics
           </button>
           <button
+            type="button"
             onClick={() => setSyncOpen(true)}
             className="btn-press glass-card flex shrink-0 items-center gap-1.5 rounded-[10px] px-3 py-2 text-xs font-medium text-white/80 hover:text-white"
             style={{ ["--accent" as any]: "#93C5FD", ["--glow" as any]: "rgba(147,197,253,0.4)" }}
@@ -612,6 +1038,65 @@ export default function DashboardPage() {
       {/* Ruled divider under header, like the top rule of a mark sheet */}
       <div className="ledger-rule mb-6" />
 
+      {(isOffline || saveState === "offline" || saveState === "auth_error" || syncNotice) && (
+        <div
+          role="status"
+          className={`mb-5 flex flex-wrap items-center justify-between gap-3 rounded-2xl border px-4 py-3 ${
+            saveState === "auth_error"
+              ? "border-rose-400/30 bg-rose-500/[0.08]"
+              : "border-amber-400/25 bg-amber-500/[0.08]"
+          }`}
+        >
+          <div className="min-w-0 flex-1">
+            <p className="text-xs font-medium text-amber-100">
+              {saveState === "auth_error"
+                ? "Session expired or revoked"
+                : syncNotice
+                ? syncNotice
+                : "Offline — showing cached data"}
+            </p>
+            <p className="text-[11px] text-white/60">
+              {saveState === "auth_error"
+                ? "Recover your account to resume syncing marks across devices."
+                : "Edits are saved on this device and will sync automatically once connected."}
+            </p>
+          </div>
+          <div className="flex shrink-0 items-center gap-2">
+            {saveState === "auth_error" ? (
+              <a
+                href="/recover"
+                className="rounded-full border border-sky-400/35 bg-sky-500/20 px-3 py-1.5 font-mono text-[11px] font-semibold text-sky-200 hover:bg-sky-500/30"
+              >
+                Recover
+              </a>
+            ) : (
+              <button
+                type="button"
+                onClick={() => {
+                  if (!serverSyncedOnceRef.current) {
+                    void syncFromServer();
+                  } else {
+                    flushAllPending(false);
+                  }
+                }}
+                className="rounded-full border border-amber-300/30 bg-amber-500/15 px-3 py-1.5 font-mono text-[11px] font-semibold text-amber-200 hover:bg-amber-500/25"
+              >
+                Retry sync
+              </button>
+            )}
+            {syncNotice && (
+              <button
+                type="button"
+                onClick={() => setSyncNotice(null)}
+                className="rounded-full px-2 py-1 font-mono text-[11px] text-white/50 hover:bg-white/5 hover:text-white"
+              >
+                Dismiss
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
       {showPinNudge && (
         <div className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-sky-400/20 bg-sky-500/[0.07] px-4 py-3">
           <div className="min-w-0 flex-1">
@@ -624,12 +1109,14 @@ export default function DashboardPage() {
           </div>
           <div className="flex shrink-0 items-center gap-2">
             <button
+              type="button"
               onClick={() => setProfileModalOpen(true)}
               className="rounded-full border border-sky-400/30 bg-sky-500/20 px-3 py-1.5 font-mono text-[11px] font-semibold text-sky-200 hover:bg-sky-500/30"
             >
               Set PIN
             </button>
             <button
+              type="button"
               onClick={() => {
                 localStorage.setItem(PIN_NUDGE_DISMISSED_KEY, "true");
                 setPinNudgeDismissed(true);
@@ -651,7 +1138,8 @@ export default function DashboardPage() {
             marks={marks[s.code] ?? STABLE_EMPTY_MARKS}
             onChange={handleChange}
             onBatchChange={handleBatchChange}
-            defaultOpen={false}
+            open={openSubjects.includes(s.code)}
+            onToggle={() => toggleSubjectOpen(s.code)}
             index={i}
           />
         ))}
@@ -690,18 +1178,27 @@ export default function DashboardPage() {
                 glow={item.glow}
                 onChange={(val) => {
                   setExtraMarks((prev) => ({ ...prev, [item.key]: val }));
-                  if (!profileId) return;
+                  const effectiveProfileId =
+                    profileId ??
+                    (typeof window !== "undefined" ? localStorage.getItem(PROFILE_ID_KEY) : null);
+                  if (!effectiveProfileId) return;
                   pendingExtraRef.current = {
                     ...pendingExtraRef.current,
                     [item.key]: val,
                   };
                   writeJsonStorage(PENDING_EXTRA_KEY, pendingExtraRef.current);
 
-                  setSaveState("saving");
                   const timerKey = `extra_${item.key}`;
                   clearTimeout(saveTimers.current[timerKey]);
+                  if (typeof navigator !== "undefined" && navigator.onLine === false) {
+                    setIsOffline(true);
+                    failedKeysRef.current[timerKey] = "offline";
+                    recomputeSaveState();
+                    return;
+                  }
+                  setSaveState("saving");
                   saveTimers.current[timerKey] = setTimeout(() => {
-                    flushExtra(item.key);
+                    void flushExtra(item.key);
                   }, 400);
                 }}
               />
@@ -712,10 +1209,20 @@ export default function DashboardPage() {
 
       {/* Save status, unobtrusive */}
       <div className="mt-6 text-center">
-        <span className={`font-mono text-[11px] ${saveState === "error" ? "text-amber-300/80" : "text-white/30"}`}>
+        <span
+          className={`font-mono text-[11px] ${
+            saveState === "auth_error"
+              ? "text-rose-300/85"
+              : saveState === "offline" || saveState === "error"
+              ? "text-amber-300/80"
+              : "text-white/35"
+          }`}
+        >
           {saveState === "saving" && "Saving…"}
           {saveState === "saved" && "All changes saved"}
-          {saveState === "error" && "Offline — saved locally, retrying…"}
+          {saveState === "offline" && "Offline — saved locally, will sync when online"}
+          {saveState === "error" && "Sync issue — saved locally, retrying…"}
+          {saveState === "auth_error" && "Session expired — recover account to sync"}
           {saveState === "idle" && "Marks sync automatically across devices"}
         </span>
       </div>
@@ -810,10 +1317,20 @@ export default function DashboardPage() {
 
             {/* Save status */}
             <div className="text-center">
-              <span className={`font-mono text-[10px] ${saveState === "error" ? "text-amber-300/80" : "text-white/25"}`}>
+              <span
+                className={`font-mono text-[10px] ${
+                  saveState === "auth_error"
+                    ? "text-rose-300/85"
+                    : saveState === "offline" || saveState === "error"
+                    ? "text-amber-300/80"
+                    : "text-white/30"
+                }`}
+              >
                 {saveState === "saving" && "Saving…"}
                 {saveState === "saved" && "All changes saved"}
-                {saveState === "error" && "Offline — retrying…"}
+                {saveState === "offline" && "Offline — saved locally"}
+                {saveState === "error" && "Retrying sync…"}
+                {saveState === "auth_error" && "Session expired"}
                 {saveState === "idle" && "Auto-synced across devices"}
               </span>
             </div>
@@ -823,9 +1340,16 @@ export default function DashboardPage() {
 
       </div>{/* end two-col grid */}
 
-      {syncOpen && deviceId && profileId && (
+      {syncOpen && (
         <SyncModal
           hasRecoveryKey={hasRecoveryKey}
+          hasSession={Boolean(deviceId && profileId)}
+          isOffline={isOffline}
+          hasPendingEdits={
+            Object.keys(pendingMarksRef.current).length > 0 ||
+            Object.keys(pendingExtraRef.current).length > 0
+          }
+          onFlushPending={() => flushAllPending(false)}
           onClose={() => setSyncOpen(false)}
           onRecoveryKeyGenerated={() => setHasRecoveryKey(true)}
           onSynced={() => {
@@ -834,16 +1358,39 @@ export default function DashboardPage() {
         />
       )}
 
-      {profileModalOpen && profileId && (
+      {profileModalOpen && (
         <ProfileModal
           defaultName={profileName || ""}
           defaultRegNo={profileRegNo || ""}
           hasRecoveryPin={hasRecoveryPin}
-          onClose={() => setProfileModalOpen(false)}
+          hasSession={Boolean(deviceId && profileId)}
+          isOffline={isOffline}
+          onClose={() => {
+            if (!profileName && !profileRegNo) {
+              localStorage.setItem(PROFILE_PROMPT_DISMISSED_KEY, "true");
+            }
+            setProfileModalOpen(false);
+          }}
           onSaved={(name, regNo, pinSaved) => {
-            setProfileName(name);
-            setProfileRegNo(regNo);
+            const nextName = name.trim() || null;
+            const nextRegNo = regNo.trim() || null;
+            setProfileName(nextName);
+            setProfileRegNo(nextRegNo);
+            const nextHasPin = pinSaved ?? hasRecoveryPin;
             if (pinSaved !== undefined) setHasRecoveryPin(pinSaved);
+            if (dashboardSnapshotRef.current) {
+              const nextSnap: DashboardResponse = {
+                ...dashboardSnapshotRef.current,
+                profile: {
+                  ...dashboardSnapshotRef.current.profile,
+                  name: nextName,
+                  reg_no: nextRegNo,
+                  hasRecoveryPin: nextHasPin,
+                },
+              };
+              dashboardSnapshotRef.current = nextSnap;
+              writeDashboardCache(nextSnap);
+            }
             setProfileModalOpen(false);
           }}
         />

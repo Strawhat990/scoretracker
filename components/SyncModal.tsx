@@ -1,10 +1,19 @@
 "use client";
 
-import { useState } from "react";
-import { createSyncCode, generateBackupRecoveryKey, redeemSyncCode } from "@/lib/device";
+import { useEffect, useRef, useState } from "react";
+import {
+  createSyncCode,
+  formatUserError,
+  generateBackupRecoveryKey,
+  redeemSyncCode,
+} from "@/lib/device";
 
 interface SyncModalProps {
   hasRecoveryKey?: boolean;
+  hasSession?: boolean;
+  isOffline?: boolean;
+  hasPendingEdits?: boolean;
+  onFlushPending?: () => void;
   onClose: () => void;
   onSynced: () => void; // called after a successful redeem, to reload data
   onRecoveryKeyGenerated?: () => void;
@@ -13,52 +22,125 @@ interface SyncModalProps {
 const ACCENT = "#93C5FD";
 const GLOW = "rgba(147,197,253,0.5)";
 
+function formatCountdown(seconds: number): string {
+  const m = Math.floor(seconds / 60);
+  const s = seconds % 60;
+  return `${m}:${String(s).padStart(2, "0")}`;
+}
+
 export default function SyncModal({
   hasRecoveryKey = false,
+  hasSession = true,
+  isOffline = false,
+  hasPendingEdits = false,
+  onFlushPending,
   onClose,
   onSynced,
   onRecoveryKeyGenerated,
 }: SyncModalProps) {
   const [tab, setTab] = useState<"generate" | "enter">("generate");
   const [code, setCode] = useState<string | null>(null);
+  const [codeCopied, setCodeCopied] = useState(false);
+  const [countdown, setCountdown] = useState(0);
   const [entered, setEntered] = useState("");
+  const [confirmOverwrite, setConfirmOverwrite] = useState(false);
   const [status, setStatus] = useState<"idle" | "loading" | "error" | "success">("idle");
   const [errorMsg, setErrorMsg] = useState("");
 
   const [recoveryKey, setRecoveryKey] = useState<string | null>(null);
-  const [keyStatus, setKeyStatus] = useState<"idle" | "loading" | "copied" | "error">("idle");
+  const [keyStatus, setKeyStatus] = useState<"idle" | "loading" | "copied" | "copy_failed" | "error">("idle");
   const [keyError, setKeyError] = useState("");
+  const syncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const offlineNow =
+    isOffline || (typeof navigator !== "undefined" && navigator.onLine === false);
+
+  useEffect(() => {
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && status !== "success") onClose();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener("keydown", onKeyDown);
+      if (syncTimerRef.current) clearTimeout(syncTimerRef.current);
+    };
+  }, [onClose, status]);
+
+  useEffect(() => {
+    if (!code || countdown <= 0) return;
+    const t = setInterval(() => {
+      setCountdown((prev) => (prev <= 1 ? 0 : prev - 1));
+    }, 1000);
+    return () => clearInterval(t);
+  }, [code, countdown]);
 
   async function handleGenerate() {
+    if (offlineNow) {
+      setErrorMsg("No internet connection. Sync codes require an internet connection.");
+      setStatus("error");
+      return;
+    }
     setStatus("loading");
     setErrorMsg("");
     try {
       const c = await createSyncCode();
       setCode(c);
+      setCodeCopied(false);
+      setCountdown(600);
       setStatus("idle");
-    } catch (err: any) {
-      setErrorMsg(err.message ?? "Couldn't generate a code. Try again.");
+    } catch (err: unknown) {
+      setErrorMsg(formatUserError(err, "Couldn't generate a code. Try again."));
       setStatus("error");
     }
   }
 
-  async function handleRedeem() {
-    if (entered.length !== 6) return;
+  async function handleCopySyncCode() {
+    if (!code) return;
+    try {
+      await navigator.clipboard.writeText(code);
+      setCodeCopied(true);
+      setTimeout(() => setCodeCopied(false), 2000);
+    } catch {
+      setErrorMsg("Copy blocked by browser — select the code manually.");
+      setStatus("error");
+    }
+  }
+
+  async function handleRedeem(e?: React.FormEvent) {
+    e?.preventDefault();
+    if (entered.length !== 6 || status === "loading" || status === "success") return;
+    if (hasPendingEdits && !confirmOverwrite) {
+      setConfirmOverwrite(true);
+      return;
+    }
+    if (offlineNow) {
+      setErrorMsg("No internet connection. Connect to the internet to link this device.");
+      setStatus("error");
+      return;
+    }
     setStatus("loading");
     setErrorMsg("");
     try {
       await redeemSyncCode(entered);
       setStatus("success");
-      setTimeout(() => {
+      syncTimerRef.current = setTimeout(() => {
         onSynced();
       }, 900);
-    } catch (err: any) {
-      setErrorMsg(err.message ?? "That code is invalid or has expired.");
+    } catch (err: unknown) {
+      setErrorMsg(formatUserError(err, "That code is invalid or has expired."));
       setStatus("error");
     }
   }
 
   async function handleGenerateRecoveryKey() {
+    if (offlineNow) {
+      setKeyError("No internet connection. Connect online to create a recovery key.");
+      setKeyStatus("error");
+      return;
+    }
     setKeyStatus("loading");
     setKeyError("");
     try {
@@ -66,8 +148,8 @@ export default function SyncModal({
       setRecoveryKey(key);
       setKeyStatus("idle");
       onRecoveryKeyGenerated?.();
-    } catch (err: any) {
-      setKeyError(err.message ?? "Could not generate recovery key.");
+    } catch (err: unknown) {
+      setKeyError(formatUserError(err, "Could not generate recovery key."));
       setKeyStatus("error");
     }
   }
@@ -79,38 +161,75 @@ export default function SyncModal({
       setKeyStatus("copied");
       setTimeout(() => setKeyStatus("idle"), 2000);
     } catch {
-      // Clipboard blocked — key remains selectable on screen
+      setKeyStatus("copy_failed");
     }
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 backdrop-blur-sm sm:items-center">
+    <div className="fixed inset-0 z-50 flex items-end justify-center sm:items-center sm:p-4">
       <div
-        className="glass-panel w-full max-w-sm rounded-t-card p-5 sm:rounded-card"
+        className="absolute inset-0 bg-black/60 backdrop-blur-sm"
+        onClick={() => {
+          if (status !== "success") onClose();
+        }}
+      />
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="sync-modal-title"
+        className="glass-panel relative max-h-[90dvh] w-full overflow-y-auto rounded-t-card p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] sm:max-w-sm sm:rounded-card sm:pb-5"
         style={{ boxShadow: `0 0 40px 4px ${GLOW}, 0 20px 60px rgba(0,0,0,0.5)` }}
       >
-        <div className="mb-4 flex items-center justify-between">
-          <h2 className="font-serif text-lg font-semibold text-white">Sync device</h2>
-          <button onClick={onClose} className="rounded-full p-1 text-white/50 hover:bg-white/10 hover:text-white">
+        <div className="mb-4 flex items-center justify-between gap-2">
+          <h2 id="sync-modal-title" className="font-serif text-lg font-semibold text-white">
+            Sync device
+          </h2>
+          <button
+            type="button"
+            aria-label="Close"
+            disabled={status === "success"}
+            onClick={onClose}
+            className="-mr-1.5 rounded-full p-2 text-white/55 hover:bg-white/10 hover:text-white disabled:opacity-30"
+          >
             <svg className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
               <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
             </svg>
           </button>
         </div>
 
+        {(offlineNow || !hasSession) && (
+          <div className="mb-4 rounded-xl border border-amber-400/25 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-200">
+            {offlineNow
+              ? "Offline — syncing devices and creating recovery keys require an internet connection."
+              : "Device session not initialized yet. Connect to the internet and retry loading first."}
+          </div>
+        )}
+
         <div className="mb-4 flex rounded-[10px] bg-white/5 p-1">
           <button
-            onClick={() => { setTab("generate"); setStatus("idle"); setErrorMsg(""); }}
-            className={`flex-1 rounded-lg py-1.5 text-sm font-medium transition-colors ${
-              tab === "generate" ? "bg-white/15 text-white" : "text-white/45"
+            type="button"
+            onClick={() => {
+              setTab("generate");
+              setStatus("idle");
+              setErrorMsg("");
+              setConfirmOverwrite(false);
+            }}
+            className={`flex flex-1 items-center justify-center rounded-lg px-2 py-2 text-center text-xs font-medium leading-tight transition-colors sm:text-sm ${
+              tab === "generate" ? "bg-white/15 text-white" : "text-white/50 hover:text-white/80"
             }`}
           >
-            This is my primary device
+            Primary device
           </button>
           <button
-            onClick={() => { setTab("enter"); setStatus("idle"); setErrorMsg(""); }}
-            className={`flex-1 rounded-lg py-1.5 text-sm font-medium transition-colors ${
-              tab === "enter" ? "bg-white/15 text-white" : "text-white/45"
+            type="button"
+            onClick={() => {
+              setTab("enter");
+              setStatus("idle");
+              setErrorMsg("");
+              setConfirmOverwrite(false);
+            }}
+            className={`flex flex-1 items-center justify-center rounded-lg px-2 py-2 text-center text-xs font-medium leading-tight transition-colors sm:text-sm ${
+              tab === "enter" ? "bg-white/15 text-white" : "text-white/50 hover:text-white/80"
             }`}
           >
             I have a code
@@ -119,23 +238,36 @@ export default function SyncModal({
 
         {tab === "generate" && (
           <div className="text-center">
-            <p className="mb-4 text-sm text-white/50">
+            <p className="mb-4 text-sm text-white/55">
               Generate a code, then enter it on your other device within 10 minutes.
             </p>
             {code ? (
               <div
-                className="mb-4 rounded-[10px] border border-dashed py-4"
+                className="mb-4 rounded-[10px] border border-dashed px-3 py-4"
                 style={{ borderColor: "rgba(147,197,253,0.5)", background: "rgba(147,197,253,0.08)" }}
               >
                 <span
-                  className="font-mono text-3xl font-semibold tracking-[0.3em] text-white"
+                  className="block select-all font-mono text-2xl font-semibold tracking-[0.28em] text-white sm:text-3xl sm:tracking-[0.3em]"
                   style={{ textShadow: `0 0 16px ${GLOW}` }}
                 >
                   {code}
                 </span>
+                <div className="mt-3 flex items-center justify-center gap-3">
+                  <span className="font-mono text-[11px] text-white/55">
+                    {countdown > 0 ? `Expires in ${formatCountdown(countdown)}` : "Code expired"}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={countdown > 0 ? handleCopySyncCode : handleGenerate}
+                    className="rounded-md bg-white/10 px-2.5 py-1 font-mono text-[11px] text-white hover:bg-white/20"
+                  >
+                    {countdown > 0 ? (codeCopied ? "Copied ✓" : "Copy") : "New code"}
+                  </button>
+                </div>
               </div>
             ) : (
               <button
+                type="button"
                 onClick={handleGenerate}
                 disabled={status === "loading"}
                 className="mb-4 w-full rounded-[10px] py-2.5 text-sm font-medium text-white transition-opacity hover:opacity-90 disabled:opacity-50"
@@ -149,13 +281,16 @@ export default function SyncModal({
             {/* Backup Recovery Key section */}
             <div className="mt-4 border-t border-white/10 pt-4 text-left">
               <div className="flex items-center justify-between gap-2">
-                <div>
+                <div className="min-w-0">
                   <p className="text-xs font-medium text-white/80">Backup Recovery Key</p>
-                  <p className="text-[11px] text-white/40">
-                    {hasRecoveryKey ? "Saved privately — rotate anytime" : "Save a key to restore if you lose this phone"}
+                  <p className="text-[11px] text-white/45">
+                    {hasRecoveryKey
+                      ? "Saved privately — rotate anytime"
+                      : "Save a key to restore if you lose this phone"}
                   </p>
                 </div>
                 <button
+                  type="button"
                   onClick={handleGenerateRecoveryKey}
                   disabled={keyStatus === "loading"}
                   className="shrink-0 rounded-lg border border-white/15 bg-white/5 px-2.5 py-1.5 font-mono text-[11px] text-white/80 hover:bg-white/10 disabled:opacity-40"
@@ -169,16 +304,22 @@ export default function SyncModal({
                     Save this now (shown once)
                   </p>
                   <div className="flex items-center justify-between gap-2">
-                    <code className="select-all font-mono text-xs font-semibold text-white">
+                    <code className="min-w-0 select-all break-all font-mono text-xs font-semibold text-white">
                       {recoveryKey}
                     </code>
                     <button
+                      type="button"
                       onClick={handleCopyKey}
-                      className="rounded bg-white/10 px-2 py-1 font-mono text-[10px] text-white hover:bg-white/20"
+                      className="shrink-0 rounded bg-white/10 px-2.5 py-1 font-mono text-[10px] text-white hover:bg-white/20"
                     >
                       {keyStatus === "copied" ? "Copied ✓" : "Copy"}
                     </button>
                   </div>
+                  {keyStatus === "copy_failed" && (
+                    <p className="mt-1.5 text-[10px] text-amber-200">
+                      Clipboard blocked — select and copy the key manually.
+                    </p>
+                  )}
                 </div>
               )}
               {keyStatus === "error" && <p className="mt-2 text-xs text-rose-400">{keyError}</p>}
@@ -187,8 +328,8 @@ export default function SyncModal({
         )}
 
         {tab === "enter" && (
-          <div>
-            <p className="mb-4 text-sm text-white/50">
+          <form onSubmit={handleRedeem}>
+            <p className="mb-4 text-sm text-white/55">
               Enter the 6-digit code shown on your primary device. This will link this device to
               that dataset.
             </p>
@@ -197,14 +338,51 @@ export default function SyncModal({
               inputMode="numeric"
               maxLength={6}
               value={entered}
-              onChange={(e) => setEntered(e.target.value.replace(/\D/g, ""))}
+              onChange={(e) => {
+                setEntered(e.target.value.replace(/\D/g, ""));
+                setConfirmOverwrite(false);
+                if (status === "error") {
+                  setStatus("idle");
+                  setErrorMsg("");
+                }
+              }}
               placeholder="000000"
-              className="glass-input mb-3 py-3 text-2xl tracking-[0.4em]"
+              className="glass-input mb-3 py-3 text-2xl tracking-[0.35em]"
               style={{ ["--accent" as any]: ACCENT, ["--glow" as any]: GLOW }}
             />
+
+            {confirmOverwrite && hasPendingEdits && (
+              <div className="mb-3 rounded-xl border border-amber-400/30 bg-amber-500/10 p-3 text-xs text-amber-100">
+                <p className="mb-2">
+                  This device has unsynced local mark edits. Linking will switch to the other profile and discard unsaved local edits.
+                </p>
+                <div className="flex flex-wrap gap-2">
+                  {onFlushPending && !offlineNow && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onFlushPending();
+                        setConfirmOverwrite(false);
+                      }}
+                      className="rounded-lg border border-sky-400/30 bg-sky-500/20 px-2.5 py-1 font-mono text-[11px] text-sky-200 hover:bg-sky-500/30"
+                    >
+                      Sync local edits first
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setConfirmOverwrite(false)}
+                    className="rounded-lg border border-white/15 px-2.5 py-1 font-mono text-[11px] text-white/70 hover:bg-white/10"
+                  >
+                    Cancel
+                  </button>
+                </div>
+              </div>
+            )}
+
             <button
-              onClick={handleRedeem}
-              disabled={entered.length !== 6 || status === "loading"}
+              type="submit"
+              disabled={entered.length !== 6 || status === "loading" || status === "success"}
               className="w-full rounded-[10px] py-2.5 text-sm font-medium transition-opacity hover:opacity-90 disabled:opacity-40"
               style={{ background: ACCENT, color: "#0A0E1A", boxShadow: `0 0 16px ${GLOW}` }}
             >
@@ -212,10 +390,12 @@ export default function SyncModal({
                 ? "Syncing…"
                 : status === "success"
                 ? "Synced ✓"
+                : confirmOverwrite
+                ? "Confirm & link device"
                 : "Sync this device"}
             </button>
             {status === "error" && <p className="mt-2 text-xs text-rose-400">{errorMsg}</p>}
-          </div>
+          </form>
         )}
       </div>
     </div>

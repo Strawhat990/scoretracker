@@ -85,8 +85,8 @@ function createWindow(savedState: WindowState | null) {
     ...(savedState?.x !== undefined && savedState?.y !== undefined
       ? { x: savedState.x, y: savedState.y }
       : {}),
-    minWidth: 800,
-    minHeight: 600,
+    minWidth: 380,
+    minHeight: 540,
     title: "MBA Grade Tracker",
     // macOS: use system title bar so window feels native on all platforms
     titleBarStyle: process.platform === "darwin" ? "hiddenInset" : "default",
@@ -155,8 +155,13 @@ function createWindow(savedState: WindowState | null) {
     mainWindow.webContents.openDevTools({ mode: "detach" });
   }
 
-  // ── Persist window state (size / position) across restarts ───────────────
+  // ── Persist window state and flush storage on close ──────────────────────
   mainWindow.on("close", () => {
+    try {
+      ses.flushStorageData();
+    } catch {
+      // non-fatal
+    }
     if (mainWindow && !mainWindow.isMinimized()) {
       const bounds = mainWindow.getNormalBounds();
       try {
@@ -192,11 +197,11 @@ function restoreWindowState(): WindowState | null {
     const parsed = JSON.parse(raw) as Partial<WindowState>;
     const width =
       typeof parsed.width === "number" && Number.isFinite(parsed.width)
-        ? Math.max(800, Math.round(parsed.width))
+        ? Math.max(380, Math.round(parsed.width))
         : 1280;
     const height =
       typeof parsed.height === "number" && Number.isFinite(parsed.height)
-        ? Math.max(600, Math.round(parsed.height))
+        ? Math.max(540, Math.round(parsed.height))
         : 820;
 
     if (
@@ -247,6 +252,14 @@ if (!gotTheLock) {
         createWindow(restoreWindowState());
       }
     });
+  });
+
+  app.on("before-quit", () => {
+    try {
+      session.fromPartition(SESSION_PARTITION, { cache: true }).flushStorageData();
+    } catch {
+      // non-fatal
+    }
   });
 
   app.on("window-all-closed", () => {

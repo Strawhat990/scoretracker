@@ -17,7 +17,7 @@
   }
   body {
     @apply text-white antialiased;
-    overflow-x: hidden;
+    overflow-x: clip;
     background-color: #0a0e1a;
     background-image: radial-gradient(900px 500px at 8% -8%, rgba(96, 165, 250, 0.14), transparent 60%),
       radial-gradient(800px 450px at 95% 8%, rgba(192, 132, 252, 0.12), transparent 60%),
@@ -80,11 +80,11 @@
     will-change: transform, box-shadow;
   }
   @media (hover: hover) and (pointer: fine) {
-    .glass-card:hover {
+    .glass-card:not(.is-open):hover {
       border-color: color-mix(in srgb, var(--accent, #93c5fd) 45%, transparent);
       box-shadow: 0 0 22px 1px var(--glow, rgba(147, 197, 253, 0.35)),
         inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 8px 30px rgba(0, 0, 0, 0.4);
-      transform: scale(1.02) translateY(-2px);
+      transform: translateY(-2px);
     }
   }
   .glass-card.is-open {
@@ -120,6 +120,13 @@
   .sidebar-enter {
     animation: sidebar-enter 300ms var(--ease-out) both;
     animation-delay: var(--delay, 0ms);
+  }
+
+  button:focus-visible,
+  a:focus-visible,
+  select:focus-visible {
+    outline: 2px solid rgba(147, 197, 253, 0.75);
+    outline-offset: 2px;
   }
 
   /* Button press feedback (apple-design skill) */

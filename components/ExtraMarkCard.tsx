@@ -1,7 +1,7 @@
 "use client";
 
 import { CSSProperties } from "react";
-import { clampInput } from "@/lib/grading";
+import MarkInput from "./MarkInput";
 
 interface ExtraMarkCardProps {
   label: string;
@@ -27,7 +27,7 @@ export default function ExtraMarkCard({
 
   return (
     <div className="glass-card rounded-card" style={cardStyle}>
-      <div className="flex w-full items-center gap-4 px-4 py-4 sm:px-5">
+      <div className="flex w-full items-center gap-2.5 px-3.5 py-3.5 sm:gap-4 sm:px-5 sm:py-4">
         {/* Mini percentage circle */}
         <div className="relative flex h-10 w-10 shrink-0 items-center justify-center">
           <svg className="h-10 w-10 -rotate-90" viewBox="0 0 36 36">
@@ -48,27 +48,26 @@ export default function ExtraMarkCard({
         {/* Label */}
         <div className="min-w-0 flex-1">
           <span className="font-mono text-xs text-white/70">{shortLabel}</span>
-          <h3 className="truncate font-serif text-[17px] font-semibold leading-tight text-white">
+          <h3
+            title={label}
+            className="line-clamp-2 font-serif text-[15px] font-semibold leading-tight text-white sm:truncate sm:text-[17px]"
+          >
             {label}
           </h3>
         </div>
 
         {/* Input */}
-        <div className="flex shrink-0 items-center gap-2">
-          <input
-            type="number"
-            inputMode="decimal"
-            className="glass-input w-20 text-center"
+        <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
+          <MarkInput
+            ariaLabel={label}
+            className="glass-input w-16 text-center sm:w-20"
             style={cardStyle}
-            placeholder="—"
-            value={value ?? ""}
-            onChange={(e) => onChange(clampInput(e.target.value, maxMarks))}
-            onFocus={(e) => e.target.select()}
-            min={0}
+            value={value}
             max={maxMarks}
             step={0.5}
+            onChange={onChange}
           />
-          <span className="font-mono text-sm text-white/40">/{maxMarks}</span>
+          <span className="font-mono text-xs text-white/45 sm:text-sm">/{maxMarks}</span>
         </div>
       </div>
     </div>

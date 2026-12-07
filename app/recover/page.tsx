@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import {
   DEVICE_ID_KEY,
   RECOVERY_DONE_KEY,
+  formatUserError,
   loadDashboard,
   recoverAccount,
 } from "@/lib/device";
@@ -24,6 +25,19 @@ export default function RecoverPage() {
   const [restoredName, setRestoredName] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [isOffline, setIsOffline] = useState(false);
+
+  useEffect(() => {
+    setIsOffline(typeof navigator !== "undefined" && navigator.onLine === false);
+    const onOnline = () => setIsOffline(false);
+    const onOffline = () => setIsOffline(true);
+    window.addEventListener("online", onOnline);
+    window.addEventListener("offline", onOffline);
+    return () => {
+      window.removeEventListener("online", onOnline);
+      window.removeEventListener("offline", onOffline);
+    };
+  }, []);
 
   useEffect(() => {
     (async () => {
@@ -60,6 +74,10 @@ export default function RecoverPage() {
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
+    if (isOffline || (typeof navigator !== "undefined" && navigator.onLine === false)) {
+      setError("No internet connection. Account recovery requires internet access.");
+      return;
+    }
     setError(null);
     setLoading(true);
     try {
@@ -70,8 +88,8 @@ export default function RecoverPage() {
 
       setRestoredName(result.profileName);
       setStep("success");
-    } catch (err: any) {
-      setError(err.message ?? "Invalid recovery credentials.");
+    } catch (err: unknown) {
+      setError(formatUserError(err, "Invalid recovery credentials."));
     } finally {
       setLoading(false);
     }
@@ -107,15 +125,20 @@ export default function RecoverPage() {
         )}
       </div>
 
-      <div className="w-full rounded-2xl border border-white/10 bg-white/[0.04] p-6 backdrop-blur-xl shadow-2xl">
+      <div className="w-full rounded-2xl border border-white/10 bg-white/[0.04] p-5 backdrop-blur-xl shadow-2xl sm:p-6">
         {step === "form" && (
           <>
+            {isOffline && (
+              <div className="mb-4 rounded-xl border border-amber-400/25 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
+                Offline — connect to the internet to verify and restore your account.
+              </div>
+            )}
             <div className="mb-5 flex rounded-[10px] bg-white/5 p-1">
               <button
                 type="button"
                 onClick={() => { setMode("pin"); setError(null); }}
-                className={`flex-1 rounded-lg py-1.5 text-sm font-medium transition-colors ${
-                  mode === "pin" ? "bg-white/15 text-white" : "text-white/45"
+                className={`flex-1 rounded-lg px-2 py-2 text-xs font-medium transition-colors sm:text-sm ${
+                  mode === "pin" ? "bg-white/15 text-white" : "text-white/50 hover:text-white/80"
                 }`}
               >
                 Reg No + PIN
@@ -123,8 +146,8 @@ export default function RecoverPage() {
               <button
                 type="button"
                 onClick={() => { setMode("key"); setError(null); }}
-                className={`flex-1 rounded-lg py-1.5 text-sm font-medium transition-colors ${
-                  mode === "key" ? "bg-white/15 text-white" : "text-white/45"
+                className={`flex-1 rounded-lg px-2 py-2 text-xs font-medium transition-colors sm:text-sm ${
+                  mode === "key" ? "bg-white/15 text-white" : "text-white/50 hover:text-white/80"
                 }`}
               >
                 Recovery Key
@@ -224,9 +247,17 @@ export default function RecoverPage() {
         )}
       </div>
 
-      <p className="mt-6 text-center text-[11px] text-white/25 font-mono">
-        No Recovery PIN or Key set? Contact Philip Samuel Rajan A Y
-      </p>
+      <div className="mt-6 flex flex-col items-center gap-2 text-center">
+        <a
+          href="/"
+          className="font-mono text-xs text-white/50 transition-colors hover:text-white/80"
+        >
+          ← Back to Grade Tracker
+        </a>
+        <p className="text-[11px] text-white/35 font-mono">
+          No Recovery PIN or Key set? Contact Philip Samuel Rajan A Y
+        </p>
+      </div>
     </main>
   );
 }

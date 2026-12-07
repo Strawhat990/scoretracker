@@ -1,9 +1,10 @@
 "use client";
 
-import { memo, useState, CSSProperties } from "react";
+import { memo, useEffect, useRef, useState, CSSProperties } from "react";
 import { Subject, Marks } from "@/types";
-import { MAX, clampInput, computeGrade } from "@/lib/grading";
+import { MAX, computeGrade } from "@/lib/grading";
 import { getSubjectColor } from "@/lib/subjectColors";
+import MarkInput from "./MarkInput";
 import ProgressSeal from "./ProgressSeal";
 
 interface SubjectCardProps {
@@ -11,6 +12,8 @@ interface SubjectCardProps {
   marks: Partial<Marks>;
   onChange: (subjectCode: string, field: keyof Marks, value: number | null) => void;
   onBatchChange?: (subjectCode: string, patch: Partial<Marks>) => void;
+  open?: boolean;
+  onToggle?: () => void;
   defaultOpen?: boolean;
   index?: number;
 }
@@ -26,8 +29,31 @@ const FIELDS: {
   { key: "cia3", label: "CIA 3", max: MAX.cia3 },
 ];
 
-function SubjectCard({ subject, marks, onChange, onBatchChange, defaultOpen, index = 0 }: SubjectCardProps) {
-  const [open, setOpen] = useState(!!defaultOpen);
+function SubjectCard({
+  subject,
+  marks,
+  onChange,
+  onBatchChange,
+  open: controlledOpen,
+  onToggle,
+  defaultOpen,
+  index = 0,
+}: SubjectCardProps) {
+  const [internalOpen, setInternalOpen] = useState(!!defaultOpen);
+  const open = controlledOpen !== undefined ? controlledOpen : internalOpen;
+  const handleToggle = () => {
+    if (onToggle) onToggle();
+    else setInternalOpen((v) => !v);
+  };
+  const accordionBodyRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const el = accordionBodyRef.current;
+    if (!el) return;
+    if (open) el.removeAttribute("inert");
+    else el.setAttribute("inert", "");
+  }, [open]);
+
   const grade = computeGrade(marks, subject.code);
   const color = getSubjectColor(subject.code);
 
@@ -44,31 +70,37 @@ function SubjectCard({ subject, marks, onChange, onBatchChange, defaultOpen, ind
     <div className={`glass-card rounded-card card-enter ${open ? "is-open" : ""}`} style={cardStyle}>
       {/* Header row — always visible, tap to expand */}
       <button
-        onClick={() => setOpen((v) => !v)}
-        className="btn-press-subtle flex w-full items-center gap-4 px-4 py-4 text-left sm:px-5"
+        type="button"
+        aria-expanded={open}
+        onClick={handleToggle}
+        className="btn-press-subtle flex w-full items-center gap-2.5 px-3.5 py-3.5 text-left sm:gap-4 sm:px-5 sm:py-4"
       >
-        <ProgressSeal percentage={grade.percentage} accent={color.accent} glow={color.glow} />
+        <ProgressSeal percentage={grade.percentage} accent={color.accent} glow={color.glow} size={52} />
 
         <div className="min-w-0 flex-1">
-          <div className="flex items-baseline gap-2">
-            <span className="font-mono text-xs font-semibold" style={{ color: color.accent }}>
+          <div className="flex items-baseline gap-1.5 sm:gap-2">
+            <span className="font-mono text-xs font-semibold shrink-0" style={{ color: color.accent }}>
               {subject.code}
             </span>
-            <span className="font-mono text-xs text-white/70">{subject.short_name}</span>
+            <span className="truncate font-mono text-xs text-white/70">{subject.short_name}</span>
           </div>
-          <h3 className="truncate font-serif text-[17px] font-semibold leading-tight text-white">
+          <h3 className="truncate font-serif text-[15px] font-semibold leading-tight text-white sm:text-[17px]">
             {subject.full_name}
           </h3>
         </div>
 
         <div className="flex shrink-0 flex-col items-end">
-          <span className="font-mono text-lg font-semibold text-white">
+          <span className="font-mono text-base font-semibold text-white sm:text-lg">
             {grade.grandTotal.toFixed(1)}
-            <span className="text-sm font-normal text-white/70">/100</span>
+            <span className="text-xs font-normal text-white/70 sm:text-sm">/100</span>
           </span>
           {grade.evaluatedMax > 0 && grade.evaluatedMax < MAX.grand_total && (
-            <span className="mt-0.5 text-[10px] font-medium text-white/50">
-              So far: <span className="font-mono text-white/70">{grade.grandTotal.toFixed(1)} / {grade.evaluatedMax}</span> ({((grade.grandTotal / grade.evaluatedMax) * 100).toFixed(1)}%)
+            <span className="mt-0.5 whitespace-nowrap text-[10px] font-medium text-white/55">
+              <span className="hidden sm:inline">So far: </span>
+              <span className="font-mono text-white/75">
+                {grade.grandTotal.toFixed(1)}/{grade.evaluatedMax}
+              </span>{" "}
+              ({((grade.grandTotal / grade.evaluatedMax) * 100).toFixed(1)}%)
             </span>
           )}
           <svg
@@ -84,9 +116,9 @@ function SubjectCard({ subject, marks, onChange, onBatchChange, defaultOpen, ind
       </button>
 
       {/* Animated accordion — grid-template-rows trick avoids layout thrash */}
-      <div className={`accordion-grid ${open ? "is-open" : ""}`}>
+      <div ref={accordionBodyRef} aria-hidden={!open} className={`accordion-grid ${open ? "is-open" : ""}`}>
         <div>
-        <div className="accordion-content border-t border-white/[0.07] px-4 pb-5 pt-1 sm:px-5">
+        <div className="accordion-content border-t border-white/[0.07] px-3.5 pb-5 pt-1 sm:px-5">
           {/* Internals */}
           <div className="mb-1 mt-3 flex items-center justify-between">
             <span className="text-xs font-semibold uppercase tracking-wide text-white/70">
@@ -103,31 +135,30 @@ function SubjectCard({ subject, marks, onChange, onBatchChange, defaultOpen, ind
               if (f.key === "class_participation" && (subject.code === "MBA134" || subject.code === "MBA236")) {
                 return (
                   <div key={f.key} className="col-span-2 sm:col-span-4 rounded-xl border border-white/5 bg-white/[0.02] p-3">
-                    <div className="mb-3 flex items-center justify-between">
+                    <div className="mb-3 flex items-center justify-between gap-2">
                       <span className="text-[11px] font-semibold tracking-wide text-white/80 uppercase">
                         Class Participation (5 MCQs)
                       </span>
-                      <span className="font-mono text-[11px] text-white/80">
+                      <span className="shrink-0 font-mono text-[11px] text-white/80">
                         {marks.class_participation?.toFixed(1) || "0.0"} / 15
                       </span>
                     </div>
-                    <div className="grid grid-cols-5 gap-2">
+                    <div className="grid grid-cols-3 gap-2 sm:grid-cols-5">
                       {[1, 2, 3, 4, 5].map((num) => {
                         const mcqKey = `mcq${num}` as keyof Marks;
                         return (
-                          <label key={mcqKey} className="block text-center">
+                          <label key={mcqKey} className="flex flex-col justify-between text-center">
                             <span className="mb-1 block text-[10px] font-medium text-white/70">
                               Q{num} <span className="text-white/50">/15</span>
                             </span>
-                            <input
-                              type="number"
-                              inputMode="decimal"
-                              className="glass-input text-center px-1"
+                            <MarkInput
+                              ariaLabel={`${subject.code} MCQ Q${num}`}
+                              className="glass-input text-center px-1.5"
                               style={cardStyle}
-                              placeholder="—"
-                              value={marks[mcqKey] ?? ""}
-                              onChange={(e) => {
-                                const val = clampInput(e.target.value, 15);
+                              value={marks[mcqKey] as number | null | undefined}
+                              max={15}
+                              step={0.5}
+                              onChange={(val) => {
                                 const currentMarks = { ...marks, [mcqKey]: val };
                                 let total = 0;
                                 let anyAnswered = false;
@@ -149,10 +180,6 @@ function SubjectCard({ subject, marks, onChange, onBatchChange, defaultOpen, ind
                                   onChange(subject.code, "class_participation", cpVal);
                                 }
                               }}
-                              onFocus={(e) => e.target.select()}
-                              min={0}
-                              max={15}
-                              step={0.5}
                             />
                           </label>
                         );
@@ -164,23 +191,18 @@ function SubjectCard({ subject, marks, onChange, onBatchChange, defaultOpen, ind
               const currentMax = f.max;
 
               return (
-                <label key={f.key} className="block">
+                <label key={f.key} className="flex flex-col justify-between">
                   <span className="mb-1 block text-[11px] font-medium text-white/70">
                     {f.label}
                     <span className="ml-1 text-white/50">/{currentMax}</span>
                   </span>
-                  <input
-                    type="number"
-                    inputMode="decimal"
-                    className="glass-input"
+                  <MarkInput
+                    ariaLabel={`${subject.code} ${f.label}`}
                     style={cardStyle}
-                    placeholder="—"
-                    value={marks[f.key] ?? ""}
-                    onChange={(e) => onChange(subject.code, f.key, clampInput(e.target.value, currentMax))}
-                    onFocus={(e) => e.target.select()}
-                    min={0}
+                    value={marks[f.key]}
                     max={currentMax}
                     step={0.5}
+                    onChange={(val) => onChange(subject.code, f.key, val)}
                   />
                 </label>
               );
@@ -203,18 +225,13 @@ function SubjectCard({ subject, marks, onChange, onBatchChange, defaultOpen, ind
               <span className="mb-1 block text-[11px] font-medium text-white/70">
                 End Sem <span className="text-white/50">/{MAX.end_sem_scaled}</span>
               </span>
-              <input
-                type="number"
-                inputMode="decimal"
-                className="glass-input"
+              <MarkInput
+                ariaLabel={`${subject.code} End Sem`}
                 style={cardStyle}
-                placeholder="—"
-                value={marks.end_sem ?? ""}
-                onChange={(e) => onChange(subject.code, "end_sem", clampInput(e.target.value, MAX.end_sem_scaled))}
-                onFocus={(e) => e.target.select()}
-                min={0}
+                value={marks.end_sem}
                 max={MAX.end_sem_scaled}
                 step={0.5}
+                onChange={(val) => onChange(subject.code, "end_sem", val)}
               />
             </label>
           </div>

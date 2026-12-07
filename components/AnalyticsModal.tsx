@@ -1,8 +1,8 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Subject, Marks } from "@/types";
-import { scaleEndSem, MAX } from "@/lib/grading";
+import { computeGrade, scaleEndSem, MAX } from "@/lib/grading";
 import { getSubjectColor } from "@/lib/subjectColors";
 import {
   ResponsiveContainer, RadarChart, PolarGrid, PolarAngleAxis, PolarRadiusAxis,
@@ -89,6 +89,19 @@ export default function AnalyticsModal({ subjects, marks, onClose }: AnalyticsMo
   const [selected, setSelected] = useState<CompKey[]>([]);
   const [view, setView] = useState<ViewKey>("table");
 
+  useEffect(() => {
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [onClose]);
+
   const toggleComp = (key: CompKey) =>
     setSelected(prev => prev.includes(key) ? prev.filter(k => k !== key) : [...prev, key]);
 
@@ -107,9 +120,14 @@ export default function AnalyticsModal({ subjects, marks, onClose }: AnalyticsMo
   // Data
   const overviewData = useMemo(() => subjects.map(s => {
     const m = marks[s.code] ?? {};
-    const c1 = m.cia1 ?? 0;
-    const total = c1 + (m.cia2 ?? 0) + (m.class_participation ?? 0) + (m.cia3 ?? 0) + scaleEndSem(m.end_sem ?? null);
-    return { subject: s.short_name, full_name: s.full_name, percentage: Number(total.toFixed(1)), color: getSubjectColor(s.code).accent };
+    const grade = computeGrade(m, s.code);
+    return {
+      subject: s.short_name,
+      full_name: s.full_name,
+      percentage: Number(grade.grandTotal.toFixed(1)),
+      hasMarks: grade.evaluatedMax > 0,
+      color: getSubjectColor(s.code).accent,
+    };
   }), [subjects, marks]);
 
   const stackedData = useMemo(() => subjects.map(s => {
@@ -122,7 +140,7 @@ export default function AnalyticsModal({ subjects, marks, onClose }: AnalyticsMo
     const row: Record<string, any> = { subject: s.short_name, full_name: s.full_name, code: s.code, color: getSubjectColor(s.code).accent };
     for (const c of activeComps) row[c.key] = getRaw(m, c.key, s.code);
     return row;
-  }), [subjects, marks, selected]);
+  }), [subjects, marks, activeComps]);
 
   const compAvgs = useMemo(() => activeComps.map(c => {
     const entered = multiData.filter(d => d[c.key] != null);
@@ -130,8 +148,8 @@ export default function AnalyticsModal({ subjects, marks, onClose }: AnalyticsMo
   }), [multiData, activeComps]);
 
   const singleStats = useMemo(() => {
-    if (!singleComp || !compAvgs[0]?.avg) return null;
-    const avg = compAvgs[0].avg!;
+    if (!singleComp || compAvgs[0]?.avg == null) return null;
+    const avg = compAvgs[0].avg;
     const entered = multiData.filter(d => d[singleComp.key] != null);
     if (!entered.length) return null;
     const best  = entered.reduce((a, b) => (a[singleComp.key] ?? 0) >= (b[singleComp.key] ?? 0) ? a : b);
@@ -140,13 +158,17 @@ export default function AnalyticsModal({ subjects, marks, onClose }: AnalyticsMo
   }, [singleComp, multiData, compAvgs]);
 
   const overviewStats = useMemo(() => {
-    const e = overviewData.filter(d => d.percentage > 0);
+    const e = overviewData.filter(d => d.hasMarks);
     if (!e.length) return null;
     const avg = e.reduce((a, d) => a + d.percentage, 0) / e.length;
     const best  = e.reduce((a, b) => a.percentage >= b.percentage ? a : b);
     const worst = e.reduce((a, b) => a.percentage <= b.percentage ? a : b);
     return { avg, best: best.subject, worst: worst.subject, bestFull: best.full_name, worstFull: worst.full_name };
   }, [overviewData]);
+
+  const hasAnyChartData = isOverview
+    ? overviewData.some((d) => d.hasMarks)
+    : multiData.some((d) => activeComps.some((c) => d[c.key] != null));
 
   const statsObj = isOverview ? overviewStats : (isSingle ? singleStats : null);
   const statColor = isOverview ? "#93C5FD" : (singleComp?.color ?? accentColor);
@@ -160,65 +182,76 @@ export default function AnalyticsModal({ subjects, marks, onClose }: AnalyticsMo
   const activeView: ViewKey = (!isOverview && view === "radar") ? "table" : view;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4">
       <div className="absolute inset-0 bg-black/60 backdrop-blur-sm" onClick={onClose} />
       <div
-        className="glass-card relative w-full max-w-2xl overflow-hidden rounded-2xl shadow-2xl flex flex-col"
-        style={{ maxHeight: "90vh", "--accent": accentColor, "--glow": `${accentColor}66` } as any}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="analytics-modal-title"
+        className="glass-card--static relative flex max-h-[90dvh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl shadow-2xl"
+        style={{ "--accent": accentColor, "--glow": `${accentColor}66` } as any}
       >
         {/* Header */}
-        <div className="border-b border-white/[0.07] px-5 py-3.5 flex items-center justify-between shrink-0">
-          <div>
-            <h2 className="font-serif text-base font-bold text-white">Performance Analytics</h2>
-            <p className="text-[10px] text-white/35 mt-0.5">{headerSub}</p>
+        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-white/[0.07] px-4 py-3.5 sm:px-5">
+          <div className="min-w-0">
+            <h2 id="analytics-modal-title" className="font-serif text-base font-bold text-white">Performance Analytics</h2>
+            <p className="mt-0.5 truncate text-[10px] text-white/45">{headerSub}</p>
           </div>
-          <button onClick={onClose} className="p-1 text-white/50 hover:text-white transition-colors">
+          <button
+            type="button"
+            aria-label="Close"
+            onClick={onClose}
+            className="-mr-1.5 rounded-full p-2 text-white/55 transition-colors hover:bg-white/10 hover:text-white"
+          >
             <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
               <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
             </svg>
           </button>
         </div>
 
-        <div className="p-4 overflow-y-auto space-y-4">
+        <div className="overflow-y-auto p-4 space-y-4">
           {/* ── ROW 1: Component pills ── */}
           <div>
-            <p className="text-[9px] uppercase tracking-widest text-white/25 font-semibold mb-2">Component</p>
-            <div className="flex flex-wrap gap-1.5 items-center">
+            <p className="mb-2 text-[9px] font-semibold uppercase tracking-widest text-white/40">Component</p>
+            <div className="flex flex-wrap items-center gap-1.5">
               <button
+                type="button"
                 onClick={() => setSelected([])}
-                className={`px-2.5 py-1 rounded-full text-[11px] font-semibold font-mono border transition-all ${isOverview ? "border-transparent text-black scale-105" : "bg-white/[0.03] border-white/10 text-white/50 hover:text-white/80"}`}
+                className={`rounded-full border px-2.5 py-1 font-mono text-[11px] font-semibold transition-all ${isOverview ? "border-transparent text-black" : "border-white/10 bg-white/[0.03] text-white/55 hover:text-white/85"}`}
                 style={isOverview ? { backgroundColor: "#93C5FD", boxShadow: "0 0 10px #93C5FD55" } : {}}
               >ALL</button>
-              <span className="text-white/15 text-[10px] select-none">|</span>
+              <span className="select-none text-[10px] text-white/20">|</span>
               {COMPS.map(c => {
                 const active = selected.includes(c.key);
                 return (
                   <button
+                    type="button"
                     key={c.key}
                     onClick={() => toggleComp(c.key)}
-                    className={`px-2.5 py-1 rounded-full text-[11px] font-semibold font-mono border transition-all ${active ? "border-transparent text-black scale-105" : "bg-white/[0.03] border-white/10 text-white/50 hover:text-white/80"}`}
+                    className={`rounded-full border px-2.5 py-1 font-mono text-[11px] font-semibold transition-all ${active ? "border-transparent text-black" : "border-white/10 bg-white/[0.03] text-white/55 hover:text-white/85"}`}
                     style={active ? { backgroundColor: c.color, boxShadow: `0 0 10px ${c.color}55` } : {}}
                   >{c.shortLabel}</button>
                 );
               })}
               {selected.length > 0 && (
-                <button onClick={() => setSelected([])} className="text-[9px] text-white/25 hover:text-white/50 font-mono ml-1 transition-colors">clear</button>
+                <button type="button" onClick={() => setSelected([])} className="ml-1 font-mono text-[10px] text-white/40 transition-colors hover:text-white/70">clear</button>
               )}
             </div>
           </div>
 
           {/* ── ROW 2: View switcher ── */}
           <div>
-            <p className="text-[9px] uppercase tracking-widest text-white/25 font-semibold mb-2">View</p>
-            <div className="flex gap-1.5">
+            <p className="mb-2 text-[9px] font-semibold uppercase tracking-widest text-white/40">View</p>
+            <div className="flex flex-wrap gap-1.5">
               {viewTabs.map(vt => (
                 <button
+                  type="button"
                   key={vt.key}
                   onClick={() => setView(vt.key)}
                   className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[11px] font-semibold font-mono border transition-all ${
                     activeView === vt.key
                       ? "border-white/20 bg-white/10 text-white"
-                      : "border-white/[0.07] bg-white/[0.02] text-white/40 hover:text-white/70 hover:border-white/15"
+                      : "border-white/[0.07] bg-white/[0.02] text-white/45 hover:text-white/75 hover:border-white/15"
                   }`}
                 >
                   <span className="text-[10px] opacity-70">{vt.icon}</span>
@@ -231,33 +264,33 @@ export default function AnalyticsModal({ subjects, marks, onClose }: AnalyticsMo
           {/* ── Stat cards (always shown) ── */}
           {statsObj && (
             <div className="grid grid-cols-3 gap-2">
-              <div className="rounded-xl border border-white/5 bg-white/[0.03] p-2.5 text-center">
-                <span className="block text-[9px] uppercase tracking-wider mb-1" style={{ color: statColor }}>
+              <div className="min-w-0 overflow-hidden rounded-xl border border-white/5 bg-white/[0.03] p-2.5 text-center">
+                <span className="mb-1 block text-[9px] uppercase tracking-wider" style={{ color: statColor }}>
                   {isOverview ? "Avg Total" : "Average"}
                 </span>
-                <span className="font-mono text-lg font-bold text-white">{fmt(statsObj.avg)}</span>
-                <span className="text-[10px] text-white/35 ml-1">{isOverview ? "/100" : `/${(statsObj as any).max ?? ""}`}</span>
+                <span className="font-mono text-base font-bold text-white sm:text-lg">{fmt(statsObj.avg)}</span>
+                <span className="ml-0.5 text-[10px] text-white/40">{isOverview ? "/100" : `/${(statsObj as any).max ?? ""}`}</span>
               </div>
-              <div className="rounded-xl border border-white/5 bg-white/[0.03] p-2.5 text-center">
-                <span className="block text-[9px] uppercase tracking-wider text-emerald-400/70 mb-1">Highest</span>
-                <span className="font-mono text-xs font-bold text-white block">{statsObj.best}</span>
-                <span className="text-[9px] text-white/25 block truncate">{statsObj.bestFull}</span>
+              <div className="min-w-0 overflow-hidden rounded-xl border border-white/5 bg-white/[0.03] p-2.5 text-center">
+                <span className="mb-1 block text-[9px] uppercase tracking-wider text-emerald-400/75">Highest</span>
+                <span className="block truncate font-mono text-xs font-bold text-white">{statsObj.best}</span>
+                <span className="block truncate text-[9px] text-white/35">{statsObj.bestFull}</span>
               </div>
-              <div className="rounded-xl border border-white/5 bg-white/[0.03] p-2.5 text-center">
-                <span className="block text-[9px] uppercase tracking-wider text-rose-400/70 mb-1">Lowest</span>
-                <span className="font-mono text-xs font-bold text-white block">{statsObj.worst}</span>
-                <span className="text-[9px] text-white/25 block truncate">{statsObj.worstFull}</span>
+              <div className="min-w-0 overflow-hidden rounded-xl border border-white/5 bg-white/[0.03] p-2.5 text-center">
+                <span className="mb-1 block text-[9px] uppercase tracking-wider text-rose-400/75">Lowest</span>
+                <span className="block truncate font-mono text-xs font-bold text-white">{statsObj.worst}</span>
+                <span className="block truncate text-[9px] text-white/35">{statsObj.worstFull}</span>
               </div>
             </div>
           )}
           {/* Multi-comp avg cards */}
           {!isOverview && !isSingle && (
-            <div className="grid gap-2" style={{ gridTemplateColumns: `repeat(${activeComps.length}, 1fr)` }}>
+            <div className="grid grid-cols-[repeat(auto-fit,minmax(100px,1fr))] gap-2">
               {activeComps.map((c, i) => (
-                <div key={c.key} className="rounded-xl border border-white/5 bg-white/[0.03] p-2.5 text-center">
-                  <span className="block text-[9px] uppercase tracking-wider mb-1 font-semibold" style={{ color: c.color }}>{c.shortLabel} avg</span>
+                <div key={c.key} className="min-w-0 overflow-hidden rounded-xl border border-white/5 bg-white/[0.03] p-2.5 text-center">
+                  <span className="mb-1 block text-[9px] font-semibold uppercase tracking-wider" style={{ color: c.color }}>{c.shortLabel} avg</span>
                   <span className="font-mono text-base font-bold text-white">{fmt(compAvgs[i]?.avg)}</span>
-                  <span className="text-[10px] text-white/30 ml-1">/{c.max}</span>
+                  <span className="ml-1 text-[10px] text-white/40">/{c.max}</span>
                 </div>
               ))}
             </div>
@@ -414,23 +447,29 @@ export default function AnalyticsModal({ subjects, marks, onClose }: AnalyticsMo
           {/* ── BAR VIEW ── */}
           {activeView === "bar" && (
             <div>
-              <p className="text-[9px] uppercase tracking-widest text-white/25 font-semibold mb-3">
+              <p className="mb-3 text-[9px] font-semibold uppercase tracking-widest text-white/40">
                 {isOverview ? "Component Breakdown per Subject" : `${isSingle ? singleComp!.label : activeComps.map(c => c.shortLabel).join(" & ")} per Subject`}
               </p>
+              {subjects.length === 0 || !hasAnyChartData ? (
+                <div className="flex h-44 items-center justify-center rounded-xl border border-dashed border-white/10 text-center text-xs text-white/45">
+                  Enter marks on any subject card to visualize bar comparisons.
+                </div>
+              ) : (
+              <>
               <div className="h-52 w-full">
                 <ResponsiveContainer width="100%" height="100%">
                   {isOverview ? (
-                    <BarChart data={stackedData} margin={{ top: 4, right: 8, left: -22, bottom: 0 }} barCategoryGap="25%">
-                      <XAxis dataKey="subject" tick={{ fill: "rgba(255,255,255,0.4)", fontSize: 10, fontFamily: "monospace" }} axisLine={false} tickLine={false} />
-                      <YAxis domain={[0, 100]} tick={{ fill: "rgba(255,255,255,0.25)", fontSize: 9, fontFamily: "monospace" }} axisLine={false} tickLine={false} />
+                    <BarChart data={stackedData} margin={{ top: 4, right: 12, left: -18, bottom: 0 }} barCategoryGap="25%">
+                      <XAxis dataKey="subject" interval={0} tick={{ fill: "rgba(255,255,255,0.45)", fontSize: 10, fontFamily: "monospace" }} axisLine={false} tickLine={false} />
+                      <YAxis domain={[0, 100]} tick={{ fill: "rgba(255,255,255,0.3)", fontSize: 9, fontFamily: "monospace" }} axisLine={false} tickLine={false} />
                       <Tooltip contentStyle={{ backgroundColor: "rgba(15,23,42,0.95)", border: "1px solid rgba(255,255,255,0.1)", borderRadius: 10, fontFamily: "monospace", fontSize: 11 }} labelStyle={{ color: "rgba(255,255,255,0.6)", marginBottom: 6, fontWeight: 600 }} cursor={{ fill: "rgba(255,255,255,0.04)" }} />
                       {STACK_KEYS.map(sk => (
                         <Bar key={sk.key} dataKey={sk.key} name={sk.label} stackId="a" fill={sk.color} fillOpacity={0.8} radius={sk.key === "end" ? [3, 3, 0, 0] : undefined} maxBarSize={36} />
                       ))}
                     </BarChart>
                   ) : (
-                    <BarChart data={multiData} margin={{ top: 18, right: 8, left: -22, bottom: 0 }} barCategoryGap={isSingle ? "30%" : "25%"}>
-                      <XAxis dataKey="subject" tick={{ fill: "rgba(255,255,255,0.45)", fontSize: 10, fontFamily: "monospace" }} axisLine={false} tickLine={false} />
+                    <BarChart data={multiData} margin={{ top: 18, right: 12, left: -18, bottom: 0 }} barCategoryGap={isSingle ? "30%" : "25%"}>
+                      <XAxis dataKey="subject" interval={0} tick={{ fill: "rgba(255,255,255,0.45)", fontSize: 10, fontFamily: "monospace" }} axisLine={false} tickLine={false} />
                       <YAxis domain={[0, isSingle ? singleComp!.max : activeComps.reduce((sum, c) => sum + c.max, 0)]} tick={{ fill: "rgba(255,255,255,0.3)", fontSize: 9, fontFamily: "monospace" }} axisLine={false} tickLine={false} />
                       {isSingle && singleStats && (
                         <ReferenceLine y={singleStats.avg} stroke={singleComp!.color} strokeDasharray="4 3" strokeOpacity={0.7} label={{ value: `avg ${fmt(singleStats.avg)}`, position: "insideTopRight", fill: singleComp!.color, fontSize: 9, fontFamily: "monospace" }} />
@@ -443,7 +482,6 @@ export default function AnalyticsModal({ subjects, marks, onClose }: AnalyticsMo
                         </Bar>
                       ) : activeComps.map((c, idx) => {
                         const isTop = idx === activeComps.length - 1;
-                        const totalKey = "__total__";
                         return (
                           <Bar key={c.key} dataKey={c.key} name={c.label} fill={c.color} fillOpacity={0.8} stackId="multi"
                             radius={isTop ? [3, 3, 0, 0] : undefined} maxBarSize={36}>
@@ -474,20 +512,27 @@ export default function AnalyticsModal({ subjects, marks, onClose }: AnalyticsMo
                 {(isOverview ? STACK_KEYS : activeComps.map(c => ({ key: c.key, label: c.shortLabel, color: c.color }))).map(item => (
                   <div key={item.key} className="flex items-center gap-1.5">
                     <span className="w-2 h-2 rounded-sm" style={{ backgroundColor: item.color }} />
-                    <span className="text-[10px] text-white/35 font-mono">{item.label}</span>
+                    <span className="text-[10px] text-white/45 font-mono">{item.label}</span>
                   </div>
                 ))}
               </div>
+              </>
+              )}
             </div>
           )}
 
           {/* ── RADAR VIEW (overview only) ── */}
           {activeView === "radar" && isOverview && (
             <div>
-              <p className="text-[9px] uppercase tracking-widest text-white/25 font-semibold mb-3">Radar — Grand Total per Subject</p>
+              <p className="mb-3 text-[9px] font-semibold uppercase tracking-widest text-white/40">Radar — Grand Total per Subject</p>
+              {subjects.length === 0 || !hasAnyChartData ? (
+                <div className="flex h-44 items-center justify-center rounded-xl border border-dashed border-white/10 text-center text-xs text-white/45">
+                  Enter marks on any subject card to visualize the radar chart.
+                </div>
+              ) : (
               <div className="h-52 w-full">
                 <ResponsiveContainer width="100%" height="100%">
-                  <RadarChart cx="50%" cy="50%" outerRadius="72%" data={overviewData}>
+                  <RadarChart cx="50%" cy="50%" outerRadius="70%" data={overviewData}>
                     <PolarGrid stroke="rgba(255,255,255,0.08)" />
                     <PolarAngleAxis dataKey="subject" tick={{ fill: "rgba(255,255,255,0.45)", fontSize: 10, fontFamily: "monospace" }} />
                     <PolarRadiusAxis angle={90} domain={[0, 100]} tick={false} axisLine={false} />
@@ -496,6 +541,7 @@ export default function AnalyticsModal({ subjects, marks, onClose }: AnalyticsMo
                   </RadarChart>
                 </ResponsiveContainer>
               </div>
+              )}
             </div>
           )}
         </div>
