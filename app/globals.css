@@ -17,11 +17,18 @@
     @apply text-white antialiased;
     overflow-x: clip;
     background-color: #0a0e1a;
+    min-height: 100vh;
+    position: relative;
+  }
+  body::before {
+    content: "";
+    position: fixed;
+    inset: 0;
+    z-index: -1;
+    pointer-events: none;
     background-image: radial-gradient(900px 500px at 8% -8%, rgba(96, 165, 250, 0.14), transparent 60%),
       radial-gradient(800px 450px at 95% 8%, rgba(192, 132, 252, 0.12), transparent 60%),
       radial-gradient(700px 500px at 50% 105%, rgba(45, 212, 191, 0.10), transparent 60%);
-    background-attachment: fixed;
-    min-height: 100vh;
   }
   input[type="number"]::-webkit-outer-spin-button,
   input[type="number"]::-webkit-inner-spin-button {
@@ -69,10 +76,10 @@
     box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06), 0 8px 30px rgba(0, 0, 0, 0.35);
     /* Improved easing: strong ease-out instead of built-in ease */
     transition: border-color 0.25s var(--ease-out), box-shadow 0.25s var(--ease-out), transform 0.25s var(--ease-out);
-    will-change: transform, box-shadow;
   }
   @media (hover: hover) and (pointer: fine) {
     .glass-card:not(.is-open):hover {
+      will-change: transform;
       border-color: color-mix(in srgb, var(--accent, #93c5fd) 45%, transparent);
       box-shadow: 0 0 22px 1px var(--glow, rgba(147, 197, 253, 0.35)),
         inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 8px 30px rgba(0, 0, 0, 0.4);

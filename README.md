@@ -6,29 +6,25 @@
 <br /><br />
 
 <!-- Primary Action Buttons -->
-<a href="https://scoretracker-lyart.vercel.app">
-  <img src="https://img.shields.io/badge/Launch_Live_App-scoretracker-60A5FA?style=for-the-badge&logo=vercel&logoColor=white" alt="Launch Live App" />
-</a>
-<a href="#screenshots">
-  <img src="https://img.shields.io/badge/View-Screenshots-C084FC?style=for-the-badge&logo=googlechrome&logoColor=white" alt="View Screenshots" />
-</a>
-<a href="#desktop-app">
-  <img src="https://img.shields.io/badge/Desktop_App-Electron-2DD4BF?style=for-the-badge&logo=electron&logoColor=0A0E1A" alt="Desktop App" />
-</a>
-<a href="#getting-started">
-  <img src="https://img.shields.io/badge/Setup-Quick_Start-4ADE80?style=for-the-badge&logo=rocket&logoColor=0A0E1A" alt="Quick Start" />
-</a>
+<p align="center">
+  <a href="https://scoretracker-lyart.vercel.app"><img src="https://img.shields.io/badge/Launch_Live_App-scoretracker-60A5FA?style=for-the-badge&logo=vercel&logoColor=white" alt="Launch Live App" /></a>&nbsp;
+  <a href="#screenshots"><img src="https://img.shields.io/badge/View-Screenshots-C084FC?style=for-the-badge&logo=googlechrome&logoColor=white" alt="View Screenshots" /></a>&nbsp;
+  <a href="#desktop-app"><img src="https://img.shields.io/badge/Desktop_App-Electron-2DD4BF?style=for-the-badge&logo=electron&logoColor=0A0E1A" alt="Desktop App" /></a>&nbsp;
+  <a href="#getting-started"><img src="https://img.shields.io/badge/Setup-Quick_Start-4ADE80?style=for-the-badge&logo=rocket&logoColor=0A0E1A" alt="Quick Start" /></a>
+</p>
 
-<br /><br />
+<br />
 
 <!-- Tech Stack Badges -->
-![Next.js](https://img.shields.io/badge/Next.js_14-App_Router-0A0E1A?style=flat-square&logo=nextdotjs&logoColor=white)
-![React](https://img.shields.io/badge/React_18-Client_%2B_RSC-38BDF8?style=flat-square&logo=react&logoColor=0A0E1A)
-![TypeScript](https://img.shields.io/badge/TypeScript-5.x-60A5FA?style=flat-square&logo=typescript&logoColor=white)
-![Tailwind CSS](https://img.shields.io/badge/Tailwind_CSS-Glassmorphism-2DD4BF?style=flat-square&logo=tailwindcss&logoColor=0A0E1A)
-![Supabase](https://img.shields.io/badge/Supabase-PostgreSQL_%2B_RLS-4ADE80?style=flat-square&logo=supabase&logoColor=0A0E1A)
-![Recharts](https://img.shields.io/badge/Recharts-Bar_%26_Radar-FB923C?style=flat-square)
-![Vitest](https://img.shields.io/badge/Vitest-30_Passing-FBBF24?style=flat-square&logo=vitest&logoColor=0A0E1A)
+<p align="center">
+  <img src="https://img.shields.io/badge/Next.js_14-App_Router-0A0E1A?style=flat-square&logo=nextdotjs&logoColor=white" alt="Next.js" />
+  <img src="https://img.shields.io/badge/React_18-Client_%2B_RSC-38BDF8?style=flat-square&logo=react&logoColor=0A0E1A" alt="React" />
+  <img src="https://img.shields.io/badge/TypeScript-5.x-60A5FA?style=flat-square&logo=typescript&logoColor=white" alt="TypeScript" />
+  <img src="https://img.shields.io/badge/Tailwind_CSS-Glassmorphism-2DD4BF?style=flat-square&logo=tailwindcss&logoColor=0A0E1A" alt="Tailwind CSS" />
+  <img src="https://img.shields.io/badge/Supabase-PostgreSQL_%2B_RLS-4ADE80?style=flat-square&logo=supabase&logoColor=0A0E1A" alt="Supabase" />
+  <img src="https://img.shields.io/badge/Recharts-Bar_%26_Radar-FB923C?style=flat-square" alt="Recharts" />
+  <img src="https://img.shields.io/badge/Vitest-30_Passing-FBBF24?style=flat-square&logo=vitest&logoColor=0A0E1A" alt="Vitest" />
+</p>
 
 <p>
   <a href="#features">Features</a> •
@@ -343,8 +339,6 @@ Developed by **Philip Samuel Rajan A Y** · `1MBA J`
 
 <br />
 
-<a href="#top">
-  <img src="https://img.shields.io/badge/Back_to_Top-↑-93C5FD?style=flat-square" alt="Back to Top" />
-</a>
+<a href="#top"><img src="https://img.shields.io/badge/Back_to_Top-↑-93C5FD?style=flat-square" alt="Back to Top" /></a>
 
 </div>

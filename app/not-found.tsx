@@ -10,7 +10,7 @@ export default function NotFound() {
       </p>
       <a
         href="/"
-        className="mt-6 rounded-full border border-white/15 bg-white/[0.06] px-5 py-2.5 text-sm font-medium text-white/80 transition-all hover:bg-white/10 hover:text-white"
+        className="btn-press mt-6 inline-flex h-10 items-center justify-center rounded-full border border-white/15 bg-white/[0.06] px-5 text-sm font-medium text-white/80 transition-all hover:bg-white/10 hover:text-white"
       >
         ← Back to dashboard
       </a>

@@ -77,14 +77,34 @@ export async function POST(req: Request) {
         );
       }
 
-      const { data: candidates } = await supabase
-        .from("profiles")
-        .select("id, name, reg_no, recovery_pin_hash")
-        .not("recovery_pin_hash", "is", null)
-        .ilike("reg_no", escapeLikeExact(regNo))
-        .limit(20);
+      let candidates: {
+        id: string;
+        name: string | null;
+        reg_no: string | null;
+        recovery_pin_hash: string | null;
+      }[] = [];
 
-      const exactRows = (candidates ?? []).filter(
+      const { data: rpcCandidates, error: rpcErr } = await supabase.rpc(
+        "find_recovery_pin_candidates",
+        { p_reg_no: regNo }
+      );
+      if (
+        !rpcErr &&
+        Array.isArray(rpcCandidates) &&
+        (rpcCandidates.length === 0 || "recovery_pin_hash" in rpcCandidates[0])
+      ) {
+        candidates = rpcCandidates;
+      } else {
+        const { data: fallbackCandidates } = await supabase
+          .from("profiles")
+          .select("id, name, reg_no, recovery_pin_hash")
+          .not("recovery_pin_hash", "is", null)
+          .ilike("reg_no", escapeLikeExact(regNo))
+          .limit(20);
+        candidates = fallbackCandidates ?? [];
+      }
+
+      const exactRows = candidates.filter(
         (p) => p.reg_no?.trim().toLowerCase() === regNo.toLowerCase() && Boolean(p.recovery_pin_hash)
       );
 

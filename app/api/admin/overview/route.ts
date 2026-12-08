@@ -1,5 +1,7 @@
 import { NextResponse } from "next/server";
 import { requireAdmin } from "@/lib/server/adminAuth";
+import { checkMemoryRateLimit } from "@/lib/server/rateLimit";
+import { getCachedSubjects } from "@/lib/server/subjectsCache";
 import { getSupabaseAdmin } from "@/lib/server/supabaseAdmin";
 
 export const dynamic = "force-dynamic";
@@ -36,6 +38,20 @@ export async function GET(req: Request) {
       );
     }
 
+    const burstRl = checkMemoryRateLimit(`admin_overview:${admin.username}`, 60, 60);
+    if (!burstRl.allowed) {
+      return NextResponse.json(
+        { error: "Too many admin overview requests. Please wait briefly." },
+        {
+          status: 429,
+          headers: {
+            "Retry-After": String(burstRl.retryAfterSeconds),
+            "Cache-Control": "no-store",
+          },
+        }
+      );
+    }
+
     const supabase = getSupabaseAdmin();
 
     const [
@@ -46,10 +62,7 @@ export async function GET(req: Request) {
       devices,
       { data: events, error: eventsErr },
     ] = await Promise.all([
-      supabase
-        .from("subjects")
-        .select("code, short_name, full_name, sort_order, trimester")
-        .order("sort_order"),
+      getCachedSubjects(),
       fetchAllPaginated<any>((from, to) =>
         supabase
           .from("profiles")

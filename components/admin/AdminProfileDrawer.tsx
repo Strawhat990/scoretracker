@@ -430,7 +430,7 @@ export default function AdminProfileDrawer({
             type="button"
             aria-label="Close"
             onClick={requestClose}
-            className="-mr-1.5 rounded-full p-2 text-white/55 hover:bg-white/10 hover:text-white"
+            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-white/55 transition-colors hover:bg-white/10 hover:text-white"
           >
             <svg className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
               <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
@@ -445,14 +445,14 @@ export default function AdminProfileDrawer({
               <button
                 type="button"
                 onClick={() => setConfirmDiscard(false)}
-                className="rounded-lg border border-white/20 px-2.5 py-1 font-mono text-[11px] text-white hover:bg-white/10"
+                className="inline-flex h-7 items-center justify-center rounded-lg border border-white/20 px-2.5 font-mono text-[11px] text-white hover:bg-white/10"
               >
                 Keep editing
               </button>
               <button
                 type="button"
                 onClick={onClose}
-                className="rounded-lg bg-rose-500/30 px-2.5 py-1 font-mono text-[11px] font-semibold text-rose-100 hover:bg-rose-500/45"
+                className="inline-flex h-7 items-center justify-center rounded-lg bg-rose-500/30 px-2.5 font-mono text-[11px] font-semibold text-rose-100 hover:bg-rose-500/45"
               >
                 Discard &amp; Close
               </button>
@@ -509,7 +509,7 @@ export default function AdminProfileDrawer({
                 <button
                   type="submit"
                   disabled={profileSaving}
-                  className="rounded-lg bg-sky-400 px-3.5 py-1.5 text-xs font-semibold text-[#0a0e1a] hover:opacity-90 disabled:opacity-40"
+                  className="inline-flex h-8 items-center justify-center rounded-lg bg-sky-400 px-3.5 font-mono text-[11px] font-semibold text-[#0a0e1a] hover:opacity-90 disabled:opacity-40"
                 >
                   {profileSaving ? "Saving…" : "Save Profile"}
                 </button>
@@ -518,7 +518,7 @@ export default function AdminProfileDrawer({
                     type="button"
                     disabled={profileSaving}
                     onClick={() => patchProfile({ clearRecoveryPin: true }, "Recovery PIN cleared")}
-                    className="rounded-lg border border-amber-400/25 bg-amber-500/10 px-3 py-1.5 font-mono text-[11px] text-amber-300 hover:bg-amber-500/20"
+                    className="inline-flex h-8 items-center justify-center rounded-lg border border-amber-400/25 bg-amber-500/10 px-3 font-mono text-[11px] text-amber-300 hover:bg-amber-500/20"
                   >
                     Clear PIN
                   </button>
@@ -528,7 +528,7 @@ export default function AdminProfileDrawer({
                     type="button"
                     disabled={profileSaving}
                     onClick={() => patchProfile({ clearRecoveryKey: true }, "Backup key revoked")}
-                    className="rounded-lg border border-amber-400/25 bg-amber-500/10 px-3 py-1.5 font-mono text-[11px] text-amber-300 hover:bg-amber-500/20"
+                    className="inline-flex h-8 items-center justify-center rounded-lg border border-amber-400/25 bg-amber-500/10 px-3 font-mono text-[11px] text-amber-300 hover:bg-amber-500/20"
                   >
                     Revoke Recovery Key
                   </button>
@@ -537,7 +537,7 @@ export default function AdminProfileDrawer({
                   type="button"
                   disabled={syncLoading}
                   onClick={handleGenerateSyncCode}
-                  className="ml-auto rounded-lg border border-white/15 bg-white/5 px-3 py-1.5 font-mono text-[11px] text-white/80 hover:bg-white/10"
+                  className="inline-flex h-8 items-center justify-center rounded-lg border border-white/15 bg-white/5 px-3 font-mono text-[11px] text-white/80 hover:bg-white/10 sm:ml-auto"
                 >
                   {syncLoading ? "Generating…" : "Generate 6-Digit Sync Code"}
                 </button>
@@ -576,7 +576,7 @@ export default function AdminProfileDrawer({
                     type="button"
                     disabled={savingAll}
                     onClick={handleSaveAllDirtyMarks}
-                    className="rounded-lg border border-emerald-400/35 bg-emerald-500/15 px-2.5 py-1 font-mono text-[10px] font-semibold text-emerald-200 hover:bg-emerald-500/25 disabled:opacity-50"
+                    className="inline-flex h-7 items-center justify-center rounded-lg border border-emerald-400/35 bg-emerald-500/15 px-2.5 font-mono text-[10px] font-semibold text-emerald-200 hover:bg-emerald-500/25 disabled:opacity-50"
                   >
                     {savingAll
                       ? "Saving all…"
@@ -590,7 +590,7 @@ export default function AdminProfileDrawer({
                     key={t}
                     type="button"
                     onClick={() => setTrimesterTab(t)}
-                    className={`rounded-md px-2.5 py-1 font-mono text-[11px] font-semibold transition-colors ${
+                    className={`inline-flex h-7 items-center justify-center rounded-md px-2.5 font-mono text-[11px] font-semibold transition-colors ${
                       trimesterTab === t ? "bg-white/15 text-white" : "text-white/45 hover:text-white/75"
                     }`}
                   >
@@ -640,7 +640,7 @@ export default function AdminProfileDrawer({
                           type="button"
                           disabled={savingSubject === s.code}
                           onClick={() => handleSaveSubject(s.code)}
-                          className="rounded-lg border border-sky-400/30 bg-sky-500/15 px-2.5 py-1 font-mono text-[11px] font-semibold text-sky-200 hover:bg-sky-500/25 disabled:opacity-40"
+                          className="inline-flex h-7 items-center justify-center rounded-lg border border-sky-400/30 bg-sky-500/15 px-2.5 font-mono text-[11px] font-semibold text-sky-200 hover:bg-sky-500/25 disabled:opacity-40"
                         >
                           {savingSubject === s.code ? "…" : "Save"}
                         </button>
@@ -720,14 +720,14 @@ export default function AdminProfileDrawer({
                       setDirtyExtra((prev) => new Set(prev).add("mentoring"));
                       setConfirmDiscard(false);
                     }}
-                    className="glass-input py-1.5 text-xs"
+                    className="glass-input h-8 py-0 text-xs"
                   />
                 </label>
                 <button
                   type="button"
                   disabled={savingExtra === "mentoring"}
                   onClick={() => handleSaveExtra("mentoring", mentoring)}
-                  className="rounded-lg border border-white/15 bg-white/5 px-3 py-1.5 font-mono text-[11px] text-white/80 hover:bg-white/10"
+                  className="inline-flex h-8 shrink-0 items-center justify-center rounded-lg border border-white/15 bg-white/5 px-3 font-mono text-[11px] text-white/80 hover:bg-white/10"
                 >
                   {savingExtra === "mentoring" ? "…" : "Save"}
                 </button>
@@ -747,14 +747,14 @@ export default function AdminProfileDrawer({
                       setDirtyExtra((prev) => new Set(prev).add("aim"));
                       setConfirmDiscard(false);
                     }}
-                    className="glass-input py-1.5 text-xs"
+                    className="glass-input h-8 py-0 text-xs"
                   />
                 </label>
                 <button
                   type="button"
                   disabled={savingExtra === "aim"}
                   onClick={() => handleSaveExtra("aim", aim)}
-                  className="rounded-lg border border-white/15 bg-white/5 px-3 py-1.5 font-mono text-[11px] text-white/80 hover:bg-white/10"
+                  className="inline-flex h-8 shrink-0 items-center justify-center rounded-lg border border-white/15 bg-white/5 px-3 font-mono text-[11px] text-white/80 hover:bg-white/10"
                 >
                   {savingExtra === "aim" ? "…" : "Save"}
                 </button>
@@ -813,7 +813,7 @@ export default function AdminProfileDrawer({
                       type="button"
                       disabled={deviceBusy === d.device_id}
                       onClick={() => handleToggleDevice(d)}
-                      className={`rounded-lg border px-2.5 py-1 font-mono text-[11px] ${
+                      className={`inline-flex h-7 items-center justify-center rounded-lg border px-2.5 font-mono text-[11px] ${
                         d.revoked_at
                           ? "border-emerald-400/30 bg-emerald-500/10 text-emerald-300 hover:bg-emerald-500/20"
                           : "border-rose-400/30 bg-rose-500/10 text-rose-300 hover:bg-rose-500/20"
@@ -840,20 +840,20 @@ export default function AdminProfileDrawer({
               Permanently deletes this profile, all marks, and all linked devices. Type{" "}
               <code className="font-mono text-rose-300">DELETE</code> to confirm.
             </p>
-            <div className="flex flex-wrap gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <input
                 type="text"
                 value={deleteConfirm}
                 onChange={(e) => setDeleteConfirm(e.target.value)}
                 placeholder="Type DELETE"
-                className="glass-input max-w-[160px] px-3 py-1.5 text-left text-xs"
+                className="glass-input h-8 max-w-[160px] px-3 py-0 text-left text-xs"
                 style={{ textAlign: "left" }}
               />
               <button
                 type="button"
                 disabled={deleteConfirm !== "DELETE" || deleting}
                 onClick={handleDeleteProfile}
-                className="rounded-lg border border-rose-400/35 bg-rose-500/20 px-3.5 py-1.5 font-mono text-xs font-semibold text-rose-200 hover:bg-rose-500/30 disabled:cursor-not-allowed disabled:opacity-40"
+                className="inline-flex h-8 items-center justify-center rounded-lg border border-rose-400/35 bg-rose-500/20 px-3.5 font-mono text-xs font-semibold text-rose-200 hover:bg-rose-500/30 disabled:cursor-not-allowed disabled:opacity-40"
               >
                 {deleting ? "Deleting…" : "Delete Profile"}
               </button>

@@ -50,3 +50,57 @@ export async function checkRateLimit(
       : { allowed: true, remaining: 1, retryAfterSeconds: 0 };
   }
 }
+
+const MEMORY_LIMIT_MAX_KEYS = 2000;
+const memoryBuckets = new Map<string, { count: number; resetAt: number }>();
+
+/**
+ * Zero-DB-overhead fixed-window limiter for high-frequency reads and invalid header-auth probes.
+ */
+export function checkMemoryRateLimit(
+  key: string,
+  max: number,
+  windowSeconds: number
+): RateLimitResult {
+  const now = Date.now();
+  if (memoryBuckets.size >= MEMORY_LIMIT_MAX_KEYS) {
+    for (const [k, v] of memoryBuckets.entries()) {
+      if (v.resetAt <= now) memoryBuckets.delete(k);
+      if (memoryBuckets.size < MEMORY_LIMIT_MAX_KEYS / 2) break;
+    }
+    if (memoryBuckets.size >= MEMORY_LIMIT_MAX_KEYS) {
+      memoryBuckets.clear();
+    }
+  }
+
+  const existing = memoryBuckets.get(key);
+  if (!existing || existing.resetAt <= now) {
+    memoryBuckets.set(key, { count: 1, resetAt: now + windowSeconds * 1000 });
+    return { allowed: true, remaining: Math.max(0, max - 1), retryAfterSeconds: 0 };
+  }
+
+  existing.count += 1;
+  if (existing.count > max) {
+    const retryAfterSeconds = Math.max(1, Math.ceil((existing.resetAt - now) / 1000));
+    return { allowed: false, remaining: 0, retryAfterSeconds };
+  }
+  return {
+    allowed: true,
+    remaining: Math.max(0, max - existing.count),
+    retryAfterSeconds: 0,
+  };
+}
+
+export function isMemoryRateLimited(key: string, max: number): boolean {
+  const existing = memoryBuckets.get(key);
+  if (!existing) return false;
+  if (existing.resetAt <= Date.now()) {
+    memoryBuckets.delete(key);
+    return false;
+  }
+  return existing.count >= max;
+}
+
+export function clearMemoryRateLimits(): void {
+  memoryBuckets.clear();
+}

@@ -13,10 +13,15 @@ export default function Error({
       <h1 className="mt-4 font-serif text-xl font-bold text-white">
         Something went wrong
       </h1>
-      <p className="mt-2 max-w-sm text-sm text-white/50">{error.message}</p>
+      <p className="mt-2 max-w-sm text-sm text-white/50">
+        {process.env.NODE_ENV === "production"
+          ? "An unexpected error occurred. Please try again."
+          : error.message}
+      </p>
       <button
+        type="button"
         onClick={reset}
-        className="mt-6 rounded-full border border-white/15 bg-white/[0.06] px-5 py-2.5 text-sm font-medium text-white/80 transition-all hover:bg-white/10 hover:text-white"
+        className="btn-press mt-6 inline-flex h-10 items-center justify-center rounded-full border border-white/15 bg-white/[0.06] px-5 text-sm font-medium text-white/80 transition-all hover:bg-white/10 hover:text-white"
       >
         Try again
       </button>

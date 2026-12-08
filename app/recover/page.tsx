@@ -137,7 +137,7 @@ export default function RecoverPage() {
               <button
                 type="button"
                 onClick={() => { setMode("pin"); setError(null); }}
-                className={`flex-1 rounded-lg px-2 py-2 text-xs font-medium transition-colors sm:text-sm ${
+                className={`inline-flex min-h-[36px] flex-1 items-center justify-center rounded-lg px-2 py-2 text-xs font-medium transition-colors sm:text-sm ${
                   mode === "pin" ? "bg-white/15 text-white" : "text-white/50 hover:text-white/80"
                 }`}
               >
@@ -146,7 +146,7 @@ export default function RecoverPage() {
               <button
                 type="button"
                 onClick={() => { setMode("key"); setError(null); }}
-                className={`flex-1 rounded-lg px-2 py-2 text-xs font-medium transition-colors sm:text-sm ${
+                className={`inline-flex min-h-[36px] flex-1 items-center justify-center rounded-lg px-2 py-2 text-xs font-medium transition-colors sm:text-sm ${
                   mode === "key" ? "bg-white/15 text-white" : "text-white/50 hover:text-white/80"
                 }`}
               >
@@ -212,7 +212,7 @@ export default function RecoverPage() {
                     ? recoveryKey.trim().length < 10
                     : !regNo.trim() || !/^\d{4,6}$/.test(pin))
                 }
-                className="mt-2 rounded-full bg-emerald-500/20 border border-emerald-400/30 px-5 py-2.5 text-sm font-semibold text-emerald-300 transition-all hover:bg-emerald-500/30 hover:text-emerald-200 disabled:opacity-40 disabled:cursor-not-allowed"
+                className="btn-press mt-2 inline-flex h-10 w-full items-center justify-center rounded-full border border-emerald-400/30 bg-emerald-500/20 px-5 text-sm font-semibold text-emerald-300 transition-all hover:bg-emerald-500/30 hover:text-emerald-200 disabled:cursor-not-allowed disabled:opacity-40"
               >
                 {loading ? "Verifying…" : "Restore my data"}
               </button>
@@ -238,8 +238,9 @@ export default function RecoverPage() {
               </p>
             </div>
             <button
+              type="button"
               onClick={() => router.push("/")}
-              className="rounded-full bg-sky-500/20 border border-sky-400/30 px-6 py-2.5 text-sm font-semibold text-sky-300 transition-all hover:bg-sky-500/30 hover:text-sky-200"
+              className="btn-press inline-flex h-10 items-center justify-center rounded-full border border-sky-400/30 bg-sky-500/20 px-6 text-sm font-semibold text-sky-300 transition-all hover:bg-sky-500/30 hover:text-sky-200"
             >
               Go to Grade Tracker →
             </button>

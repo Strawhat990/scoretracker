@@ -182,7 +182,7 @@ export default function ProfileModal({
             type="button"
             aria-label="Close"
             onClick={onClose}
-            className="-mr-1.5 rounded-full p-2 text-white/55 hover:bg-white/10 hover:text-white"
+            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-white/55 transition-colors hover:bg-white/10 hover:text-white"
           >
             <svg className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
               <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
@@ -200,7 +200,7 @@ export default function ProfileModal({
             <button
               type="button"
               onClick={discardDraft}
-              className="font-mono text-[10px] underline hover:text-white"
+              className="inline-flex shrink-0 items-center rounded px-1.5 py-0.5 font-mono text-[10px] underline hover:text-white"
             >
               Discard
             </button>
@@ -261,7 +261,7 @@ export default function ProfileModal({
             <button
               type="button"
               onClick={onClose}
-              className="flex-1 rounded-[10px] py-2.5 text-sm font-medium text-white/70 hover:bg-white/5"
+              className="btn-press inline-flex h-10 flex-1 items-center justify-center rounded-[10px] border border-white/12 bg-white/[0.04] text-sm font-medium text-white/75 transition-colors hover:bg-white/[0.08] hover:text-white"
             >
               Cancel
             </button>
@@ -273,7 +273,7 @@ export default function ProfileModal({
                 !hasPayload ||
                 !pinValid
               }
-              className="flex-1 rounded-[10px] py-2.5 text-sm font-medium transition-opacity hover:opacity-90 disabled:opacity-40"
+              className="btn-press inline-flex h-10 flex-1 items-center justify-center rounded-[10px] text-sm font-medium transition-opacity hover:opacity-90 disabled:opacity-40"
               style={{ background: ACCENT, color: "#0A0E1A", boxShadow: `0 0 16px ${GLOW}` }}
             >
               {status === "loading" ? "Saving…" : status === "success" ? "Saved ✓" : "Save"}

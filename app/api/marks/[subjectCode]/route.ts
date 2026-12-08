@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { authenticateDevice } from "@/lib/server/auth";
-import { buildMergedMarksRow } from "@/lib/server/marksHelpers";
+import { saveMarksPatch } from "@/lib/server/marksHelpers";
 import { verifySameOrigin } from "@/lib/server/origin";
 import { checkRateLimit } from "@/lib/server/rateLimit";
 import { isValidSubjectCode } from "@/lib/server/subjectsCache";
@@ -77,11 +77,14 @@ export async function PUT(
     }
 
     const now = new Date().toISOString();
-    const merged = buildMergedMarksRow(auth.profileId, subjectCode, patch, existing, now);
-
-    const { error: upsertErr } = await supabase
-      .from("marks")
-      .upsert(merged, { onConflict: "profile_id,subject_code" });
+    const { error: upsertErr } = await saveMarksPatch(
+      supabase,
+      auth.profileId,
+      subjectCode,
+      patch,
+      existing,
+      now
+    );
     if (upsertErr) {
       console.error("Marks upsert error:", upsertErr.message);
       return NextResponse.json({ error: "Failed to save marks" }, { status: 500 });

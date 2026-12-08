@@ -1,13 +1,15 @@
 "use client";
 
+import dynamic from "next/dynamic";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { computeGrade, hasEnteredMarks } from "@/lib/grading";
 import { formatUserError } from "@/lib/device";
 import { getSubjectColor } from "@/lib/subjectColors";
 import { Marks } from "@/types";
-import AdminProfileDrawer from "./AdminProfileDrawer";
 import { AdminDevice, AdminOverviewData, AdminProfile } from "./types";
+
+const AdminProfileDrawer = dynamic(() => import("./AdminProfileDrawer"), { ssr: false });
 
 interface AdminDashboardProps {
   username: string;
@@ -438,8 +440,9 @@ export default function AdminDashboard({ username }: AdminDashboardProps) {
       <main className="mx-auto flex min-h-screen max-w-md flex-col items-center justify-center px-4 text-center">
         <p className="font-mono text-sm text-rose-400">{error ?? "Unable to load admin data"}</p>
         <button
+          type="button"
           onClick={loadOverview}
-          className="mt-4 rounded-full border border-white/15 bg-white/5 px-5 py-2 text-sm text-white/80 hover:bg-white/10"
+          className="mt-4 inline-flex h-9 items-center justify-center rounded-full border border-white/15 bg-white/5 px-5 text-sm text-white/80 hover:bg-white/10"
         >
           Retry
         </button>
@@ -464,7 +467,7 @@ export default function AdminDashboard({ username }: AdminDashboardProps) {
             type="button"
             disabled={refreshing}
             onClick={loadOverview}
-            className="rounded-xl border border-white/15 bg-white/5 px-3 py-2 font-mono text-xs text-white/80 hover:bg-white/10 disabled:opacity-50"
+            className="inline-flex h-8 items-center justify-center rounded-xl border border-white/15 bg-white/5 px-3 font-mono text-xs text-white/80 transition-colors hover:bg-white/10 disabled:opacity-50"
           >
             {refreshing ? "Refreshing…" : "Refresh"}
           </button>
@@ -472,13 +475,13 @@ export default function AdminDashboard({ username }: AdminDashboardProps) {
             type="button"
             disabled={filteredProfiles.length === 0}
             onClick={handleExportCsv}
-            className="rounded-xl border border-emerald-400/30 bg-emerald-500/10 px-3 py-2 font-mono text-xs text-emerald-200 hover:bg-emerald-500/20 disabled:cursor-not-allowed disabled:opacity-40"
+            className="inline-flex h-8 items-center justify-center rounded-xl border border-emerald-400/30 bg-emerald-500/10 px-3 font-mono text-xs text-emerald-200 transition-colors hover:bg-emerald-500/20 disabled:cursor-not-allowed disabled:opacity-40"
           >
             Export CSV
           </button>
           <a
             href="/"
-            className="rounded-xl border border-white/15 bg-white/5 px-3 py-2 font-mono text-xs text-white/80 hover:bg-white/10"
+            className="inline-flex h-8 items-center justify-center rounded-xl border border-white/15 bg-white/5 px-3 font-mono text-xs text-white/80 transition-colors hover:bg-white/10"
           >
             Student View
           </a>
@@ -486,7 +489,7 @@ export default function AdminDashboard({ username }: AdminDashboardProps) {
             type="button"
             disabled={loggingOut}
             onClick={handleLogout}
-            className="rounded-xl border border-rose-400/30 bg-rose-500/10 px-3 py-2 font-mono text-xs text-rose-200 hover:bg-rose-500/20 disabled:opacity-50"
+            className="inline-flex h-8 items-center justify-center rounded-xl border border-rose-400/30 bg-rose-500/10 px-3 font-mono text-xs text-rose-200 transition-colors hover:bg-rose-500/20 disabled:opacity-50"
           >
             {loggingOut ? "Signing out…" : "Logout"}
           </button>
@@ -554,7 +557,7 @@ export default function AdminDashboard({ username }: AdminDashboardProps) {
               type="button"
               key={t.key}
               onClick={() => setTab(t.key)}
-              className={`rounded-lg px-3 py-1.5 font-mono text-xs font-semibold transition-colors sm:px-3.5 ${
+              className={`inline-flex h-8 items-center justify-center rounded-lg px-3 font-mono text-xs font-semibold transition-colors sm:px-3.5 ${
                 tab === t.key ? "bg-white/15 text-white" : "text-white/50 hover:text-white/80"
               }`}
             >
@@ -566,9 +569,10 @@ export default function AdminDashboard({ username }: AdminDashboardProps) {
         <div className="flex items-center gap-2">
           {(availableTrimesters.length ? availableTrimesters : [1, 2]).map((t) => (
             <button
+              type="button"
               key={t}
               onClick={() => setTrimester(t)}
-              className={`rounded-full border px-3 py-1 font-mono text-xs font-semibold ${
+              className={`inline-flex h-8 items-center justify-center rounded-full border px-3 font-mono text-xs font-semibold transition-colors ${
                 trimester === t
                   ? "border-sky-400/50 bg-sky-500/20 text-sky-200"
                   : "border-white/10 bg-white/[0.04] text-white/50 hover:text-white/80"
@@ -589,13 +593,13 @@ export default function AdminDashboard({ username }: AdminDashboardProps) {
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder="Search name, reg no, profile ID, or device ID…"
-              className="glass-input flex-1 min-w-[240px] px-4 py-2 text-left text-sm"
+              className="glass-input h-10 flex-1 min-w-[240px] px-4 py-0 text-left text-sm"
               style={{ textAlign: "left" }}
             />
             <select
               value={sortBy}
               onChange={(e) => setSortBy(e.target.value as SortKey)}
-              className="rounded-xl border border-white/15 bg-[#0f1628] px-3 py-2 font-mono text-xs text-white/85"
+              className="h-10 rounded-xl border border-white/15 bg-[#0f1628] px-3 font-mono text-xs text-white/85"
             >
               <option value="avg_desc">Sort: Average ↓</option>
               <option value="updated_desc">Sort: Last Active ↓</option>
@@ -615,9 +619,10 @@ export default function AdminDashboard({ username }: AdminDashboardProps) {
               ] as { key: FilterKey; label: string }[]
             ).map((f) => (
               <button
+                type="button"
                 key={f.key}
                 onClick={() => setFilter(f.key)}
-                className={`rounded-full border px-3 py-1 font-mono text-[11px] ${
+                className={`inline-flex h-7 items-center justify-center rounded-full border px-3 font-mono text-[11px] transition-colors ${
                   filter === f.key
                     ? "border-sky-400/50 bg-sky-500/20 text-sky-200"
                     : "border-white/10 bg-white/[0.03] text-white/50 hover:text-white/80"
@@ -703,8 +708,9 @@ export default function AdminDashboard({ username }: AdminDashboardProps) {
                       </td>
                       <td className="px-4 py-3 text-right">
                         <button
+                          type="button"
                           onClick={() => setSelectedProfileId(item.profile.id)}
-                          className="rounded-lg border border-sky-400/30 bg-sky-500/15 px-3 py-1 font-mono text-[11px] font-semibold text-sky-200 hover:bg-sky-500/25"
+                          className="inline-flex h-7 items-center justify-center rounded-lg border border-sky-400/30 bg-sky-500/15 px-3 font-mono text-[11px] font-semibold text-sky-200 hover:bg-sky-500/25"
                         >
                           Manage
                         </button>

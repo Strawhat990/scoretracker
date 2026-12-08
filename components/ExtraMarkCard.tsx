@@ -1,19 +1,21 @@
 "use client";
 
-import { CSSProperties } from "react";
+import { CSSProperties, memo } from "react";
 import MarkInput from "./MarkInput";
 
 interface ExtraMarkCardProps {
+  extraKey?: string;
   label: string;
   shortLabel: string;
   maxMarks: number;
   value: number | null;
   accent: string;
   glow: string;
-  onChange: (value: number | null) => void;
+  onChange: (value: number | null, extraKey?: string) => void;
 }
 
-export default function ExtraMarkCard({
+function ExtraMarkCard({
+  extraKey,
   label,
   shortLabel,
   maxMarks,
@@ -65,7 +67,7 @@ export default function ExtraMarkCard({
             value={value}
             max={maxMarks}
             step={0.5}
-            onChange={onChange}
+            onChange={(val) => onChange(val, extraKey)}
           />
           <span className="font-mono text-xs text-white/45 sm:text-sm">/{maxMarks}</span>
         </div>
@@ -73,3 +75,5 @@ export default function ExtraMarkCard({
     </div>
   );
 }
+
+export default memo(ExtraMarkCard);

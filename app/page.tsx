@@ -548,7 +548,8 @@ export default function DashboardPage() {
     setAnalyticsOpen(false);
   }
 
-  function toggleSubjectOpen(code: string) {
+  const toggleSubjectOpen = useCallback((code?: string) => {
+    if (!code) return;
     setOpenSubjects((prev) => {
       const next = prev.includes(code)
         ? prev.filter((c) => c !== code)
@@ -556,7 +557,7 @@ export default function DashboardPage() {
       writeJsonStorage(OPEN_SUBJECTS_KEY, next);
       return next;
     });
-  }
+  }, []);
 
   useEffect(() => {
     // Load any un-synced local drafts first so hydration & edits never lose work
@@ -698,6 +699,37 @@ export default function DashboardPage() {
     [handleBatchChange]
   );
 
+  const handleExtraChange = useCallback(
+    (val: number | null, key?: string) => {
+      if (!key) return;
+      const extraKey = key as ExtraKey;
+      setExtraMarks((prev) => ({ ...prev, [extraKey]: val }));
+      const effectiveProfileId =
+        profileId ??
+        (typeof window !== "undefined" ? localStorage.getItem(PROFILE_ID_KEY) : null);
+      if (!effectiveProfileId) return;
+      pendingExtraRef.current = {
+        ...pendingExtraRef.current,
+        [extraKey]: val,
+      };
+      writeJsonStorage(PENDING_EXTRA_KEY, pendingExtraRef.current);
+
+      const timerKey = `extra_${extraKey}`;
+      clearTimeout(saveTimers.current[timerKey]);
+      if (typeof navigator !== "undefined" && navigator.onLine === false) {
+        setIsOffline(true);
+        failedKeysRef.current[timerKey] = "offline";
+        recomputeSaveState();
+        return;
+      }
+      setSaveState("saving");
+      saveTimers.current[timerKey] = setTimeout(() => {
+        void flushExtra(extraKey);
+      }, 400);
+    },
+    [profileId, flushExtra, recomputeSaveState]
+  );
+
   const availableTrimesters = useMemo(
     () => [...new Set(allSubjects.map((s) => s.trimester))].sort(),
     [allSubjects]
@@ -720,10 +752,25 @@ export default function DashboardPage() {
 
   if (loading) {
     return (
-      <div className="mx-auto min-h-screen max-w-2xl px-4 pb-16 pt-8 sm:px-6 lg:max-w-6xl lg:px-8">
-        <div className="mb-6 flex flex-col gap-5 sm:flex-row sm:items-start sm:justify-between">
-          <div className="skeleton h-12 w-64 rounded-xl"></div>
-          <div className="skeleton h-10 w-24 rounded-full"></div>
+      <main
+        aria-busy="true"
+        className="mx-auto min-h-screen max-w-2xl px-4 pb-16 pt-8 sm:px-6 lg:max-w-6xl lg:px-8"
+      >
+        <div className="sr-only">
+          <h1>MBA Grade Tracker</h1>
+          <p>
+            Track your MBA marks across CIAs, class participation, and end semester exams with live grade calculation and subject-wise analytics.
+          </p>
+        </div>
+        <div className="mb-6 space-y-3">
+          <div className="skeleton h-10 w-64 rounded-xl"></div>
+          <div className="flex items-center justify-between gap-2.5">
+            <div className="skeleton h-9 w-28 rounded-[10px]"></div>
+            <div className="flex gap-2">
+              <div className="skeleton h-9 w-24 rounded-[10px]"></div>
+              <div className="skeleton h-9 w-28 rounded-[10px]"></div>
+            </div>
+          </div>
         </div>
         <div className="mb-8 skeleton h-32 w-full rounded-2xl"></div>
         <div className="flex flex-col gap-5">
@@ -731,7 +778,7 @@ export default function DashboardPage() {
             <div key={i} className="skeleton h-48 w-full rounded-2xl"></div>
           ))}
         </div>
-      </div>
+      </main>
     );
   }
 
@@ -752,13 +799,13 @@ export default function DashboardPage() {
               setLoadError(null);
               void syncFromServer();
             }}
-            className="rounded-full border border-white/15 bg-white/[0.06] px-5 py-2 text-sm text-white/80 hover:bg-white/10"
+            className="btn-press inline-flex h-9 items-center justify-center rounded-full border border-white/15 bg-white/[0.06] px-4 text-xs font-medium text-white/85 transition-colors hover:bg-white/10"
           >
             Retry
           </button>
           <a
             href="/recover"
-            className="rounded-full border border-sky-400/30 bg-sky-500/15 px-5 py-2 text-sm text-sky-300 hover:bg-sky-500/25"
+            className="btn-press inline-flex h-9 items-center justify-center rounded-full border border-sky-400/30 bg-sky-500/15 px-4 text-xs font-medium text-sky-300 transition-colors hover:bg-sky-500/25"
           >
             Recover Account
           </a>
@@ -766,7 +813,7 @@ export default function DashboardPage() {
             <button
               type="button"
               onClick={() => setResetConfirm(true)}
-              className="rounded-full border border-white/10 bg-white/[0.03] px-4 py-2 text-xs text-white/55 hover:bg-white/10 hover:text-white/80"
+              className="btn-press inline-flex h-9 items-center justify-center rounded-full border border-white/10 bg-white/[0.03] px-4 text-xs text-white/60 transition-colors hover:bg-white/10 hover:text-white/85"
             >
               Reset Browser Session
             </button>
@@ -774,14 +821,14 @@ export default function DashboardPage() {
         </div>
         {resetConfirm && (
           <div className="mt-4 rounded-xl border border-rose-400/25 bg-rose-500/10 p-3 text-xs text-rose-200">
-            <p className="mb-2">
+            <p className="mb-2.5">
               This unlinks this browser and discards any unsynced local marks. Continue?
             </p>
-            <div className="flex justify-center gap-2">
+            <div className="flex flex-wrap justify-center gap-2">
               <button
                 type="button"
                 onClick={() => setResetConfirm(false)}
-                className="rounded-full border border-white/15 px-3 py-1 text-white/75 hover:bg-white/10"
+                className="inline-flex h-8 items-center justify-center rounded-full border border-white/15 px-3.5 text-xs text-white/75 hover:bg-white/10"
               >
                 Cancel
               </button>
@@ -791,7 +838,7 @@ export default function DashboardPage() {
                   clearLocalSession();
                   window.location.reload();
                 }}
-                className="rounded-full bg-rose-500/30 px-3 py-1 font-semibold text-rose-100 hover:bg-rose-500/45"
+                className="inline-flex h-8 items-center justify-center rounded-full bg-rose-500/30 px-3.5 text-xs font-semibold text-rose-100 hover:bg-rose-500/45"
               >
                 Confirm Reset
               </button>
@@ -805,16 +852,20 @@ export default function DashboardPage() {
   return (
     <main className="mx-auto min-h-screen max-w-2xl px-4 pb-16 pt-6 sm:px-6 lg:max-w-6xl lg:px-8">
       {/* Top Author Badge */}
-      <div className="mb-7 flex justify-center lg:justify-start">
+      <div className="mb-6 flex justify-center lg:justify-start">
         <div className="inline-flex max-w-full flex-wrap items-center justify-center gap-x-2 gap-y-1 rounded-2xl border border-white/15 bg-white/[0.05] px-3.5 py-1.5 shadow-lg backdrop-blur-md transition-all hover:border-white/25 hover:bg-white/[0.08] sm:rounded-full sm:px-4">
-          <span className="flex h-2 w-2 relative">
-            <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
-            <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-400"></span>
+          <span className="inline-flex items-center gap-2">
+            <span className="relative flex h-2 w-2 shrink-0">
+              <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
+              <span className="relative inline-flex h-2 w-2 rounded-full bg-emerald-400"></span>
+            </span>
+            <span className="text-[11px] font-medium uppercase tracking-wider text-white/50">Developed by</span>
+            <span className="font-mono text-xs font-bold tracking-tight text-white">Philip Samuel Rajan A Y</span>
           </span>
-          <span className="text-[11px] font-medium uppercase tracking-wider text-white/50">Developed by</span>
-          <span className="font-mono text-xs font-bold text-white tracking-tight">Philip Samuel Rajan A Y</span>
-          <span className="rounded-full bg-white/10 px-2 py-0.5 font-mono text-[10px] font-semibold text-sky-300">1MBA J</span>
-          <span className="text-[10px] text-white/40">&copy; {new Date().getFullYear()}</span>
+          <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
+            <span className="rounded-full bg-white/10 px-2 py-0.5 font-mono text-[10px] font-semibold text-sky-300">1MBA J</span>
+            <span className="text-[10px] text-white/40">&copy; {new Date().getFullYear()}</span>
+          </span>
         </div>
       </div>
 
@@ -824,28 +875,28 @@ export default function DashboardPage() {
         {/* ── LEFT COLUMN: header + cards ── */}
         <div className="min-w-0">
       {/* Header */}
-      <header className="relative z-30 mb-6 flex flex-col gap-5 sm:flex-row sm:items-start sm:justify-between">
-        <div className="min-w-0 flex-1">
-          <p className="mb-1 font-mono text-xs uppercase tracking-widest text-white/40">
-            MBA · Trimester {trimester}
-          </p>
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-            <h1
-              className="whitespace-nowrap font-serif text-[26px] font-bold leading-tight text-white sm:text-3xl"
-              style={{ textShadow: "0 0 30px rgba(147,197,253,0.25)" }}
-            >
-              Grade Tracker
-            </h1>
-            <button
-              type="button"
-              onClick={() => setProfileModalOpen(true)}
-              title={
-                profileName || profileRegNo
-                  ? `${profileName ?? ""}${profileRegNo ? ` (${profileRegNo})` : ""}`.trim()
-                  : "Add your details"
-              }
-              className="max-w-full truncate rounded-full border border-white/10 bg-white/5 px-2.5 py-1 font-mono text-[10px] uppercase tracking-wide text-white/60 transition-colors hover:bg-white/10 hover:text-white sm:max-w-[260px]"
-            >
+      <header className="relative z-30 mb-6">
+        <p className="mb-1.5 font-mono text-xs uppercase tracking-widest text-white/40">
+          MBA · Trimester {trimester}
+        </p>
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+          <h1
+            className="whitespace-nowrap font-serif text-[26px] font-bold leading-none text-white sm:text-3xl"
+            style={{ textShadow: "0 0 30px rgba(147,197,253,0.25)" }}
+          >
+            Grade Tracker
+          </h1>
+          <button
+            type="button"
+            onClick={() => setProfileModalOpen(true)}
+            title={
+              profileName || profileRegNo
+                ? `${profileName ?? ""}${profileRegNo ? ` (${profileRegNo})` : ""}`.trim()
+                : "Add your details"
+            }
+            className="btn-press inline-flex h-7 max-w-full items-center rounded-full border border-white/15 bg-white/[0.05] px-3 font-mono text-[10px] uppercase tracking-wide text-white/70 transition-colors hover:border-white/25 hover:bg-white/10 hover:text-white sm:max-w-[260px]"
+          >
+            <span className="truncate">
               {profileName || profileRegNo ? (
                 <>
                   {profileName} {profileRegNo && `(${profileRegNo})`}
@@ -853,89 +904,89 @@ export default function DashboardPage() {
               ) : (
                 "+ Add Details"
               )}
+            </span>
+          </button>
+        </div>
+
+        <p className="mt-2.5 text-sm text-white/50">
+          Average across {subjects.length} subjects:{" "}
+          <span className="font-mono font-semibold text-white">{overall.toFixed(1)}</span>
+          <span className="text-white/40">/100</span>
+        </p>
+
+        {/* Action & Trimester Toolbar */}
+        <div className="mt-4 flex flex-wrap items-center justify-between gap-2.5">
+          {/* Trimester switcher */}
+          <div className="relative">
+            <button
+              type="button"
+              aria-haspopup="listbox"
+              aria-expanded={trimesterOpen}
+              onClick={() => setTrimesterOpen((v) => !v)}
+              className="btn-press inline-flex h-9 items-center justify-center gap-1.5 rounded-[10px] border border-white/15 bg-white/[0.06] px-3 font-mono text-[11px] font-semibold uppercase tracking-wide text-white/85 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] backdrop-blur-md transition-all hover:border-white/25 hover:bg-white/[0.1] hover:text-white"
+            >
+              Trimester {trimester}
+              <svg className={`h-3 w-3 shrink-0 transition-transform ${trimesterOpen ? "rotate-180" : ""}`} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5}>
+                <path strokeLinecap="round" strokeLinejoin="round" d="M19 9l-7 7-7-7" />
+              </svg>
             </button>
-          </div>
-          
-          <div className="mt-3 flex items-center">
-            {/* Trimester switcher */}
-            <div className="relative">
-              <button
-                type="button"
-                aria-haspopup="listbox"
-                aria-expanded={trimesterOpen}
-                onClick={() => setTrimesterOpen((v) => !v)}
-                className="flex items-center gap-1.5 rounded-full border border-white/15 bg-white/[0.06] px-3 py-1.5 font-mono text-[11px] font-semibold uppercase tracking-wide text-white/80 transition-all hover:bg-white/10 hover:text-white"
-              >
-                Trimester {trimester}
-                <svg className={`h-3 w-3 transition-transform ${trimesterOpen ? "rotate-180" : ""}`} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5}>
-                  <path strokeLinecap="round" strokeLinejoin="round" d="M19 9l-7 7-7-7" />
-                </svg>
-              </button>
-              {trimesterOpen && (
-                <>
-                  <div className="fixed inset-0 z-30" onClick={() => setTrimesterOpen(false)} />
-                  <div
-                    role="listbox"
-                    aria-label="Select Trimester"
-                    className="absolute left-0 top-full z-40 mt-1.5 min-w-[140px] max-w-[calc(100vw-2rem)] overflow-hidden rounded-xl border border-white/10 bg-[#0d1526]/95 shadow-2xl backdrop-blur-xl"
-                  >
-                    {(availableTrimesters.length > 0 ? availableTrimesters : [1, 2]).map((t) => (
-                      <button
-                        key={t}
-                        type="button"
-                        role="option"
-                        aria-selected={t === trimester}
-                        onClick={() => switchTrimester(t)}
-                        className={`flex w-full items-center gap-2 px-3 py-2.5 text-left font-mono text-[12px] transition-colors ${
-                          t === trimester
-                            ? "bg-white/10 text-white font-bold"
-                            : "text-white/55 hover:bg-white/5 hover:text-white/90"
-                        }`}
-                      >
-                        <span className="w-5 h-5 flex items-center justify-center rounded-full border border-white/20 text-[9px] font-bold" style={t === trimester ? { background: "#93C5FD", borderColor: "#93C5FD", color: "#0a0e1a" } : {}}>{t}</span>
-                        Trimester {t}
-                        {t === trimester && <span className="ml-auto text-[9px] text-white/40">active</span>}
-                      </button>
-                    ))}
-                  </div>
-                </>
-              )}
-            </div>
+            {trimesterOpen && (
+              <>
+                <div className="fixed inset-0 z-30" onClick={() => setTrimesterOpen(false)} />
+                <div
+                  role="listbox"
+                  aria-label="Select Trimester"
+                  className="absolute left-0 top-full z-40 mt-1.5 min-w-[140px] max-w-[calc(100vw-2rem)] overflow-hidden rounded-xl border border-white/10 bg-[#0d1526]/95 shadow-2xl backdrop-blur-xl"
+                >
+                  {(availableTrimesters.length > 0 ? availableTrimesters : [1, 2]).map((t) => (
+                    <button
+                      key={t}
+                      type="button"
+                      role="option"
+                      aria-selected={t === trimester}
+                      onClick={() => switchTrimester(t)}
+                      className={`flex w-full items-center gap-2 px-3 py-2.5 text-left font-mono text-[12px] transition-colors ${
+                        t === trimester
+                          ? "bg-white/10 font-bold text-white"
+                          : "text-white/55 hover:bg-white/5 hover:text-white/90"
+                      }`}
+                    >
+                      <span className="flex h-5 w-5 items-center justify-center rounded-full border border-white/20 text-[9px] font-bold" style={t === trimester ? { background: "#93C5FD", borderColor: "#93C5FD", color: "#0a0e1a" } : {}}>{t}</span>
+                      Trimester {t}
+                      {t === trimester && <span className="ml-auto text-[9px] text-white/40">active</span>}
+                    </button>
+                  ))}
+                </div>
+              </>
+            )}
           </div>
 
-          <p className="mt-3 text-sm text-white/50">
-            Average across {subjects.length} subjects:{" "}
-            <span className="font-mono font-semibold text-white">{overall.toFixed(1)}</span>
-            <span className="text-white/40">/100</span>
-          </p>
-        </div>
-        <div className="flex shrink-0 flex-wrap items-center gap-2 sm:justify-end">
-          <button
-            type="button"
-            onClick={() => setAnalyticsOpen(true)}
-            className="btn-press glass-card flex shrink-0 items-center gap-1.5 rounded-[10px] px-3 py-2 text-xs font-medium text-white/80 hover:text-white"
-            style={{ ["--accent" as any]: "#10B981", ["--glow" as any]: "rgba(16,185,129,0.4)" }}
-          >
-            <svg className="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-              <path strokeLinecap="round" strokeLinejoin="round" d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z" />
-            </svg>
-            Analytics
-          </button>
-          <button
-            type="button"
-            onClick={() => setSyncOpen(true)}
-            className="btn-press glass-card flex shrink-0 items-center gap-1.5 rounded-[10px] px-3 py-2 text-xs font-medium text-white/80 hover:text-white"
-            style={{ ["--accent" as any]: "#93C5FD", ["--glow" as any]: "rgba(147,197,253,0.4)" }}
-          >
-            <svg className="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-              <path
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"
-              />
-            </svg>
-            Sync device
-          </button>
+          <div className="flex shrink-0 flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setAnalyticsOpen(true)}
+              className="btn-press inline-flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-[10px] border border-white/15 bg-white/[0.05] px-3.5 text-xs font-medium text-white/85 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] backdrop-blur-md transition-all hover:border-emerald-400/45 hover:bg-white/[0.09] hover:text-white hover:shadow-[0_0_18px_rgba(16,185,129,0.28)]"
+            >
+              <svg className="h-3.5 w-3.5 shrink-0 text-emerald-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                <path strokeLinecap="round" strokeLinejoin="round" d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z" />
+              </svg>
+              Analytics
+            </button>
+            <button
+              type="button"
+              onClick={() => setSyncOpen(true)}
+              className="btn-press inline-flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-[10px] border border-white/15 bg-white/[0.05] px-3.5 text-xs font-medium text-white/85 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] backdrop-blur-md transition-all hover:border-sky-300/45 hover:bg-white/[0.09] hover:text-white hover:shadow-[0_0_18px_rgba(147,197,253,0.28)]"
+            >
+              <svg className="h-3.5 w-3.5 shrink-0 text-sky-300" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                <path
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"
+                />
+              </svg>
+              Sync device
+            </button>
+          </div>
         </div>
       </header>
 
@@ -969,7 +1020,7 @@ export default function DashboardPage() {
             {saveState === "auth_error" ? (
               <a
                 href="/recover"
-                className="rounded-full border border-sky-400/35 bg-sky-500/20 px-3 py-1.5 font-mono text-[11px] font-semibold text-sky-200 hover:bg-sky-500/30"
+                className="inline-flex h-8 items-center justify-center rounded-full border border-sky-400/35 bg-sky-500/20 px-3 font-mono text-[11px] font-semibold text-sky-200 hover:bg-sky-500/30"
               >
                 Recover
               </a>
@@ -983,7 +1034,7 @@ export default function DashboardPage() {
                     flushAllPending(false);
                   }
                 }}
-                className="rounded-full border border-amber-300/30 bg-amber-500/15 px-3 py-1.5 font-mono text-[11px] font-semibold text-amber-200 hover:bg-amber-500/25"
+                className="inline-flex h-8 items-center justify-center rounded-full border border-amber-300/30 bg-amber-500/15 px-3 font-mono text-[11px] font-semibold text-amber-200 hover:bg-amber-500/25"
               >
                 Retry sync
               </button>
@@ -992,7 +1043,7 @@ export default function DashboardPage() {
               <button
                 type="button"
                 onClick={() => setSyncNotice(null)}
-                className="rounded-full px-2 py-1 font-mono text-[11px] text-white/50 hover:bg-white/5 hover:text-white"
+                className="inline-flex h-8 items-center justify-center rounded-full px-2.5 font-mono text-[11px] text-white/50 hover:bg-white/5 hover:text-white"
               >
                 Dismiss
               </button>
@@ -1015,7 +1066,7 @@ export default function DashboardPage() {
             <button
               type="button"
               onClick={() => setProfileModalOpen(true)}
-              className="rounded-full border border-sky-400/30 bg-sky-500/20 px-3 py-1.5 font-mono text-[11px] font-semibold text-sky-200 hover:bg-sky-500/30"
+              className="inline-flex h-8 items-center justify-center rounded-full border border-sky-400/30 bg-sky-500/20 px-3.5 font-mono text-[11px] font-semibold text-sky-200 hover:bg-sky-500/30"
             >
               Set PIN
             </button>
@@ -1025,7 +1076,7 @@ export default function DashboardPage() {
                 localStorage.setItem(PIN_NUDGE_DISMISSED_KEY, "true");
                 setPinNudgeDismissed(true);
               }}
-              className="rounded-full px-2.5 py-1.5 font-mono text-[11px] text-white/40 hover:bg-white/5 hover:text-white/70"
+              className="inline-flex h-8 items-center justify-center rounded-full px-2.5 font-mono text-[11px] text-white/45 hover:bg-white/5 hover:text-white/75"
             >
               Dismiss
             </button>
@@ -1034,20 +1085,23 @@ export default function DashboardPage() {
       )}
 
       {/* Subject cards */}
-      <div className="space-y-3">
-        {subjects.map((s, i) => (
-          <SubjectCard
-            key={s.code}
-            subject={s}
-            marks={marks[s.code] ?? STABLE_EMPTY_MARKS}
-            onChange={handleChange}
-            onBatchChange={handleBatchChange}
-            open={openSubjects.includes(s.code)}
-            onToggle={() => toggleSubjectOpen(s.code)}
-            index={i}
-          />
-        ))}
-      </div>
+      <section aria-label="Subjects">
+        <h2 className="sr-only">Subjects</h2>
+        <div className="space-y-3">
+          {subjects.map((s, i) => (
+            <SubjectCard
+              key={s.code}
+              subject={s}
+              marks={marks[s.code] ?? STABLE_EMPTY_MARKS}
+              onChange={handleChange}
+              onBatchChange={handleBatchChange}
+              open={openSubjects.includes(s.code)}
+              onToggle={toggleSubjectOpen}
+              index={i}
+            />
+          ))}
+        </div>
+      </section>
 
       {/* Empty state when trimester has no subjects */}
       {subjects.length === 0 && !loading && (
@@ -1062,7 +1116,8 @@ export default function DashboardPage() {
 
       {/* ── Extra marks (Mentoring & AIM) — Trimester 1 only, not in analytics ── */}
       {trimester === 1 && (
-        <>
+        <section aria-label="Extra marks">
+          <h2 className="sr-only">Extra Marks</h2>
           <div
             className="my-5"
             style={{
@@ -1074,41 +1129,18 @@ export default function DashboardPage() {
             {EXTRA_ITEMS.map((item) => (
               <ExtraMarkCard
                 key={item.key}
+                extraKey={item.key}
                 label={item.label}
                 shortLabel={item.shortLabel}
                 maxMarks={item.max}
                 value={extraMarks[item.key]}
                 accent={item.accent}
                 glow={item.glow}
-                onChange={(val) => {
-                  setExtraMarks((prev) => ({ ...prev, [item.key]: val }));
-                  const effectiveProfileId =
-                    profileId ??
-                    (typeof window !== "undefined" ? localStorage.getItem(PROFILE_ID_KEY) : null);
-                  if (!effectiveProfileId) return;
-                  pendingExtraRef.current = {
-                    ...pendingExtraRef.current,
-                    [item.key]: val,
-                  };
-                  writeJsonStorage(PENDING_EXTRA_KEY, pendingExtraRef.current);
-
-                  const timerKey = `extra_${item.key}`;
-                  clearTimeout(saveTimers.current[timerKey]);
-                  if (typeof navigator !== "undefined" && navigator.onLine === false) {
-                    setIsOffline(true);
-                    failedKeysRef.current[timerKey] = "offline";
-                    recomputeSaveState();
-                    return;
-                  }
-                  setSaveState("saving");
-                  saveTimers.current[timerKey] = setTimeout(() => {
-                    void flushExtra(item.key);
-                  }, 400);
-                }}
+                onChange={handleExtraChange}
               />
             ))}
           </div>
-        </>
+        </section>
       )}
 
       {/* Save status, unobtrusive */}
@@ -1190,31 +1222,34 @@ export default function DashboardPage() {
               <p className="mb-3 font-mono text-[10px] uppercase tracking-widest text-white/40">Quick Actions</p>
               <div className="space-y-2">
                 <button
+                  type="button"
                   onClick={() => setAnalyticsOpen(true)}
-                  className="btn-press flex w-full items-center gap-2.5 rounded-xl border border-white/[0.07] bg-white/[0.04] px-3 py-2.5 text-left transition-colors hover:bg-white/[0.08]"
+                  className="btn-press flex h-10 w-full items-center gap-2.5 rounded-xl border border-white/[0.07] bg-white/[0.04] px-3 text-left transition-colors hover:bg-white/[0.08]"
                 >
-                  <svg className="h-4 w-4 text-emerald-400 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                  <svg className="h-4 w-4 shrink-0 text-emerald-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
                     <path strokeLinecap="round" strokeLinejoin="round" d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z" />
                   </svg>
-                  <span className="text-xs font-medium text-white/70">View Analytics</span>
+                  <span className="text-xs font-medium text-white/75">View Analytics</span>
                 </button>
                 <button
+                  type="button"
                   onClick={() => setSyncOpen(true)}
-                  className="btn-press flex w-full items-center gap-2.5 rounded-xl border border-white/[0.07] bg-white/[0.04] px-3 py-2.5 text-left transition-colors hover:bg-white/[0.08]"
+                  className="btn-press flex h-10 w-full items-center gap-2.5 rounded-xl border border-white/[0.07] bg-white/[0.04] px-3 text-left transition-colors hover:bg-white/[0.08]"
                 >
-                  <svg className="h-4 w-4 text-sky-400 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                  <svg className="h-4 w-4 shrink-0 text-sky-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
                     <path strokeLinecap="round" strokeLinejoin="round" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
                   </svg>
-                  <span className="text-xs font-medium text-white/70">Sync Device</span>
+                  <span className="text-xs font-medium text-white/75">Sync Device</span>
                 </button>
                 <button
+                  type="button"
                   onClick={() => setProfileModalOpen(true)}
-                  className="btn-press flex w-full items-center gap-2.5 rounded-xl border border-white/[0.07] bg-white/[0.04] px-3 py-2.5 text-left transition-colors hover:bg-white/[0.08]"
+                  className="btn-press flex h-10 w-full items-center gap-2.5 rounded-xl border border-white/[0.07] bg-white/[0.04] px-3 text-left transition-colors hover:bg-white/[0.08]"
                 >
-                  <svg className="h-4 w-4 text-violet-400 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                  <svg className="h-4 w-4 shrink-0 text-violet-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
                     <path strokeLinecap="round" strokeLinejoin="round" d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z" />
                   </svg>
-                  <span className="text-xs font-medium text-white/70">Edit Profile</span>
+                  <span className="text-xs font-medium text-white/75">Edit Profile</span>
                 </button>
               </div>
             </div>

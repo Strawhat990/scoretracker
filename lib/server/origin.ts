@@ -23,11 +23,11 @@ const STATIC_ALLOWED_ORIGINS = new Set(
 function isAllowedOrigin(origin: string, req: Request): boolean {
   if (STATIC_ALLOWED_ORIGINS.has(origin)) return true;
 
-  const host = req.headers.get("x-forwarded-host") || req.headers.get("host");
-  if (host) {
+  const rawHost = req.headers.get("x-forwarded-host")?.split(",")[0]?.trim() || req.headers.get("host")?.trim();
+  if (rawHost) {
     try {
       const parsed = new URL(origin);
-      if (parsed.host === host) {
+      if (parsed.host === rawHost) {
         if (process.env.NODE_ENV !== "production") return true;
         return parsed.protocol === "https:";
       }
@@ -47,7 +47,7 @@ function isAllowedOrigin(origin: string, req: Request): boolean {
  */
 export function verifySameOrigin(req: Request): boolean {
   const secFetchSite = req.headers.get("sec-fetch-site")?.toLowerCase();
-  if (secFetchSite === "cross-site") {
+  if (secFetchSite === "cross-site" || secFetchSite === "same-site") {
     return false;
   }
 

@@ -1,12 +1,17 @@
 import "server-only";
 import { NextResponse } from "next/server";
 import {
+  getClientIpHash,
   parseCookieHeader,
   sha256Hex,
   signSessionToken,
   timingSafeEqualHex,
   verifySessionToken,
 } from "./crypto";
+import {
+  checkMemoryRateLimit,
+  isMemoryRateLimited,
+} from "./rateLimit";
 import { getSupabaseAdmin } from "./supabaseAdmin";
 import { uuidSchema } from "./validation";
 
@@ -71,7 +76,22 @@ export async function authenticateDevice(req: Request): Promise<AuthenticatedDev
   const headerDeviceId = req.headers.get("x-device-id")?.trim();
   const headerSecret = req.headers.get("x-device-secret")?.trim();
 
-  if (headerDeviceId && headerSecret && uuidSchema.safeParse(headerDeviceId).success) {
+  if (
+    headerDeviceId &&
+    headerSecret &&
+    headerSecret.length <= 256 &&
+    uuidSchema.safeParse(headerDeviceId).success
+  ) {
+    let failKey = "header_auth_fail:unknown";
+    try {
+      failKey = `header_auth_fail:${getClientIpHash(req)}`;
+    } catch {
+      /* ignore missing secret in isolated unit tests */
+    }
+    if (isMemoryRateLimited(failKey, 30)) {
+      return null;
+    }
+
     const { data: device } = await supabase
       .from("devices")
       .select("device_id, profile_id, secret_hash, revoked_at, last_seen_at")
@@ -91,6 +111,8 @@ export async function authenticateDevice(req: Request): Promise<AuthenticatedDev
         lastSeenAt: device.last_seen_at ?? null,
       };
     }
+
+    checkMemoryRateLimit(failKey, 30, 900);
   }
 
   return null;

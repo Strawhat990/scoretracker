@@ -41,6 +41,32 @@ export function buildMergedMarksRow(
 }
 
 /**
+ * Updates only patched columns when a marks row already exists to prevent
+ * concurrent partial saves from overwriting unrelated fields; falls back to
+ * full upsert when creating the initial row.
+ */
+export async function saveMarksPatch(
+  supabase: SupabaseClient,
+  profileId: string,
+  subjectCode: string,
+  patch: MarkValues,
+  existing: MarkValues | null | undefined,
+  now: string
+): Promise<{ error: { message: string } | null }> {
+  if (existing) {
+    return supabase
+      .from("marks")
+      .update({ ...patch, updated_at: now })
+      .eq("profile_id", profileId)
+      .eq("subject_code", subjectCode);
+  }
+  const merged = buildMergedMarksRow(profileId, subjectCode, patch, existing, now);
+  return supabase
+    .from("marks")
+    .upsert(merged, { onConflict: "profile_id,subject_code" });
+}
+
+/**
  * Allocates a short-lived 6-digit sync code hashed with HMAC-SHA256 under a random surrogate PK.
  */
 export async function allocateSyncCode(

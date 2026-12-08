@@ -1,14 +1,50 @@
 import "server-only";
+import { Subject } from "@/types";
 import { getSupabaseAdmin } from "./supabaseAdmin";
 
 const CACHE_TTL_MS = 5 * 60 * 1000;
 
 let cachedCodes: Set<string> | null = null;
-let cachedAt = 0;
+let cachedCodesAt = 0;
+let cachedSubjects: Subject[] | null = null;
+let cachedSubjectsAt = 0;
 
 export function clearSubjectsCache(): void {
   cachedCodes = null;
-  cachedAt = 0;
+  cachedCodesAt = 0;
+  cachedSubjects = null;
+  cachedSubjectsAt = 0;
+}
+
+/**
+ * Returns the static curriculum list from a short-lived server cache (5m TTL)
+ * to eliminate redundant Supabase round-trips on dashboard & admin loads.
+ */
+export async function getCachedSubjects(): Promise<{
+  data: Subject[] | null;
+  error: { message: string } | null;
+}> {
+  const now = Date.now();
+  if (cachedSubjects && now - cachedSubjectsAt < CACHE_TTL_MS) {
+    return { data: cachedSubjects, error: null };
+  }
+
+  const supabase = getSupabaseAdmin();
+  const { data, error } = await supabase
+    .from("subjects")
+    .select("code, short_name, full_name, sort_order, trimester")
+    .order("sort_order");
+
+  if (error) {
+    return { data: null, error: { message: error.message } };
+  }
+
+  const rows = (data ?? []) as Subject[];
+  cachedSubjects = rows;
+  cachedSubjectsAt = Date.now();
+  cachedCodes = new Set(rows.map((r) => r.code));
+  cachedCodesAt = cachedSubjectsAt;
+  return { data: rows, error: null };
 }
 
 /**
@@ -17,7 +53,7 @@ export function clearSubjectsCache(): void {
  */
 export async function isValidSubjectCode(subjectCode: string): Promise<boolean> {
   const now = Date.now();
-  if (cachedCodes && now - cachedAt < CACHE_TTL_MS && cachedCodes.has(subjectCode)) {
+  if (cachedCodes && now - cachedCodesAt < CACHE_TTL_MS && cachedCodes.has(subjectCode)) {
     return true;
   }
 
@@ -33,7 +69,7 @@ export async function isValidSubjectCode(subjectCode: string): Promise<boolean> 
       (data ?? []).map((r: { code: string }) => r.code)
     );
     cachedCodes = nextCodes;
-    cachedAt = Date.now();
+    cachedCodesAt = Date.now();
     return nextCodes.has(subjectCode);
   }
 

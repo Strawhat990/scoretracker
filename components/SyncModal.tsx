@@ -189,7 +189,7 @@ export default function SyncModal({
             aria-label="Close"
             disabled={status === "success"}
             onClick={onClose}
-            className="-mr-1.5 rounded-full p-2 text-white/55 hover:bg-white/10 hover:text-white disabled:opacity-30"
+            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-white/55 transition-colors hover:bg-white/10 hover:text-white disabled:opacity-30"
           >
             <svg className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
               <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
@@ -214,7 +214,7 @@ export default function SyncModal({
               setErrorMsg("");
               setConfirmOverwrite(false);
             }}
-            className={`flex flex-1 items-center justify-center rounded-lg px-2 py-2 text-center text-xs font-medium leading-tight transition-colors sm:text-sm ${
+            className={`inline-flex min-h-[36px] flex-1 items-center justify-center rounded-lg px-2 py-2 text-center text-xs font-medium leading-tight transition-colors sm:text-sm ${
               tab === "generate" ? "bg-white/15 text-white" : "text-white/50 hover:text-white/80"
             }`}
           >
@@ -228,7 +228,7 @@ export default function SyncModal({
               setErrorMsg("");
               setConfirmOverwrite(false);
             }}
-            className={`flex flex-1 items-center justify-center rounded-lg px-2 py-2 text-center text-xs font-medium leading-tight transition-colors sm:text-sm ${
+            className={`inline-flex min-h-[36px] flex-1 items-center justify-center rounded-lg px-2 py-2 text-center text-xs font-medium leading-tight transition-colors sm:text-sm ${
               tab === "enter" ? "bg-white/15 text-white" : "text-white/50 hover:text-white/80"
             }`}
           >
@@ -259,7 +259,7 @@ export default function SyncModal({
                   <button
                     type="button"
                     onClick={countdown > 0 ? handleCopySyncCode : handleGenerate}
-                    className="rounded-md bg-white/10 px-2.5 py-1 font-mono text-[11px] text-white hover:bg-white/20"
+                    className="inline-flex h-7 items-center justify-center rounded-md bg-white/10 px-2.5 font-mono text-[11px] text-white transition-colors hover:bg-white/20"
                   >
                     {countdown > 0 ? (codeCopied ? "Copied ✓" : "Copy") : "New code"}
                   </button>
@@ -270,7 +270,7 @@ export default function SyncModal({
                 type="button"
                 onClick={handleGenerate}
                 disabled={status === "loading"}
-                className="mb-4 w-full rounded-[10px] py-2.5 text-sm font-medium text-white transition-opacity hover:opacity-90 disabled:opacity-50"
+                className="btn-press mb-4 inline-flex h-10 w-full items-center justify-center rounded-[10px] text-sm font-medium text-white transition-opacity hover:opacity-90 disabled:opacity-50"
                 style={{ background: ACCENT, color: "#0A0E1A", boxShadow: `0 0 16px ${GLOW}` }}
               >
                 {status === "loading" ? "Generating…" : "Generate code"}
@@ -293,7 +293,7 @@ export default function SyncModal({
                   type="button"
                   onClick={handleGenerateRecoveryKey}
                   disabled={keyStatus === "loading"}
-                  className="shrink-0 rounded-lg border border-white/15 bg-white/5 px-2.5 py-1.5 font-mono text-[11px] text-white/80 hover:bg-white/10 disabled:opacity-40"
+                  className="inline-flex h-8 shrink-0 items-center justify-center rounded-lg border border-white/15 bg-white/5 px-3 font-mono text-[11px] text-white/80 transition-colors hover:bg-white/10 disabled:opacity-40"
                 >
                   {keyStatus === "loading" ? "…" : hasRecoveryKey ? "Rotate key" : "Create key"}
                 </button>
@@ -310,7 +310,7 @@ export default function SyncModal({
                     <button
                       type="button"
                       onClick={handleCopyKey}
-                      className="shrink-0 rounded bg-white/10 px-2.5 py-1 font-mono text-[10px] text-white hover:bg-white/20"
+                      className="inline-flex h-7 shrink-0 items-center justify-center rounded bg-white/10 px-2.5 font-mono text-[10px] text-white transition-colors hover:bg-white/20"
                     >
                       {keyStatus === "copied" ? "Copied ✓" : "Copy"}
                     </button>
@@ -364,7 +364,7 @@ export default function SyncModal({
                         onFlushPending();
                         setConfirmOverwrite(false);
                       }}
-                      className="rounded-lg border border-sky-400/30 bg-sky-500/20 px-2.5 py-1 font-mono text-[11px] text-sky-200 hover:bg-sky-500/30"
+                      className="inline-flex h-7 items-center justify-center rounded-lg border border-sky-400/30 bg-sky-500/20 px-2.5 font-mono text-[11px] text-sky-200 hover:bg-sky-500/30"
                     >
                       Sync local edits first
                     </button>
@@ -372,7 +372,7 @@ export default function SyncModal({
                   <button
                     type="button"
                     onClick={() => setConfirmOverwrite(false)}
-                    className="rounded-lg border border-white/15 px-2.5 py-1 font-mono text-[11px] text-white/70 hover:bg-white/10"
+                    className="inline-flex h-7 items-center justify-center rounded-lg border border-white/15 px-2.5 font-mono text-[11px] text-white/70 hover:bg-white/10"
                   >
                     Cancel
                   </button>
@@ -383,7 +383,7 @@ export default function SyncModal({
             <button
               type="submit"
               disabled={entered.length !== 6 || status === "loading" || status === "success"}
-              className="w-full rounded-[10px] py-2.5 text-sm font-medium transition-opacity hover:opacity-90 disabled:opacity-40"
+              className="btn-press inline-flex h-10 w-full items-center justify-center rounded-[10px] text-sm font-medium transition-opacity hover:opacity-90 disabled:opacity-40"
               style={{ background: ACCENT, color: "#0A0E1A", boxShadow: `0 0 16px ${GLOW}` }}
             >
               {status === "loading"

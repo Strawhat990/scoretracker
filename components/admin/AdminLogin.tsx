@@ -91,7 +91,7 @@ export default function AdminLogin() {
               <button
                 type="button"
                 onClick={() => setShowPassword((v) => !v)}
-                className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded-md px-2 py-1 font-mono text-[10px] uppercase text-white/50 hover:bg-white/10 hover:text-white"
+                className="absolute right-2.5 top-1/2 inline-flex h-7 -translate-y-1/2 items-center justify-center rounded-md px-2 font-mono text-[10px] uppercase text-white/50 hover:bg-white/10 hover:text-white"
               >
                 {showPassword ? "Hide" : "Show"}
               </button>
@@ -107,7 +107,7 @@ export default function AdminLogin() {
           <button
             type="submit"
             disabled={loading || !username.trim() || !password}
-            className="btn-press w-full rounded-xl bg-sky-400 py-2.5 text-sm font-semibold text-[#0a0e1a] transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40"
+            className="btn-press inline-flex h-10 w-full items-center justify-center rounded-xl bg-sky-400 text-sm font-semibold text-[#0a0e1a] transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40"
           >
             {loading ? "Signing in…" : "Sign in"}
           </button>

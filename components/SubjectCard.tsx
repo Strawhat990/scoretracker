@@ -13,7 +13,7 @@ interface SubjectCardProps {
   onChange: (subjectCode: string, field: keyof Marks, value: number | null) => void;
   onBatchChange?: (subjectCode: string, patch: Partial<Marks>) => void;
   open?: boolean;
-  onToggle?: () => void;
+  onToggle?: (code?: string) => void;
   defaultOpen?: boolean;
   index?: number;
 }
@@ -42,7 +42,7 @@ function SubjectCard({
   const [internalOpen, setInternalOpen] = useState(!!defaultOpen);
   const open = controlledOpen !== undefined ? controlledOpen : internalOpen;
   const handleToggle = () => {
-    if (onToggle) onToggle();
+    if (onToggle) onToggle(subject.code);
     else setInternalOpen((v) => !v);
   };
   const accordionBodyRef = useRef<HTMLDivElement>(null);
@@ -89,22 +89,24 @@ function SubjectCard({
           </h3>
         </div>
 
-        <div className="flex shrink-0 flex-col items-end">
-          <span className="font-mono text-base font-semibold text-white sm:text-lg">
-            {grade.grandTotal.toFixed(1)}
-            <span className="text-xs font-normal text-white/70 sm:text-sm">/100</span>
-          </span>
-          {grade.evaluatedMax > 0 && grade.evaluatedMax < MAX.grand_total && (
-            <span className="mt-0.5 whitespace-nowrap text-[10px] font-medium text-white/55">
-              <span className="hidden sm:inline">So far: </span>
-              <span className="font-mono text-white/75">
-                {grade.grandTotal.toFixed(1)}/{grade.evaluatedMax}
-              </span>{" "}
-              ({((grade.grandTotal / grade.evaluatedMax) * 100).toFixed(1)}%)
+        <div className="flex shrink-0 items-center gap-2.5 sm:gap-3">
+          <div className="flex flex-col items-end">
+            <span className="font-mono text-base font-semibold leading-tight text-white sm:text-lg">
+              {grade.grandTotal.toFixed(1)}
+              <span className="text-xs font-normal text-white/70 sm:text-sm">/100</span>
             </span>
-          )}
+            {grade.evaluatedMax > 0 && grade.evaluatedMax < MAX.grand_total && (
+              <span className="mt-0.5 whitespace-nowrap text-[10px] font-medium leading-tight text-white/55">
+                <span className="hidden sm:inline">So far: </span>
+                <span className="font-mono text-white/75">
+                  {grade.grandTotal.toFixed(1)}/{grade.evaluatedMax}
+                </span>{" "}
+                ({((grade.grandTotal / grade.evaluatedMax) * 100).toFixed(1)}%)
+              </span>
+            )}
+          </div>
           <svg
-            className={`mt-1 h-4 w-4 text-white/70 transition-transform ${open ? "rotate-180" : ""}`}
+            className={`h-4 w-4 shrink-0 text-white/60 transition-transform ${open ? "rotate-180" : ""}`}
             fill="none"
             viewBox="0 0 24 24"
             stroke="currentColor"

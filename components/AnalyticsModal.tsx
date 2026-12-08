@@ -235,9 +235,9 @@ export default function AnalyticsModal({ subjects, marks, onClose }: AnalyticsMo
   const statColor = isOverview ? "#93C5FD" : (singleComp?.color ?? accentColor);
 
   // View tabs available per mode
-  const viewTabs: { key: ViewKey; icon: string; label: string }[] = isOverview
-    ? [{ key: "table", icon: "☰", label: "Table" }, { key: "bar", icon: "▦", label: "Bar" }, { key: "radar", icon: "◎", label: "Radar" }]
-    : [{ key: "table", icon: "☰", label: "Table" }, { key: "bar", icon: "▦", label: "Bar" }];
+  const viewTabs: { key: ViewKey; label: string }[] = isOverview
+    ? [{ key: "table", label: "Table" }, { key: "bar", label: "Bar" }, { key: "radar", label: "Radar" }]
+    : [{ key: "table", label: "Table" }, { key: "bar", label: "Bar" }];
 
   // Reset to table if radar not available in comp mode
   const activeView: ViewKey = (!isOverview && view === "radar") ? "table" : view;
@@ -262,9 +262,9 @@ export default function AnalyticsModal({ subjects, marks, onClose }: AnalyticsMo
             type="button"
             aria-label="Close"
             onClick={onClose}
-            className="-mr-1.5 rounded-full p-2 text-white/55 transition-colors hover:bg-white/10 hover:text-white"
+            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-white/55 transition-colors hover:bg-white/10 hover:text-white"
           >
-            <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+            <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
               <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
             </svg>
           </button>
@@ -278,10 +278,10 @@ export default function AnalyticsModal({ subjects, marks, onClose }: AnalyticsMo
               <button
                 type="button"
                 onClick={() => setSelected([])}
-                className={`rounded-full border px-2.5 py-1 font-mono text-[11px] font-semibold transition-all ${isOverview ? "border-transparent text-black" : "border-white/10 bg-white/[0.03] text-white/55 hover:text-white/85"}`}
+                className={`inline-flex h-7 items-center justify-center rounded-full border px-2.5 font-mono text-[11px] font-semibold leading-none transition-all ${isOverview ? "border-transparent text-black" : "border-white/10 bg-white/[0.03] text-white/55 hover:text-white/85"}`}
                 style={isOverview ? { backgroundColor: "#93C5FD", boxShadow: "0 0 10px #93C5FD55" } : {}}
               >ALL</button>
-              <span className="select-none text-[10px] text-white/20">|</span>
+              <span className="inline-flex h-5 select-none items-center text-[10px] text-white/20">|</span>
               {COMPS.map(c => {
                 const active = selected.includes(c.key);
                 return (
@@ -289,13 +289,19 @@ export default function AnalyticsModal({ subjects, marks, onClose }: AnalyticsMo
                     type="button"
                     key={c.key}
                     onClick={() => toggleComp(c.key)}
-                    className={`rounded-full border px-2.5 py-1 font-mono text-[11px] font-semibold transition-all ${active ? "border-transparent text-black" : "border-white/10 bg-white/[0.03] text-white/55 hover:text-white/85"}`}
+                    className={`inline-flex h-7 items-center justify-center rounded-full border px-2.5 font-mono text-[11px] font-semibold leading-none transition-all ${active ? "border-transparent text-black" : "border-white/10 bg-white/[0.03] text-white/55 hover:text-white/85"}`}
                     style={active ? { backgroundColor: c.color, boxShadow: `0 0 10px ${c.color}55` } : {}}
                   >{c.shortLabel}</button>
                 );
               })}
               {selected.length > 0 && (
-                <button type="button" onClick={() => setSelected([])} className="ml-1 font-mono text-[10px] text-white/40 transition-colors hover:text-white/70">clear</button>
+                <button
+                  type="button"
+                  onClick={() => setSelected([])}
+                  className="inline-flex h-7 items-center justify-center rounded-full px-2 font-mono text-[10px] text-white/45 transition-colors hover:bg-white/5 hover:text-white/75"
+                >
+                  clear
+                </button>
               )}
             </div>
           </div>
@@ -303,19 +309,34 @@ export default function AnalyticsModal({ subjects, marks, onClose }: AnalyticsMo
           {/* ── ROW 2: View switcher ── */}
           <div>
             <p className="mb-2 text-[9px] font-semibold uppercase tracking-widest text-white/40">View</p>
-            <div className="flex flex-wrap gap-1.5">
+            <div className="flex flex-wrap items-center gap-1.5">
               {viewTabs.map(vt => (
                 <button
                   type="button"
                   key={vt.key}
                   onClick={() => setView(vt.key)}
-                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[11px] font-semibold font-mono border transition-all ${
+                  className={`inline-flex h-8 items-center justify-center gap-1.5 rounded-lg border px-3 font-mono text-[11px] font-semibold transition-all ${
                     activeView === vt.key
                       ? "border-white/20 bg-white/10 text-white"
-                      : "border-white/[0.07] bg-white/[0.02] text-white/45 hover:text-white/75 hover:border-white/15"
+                      : "border-white/[0.07] bg-white/[0.02] text-white/50 hover:border-white/15 hover:text-white/80"
                   }`}
                 >
-                  <span className="text-[10px] opacity-70">{vt.icon}</span>
+                  {vt.key === "table" && (
+                    <svg className="h-3.5 w-3.5 shrink-0 opacity-75" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                      <path strokeLinecap="round" strokeLinejoin="round" d="M4 6h16M4 12h16M4 18h16" />
+                    </svg>
+                  )}
+                  {vt.key === "bar" && (
+                    <svg className="h-3.5 w-3.5 shrink-0 opacity-75" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                      <path strokeLinecap="round" strokeLinejoin="round" d="M7 20V10m5 10V4m5 16v-7" />
+                    </svg>
+                  )}
+                  {vt.key === "radar" && (
+                    <svg className="h-3.5 w-3.5 shrink-0 opacity-75" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                      <circle cx="12" cy="12" r="8" />
+                      <circle cx="12" cy="12" r="3" />
+                    </svg>
+                  )}
                   {vt.label}
                 </button>
               ))}

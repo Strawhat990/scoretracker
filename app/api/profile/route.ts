@@ -41,6 +41,14 @@ export async function PATCH(req: Request) {
           { status: 429, headers: { "Retry-After": String(pinRl.retryAfterSeconds) } }
         );
       }
+    } else {
+      const metaRl = await checkRateLimit(`profile_meta:${auth.profileId}`, 30, 60, false);
+      if (!metaRl.allowed) {
+        return NextResponse.json(
+          { error: "Too many profile updates. Please pause briefly." },
+          { status: 429, headers: { "Retry-After": String(metaRl.retryAfterSeconds) } }
+        );
+      }
     }
 
     const updatePayload: Record<string, unknown> = {

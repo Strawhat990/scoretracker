@@ -1118,4 +1118,276 @@ describe("hardening and admin security invariants", () => {
       vi.unstubAllGlobals();
     }
   });
+
+  it("updates only patched columns on existing marks rows without clobbering untouched fields", async () => {
+    const deviceId = "11111111-1111-4111-8111-111111111112";
+    const profileId = "22222222-2222-4222-8222-222222222223";
+    const updatePayloads: any[] = [];
+    const upsertSpy = vi.fn();
+
+    const mockSupabase = {
+      rpc: vi.fn().mockResolvedValue({
+        data: [{ allowed: true, remaining: 119, retry_after_seconds: 0 }],
+        error: null,
+      }),
+      from: vi.fn((table: string) => {
+        if (table === "devices") {
+          return {
+            select: () => ({
+              eq: () => ({
+                maybeSingle: async () => ({
+                  data: { device_id: deviceId, profile_id: profileId, revoked_at: null },
+                  error: null,
+                }),
+              }),
+            }),
+          };
+        }
+        if (table === "subjects") {
+          return {
+            select: () => ({
+              eq: () => ({
+                maybeSingle: async () => ({ data: { code: "MBA131" }, error: null }),
+              }),
+            }),
+          };
+        }
+        if (table === "marks") {
+          return {
+            select: () => ({
+              eq: () => ({
+                eq: () => ({
+                  maybeSingle: async () => ({
+                    data: {
+                      cia1: 10,
+                      cia2: 20,
+                      class_participation: 14,
+                      mcq1: null,
+                      mcq2: null,
+                      mcq3: null,
+                      mcq4: null,
+                      mcq5: null,
+                      cia3: null,
+                      end_sem: 26,
+                    },
+                    error: null,
+                  }),
+                }),
+              }),
+            }),
+            update: (payload: any) => {
+              updatePayloads.push(payload);
+              return {
+                eq: () => ({
+                  eq: async () => ({ error: null }),
+                }),
+              };
+            },
+            upsert: upsertSpy,
+          };
+        }
+        return {};
+      }),
+    };
+
+    vi.doMock("@/lib/server/supabaseAdmin", () => ({
+      getSupabaseAdmin: () => mockSupabase,
+    }));
+
+    const { PUT } = await import("@/app/api/marks/[subjectCode]/route");
+    const token = signSessionToken(deviceId, TEST_SECRET);
+    const res = await PUT(
+      new Request("https://scoretracker-lyart.vercel.app/api/marks/MBA131", {
+        method: "PUT",
+        headers: {
+          "Content-Type": "application/json",
+          origin: "https://scoretracker-lyart.vercel.app",
+          cookie: `mba_device_session=${encodeURIComponent(token)}`,
+        },
+        body: JSON.stringify({ cia1: 14 }),
+      }),
+      { params: { subjectCode: "MBA131" } }
+    );
+
+    expect(res.status).toBe(200);
+    expect(upsertSpy).not.toHaveBeenCalled();
+    expect(updatePayloads).toHaveLength(1);
+    expect(updatePayloads[0].cia1).toBe(14);
+    expect(updatePayloads[0].cia2).toBeUndefined();
+    expect(updatePayloads[0].end_sem).toBeUndefined();
+    expect(typeof updatePayloads[0].updated_at).toBe("string");
+  });
+
+  it("caches full subject rows in getCachedSubjects and supports find_recovery_pin_candidates RPC", async () => {
+    const orderSpy = vi.fn(async () => ({
+      data: [
+        { code: "MBA131", short_name: "A/C", full_name: "Accounting", sort_order: 1, trimester: 1 },
+      ],
+      error: null,
+    }));
+
+    const pinHash = hashSecretScrypt("5678");
+    const mockSupabase = {
+      rpc: vi.fn(async (fnName: string, args: any) => {
+        if (fnName === "consume_rate_limit") {
+          return { data: [{ allowed: true, remaining: 4, retry_after_seconds: 0 }], error: null };
+        }
+        if (fnName === "find_recovery_pin_candidates") {
+          expect(args.p_reg_no).toBe("2410506");
+          return {
+            data: [
+              {
+                id: "99999999-9999-4999-8999-999999999991",
+                name: "Test Student",
+                reg_no: " 2410506 ",
+                recovery_pin_hash: pinHash,
+              },
+            ],
+            error: null,
+          };
+        }
+        return { data: null, error: null };
+      }),
+      from: vi.fn((table: string) => {
+        if (table === "subjects") {
+          return { select: () => ({ order: orderSpy }) };
+        }
+        if (table === "devices") {
+          return { insert: async () => ({ error: null }) };
+        }
+        if (table === "security_events") {
+          return { insert: async () => ({ error: null }) };
+        }
+        return {};
+      }),
+    };
+
+    vi.doMock("@/lib/server/supabaseAdmin", () => ({
+      getSupabaseAdmin: () => mockSupabase,
+    }));
+
+    const { getCachedSubjects, clearSubjectsCache } = await import("@/lib/server/subjectsCache");
+    clearSubjectsCache();
+
+    const first = await getCachedSubjects();
+    const second = await getCachedSubjects();
+    expect(first.data).toHaveLength(1);
+    expect(second.data).toHaveLength(1);
+    expect(orderSpy).toHaveBeenCalledTimes(1);
+
+    const { POST: recoverPost } = await import("@/app/api/recover/route");
+    const recRes = await recoverPost(
+      new Request("https://scoretracker-lyart.vercel.app/api/recover", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          origin: "https://scoretracker-lyart.vercel.app",
+        },
+        body: JSON.stringify({ mode: "pin", regNo: "2410506", pin: "5678" }),
+      })
+    );
+    expect(recRes.status).toBe(200);
+    const recJson = await recRes.json();
+    expect(recJson.profileId).toBe("99999999-9999-4999-8999-999999999991");
+  });
+
+  it("blocks sec-fetch-site same-site, throttles invalid header probes, and generates valid robots/sitemap", async () => {
+    const { verifySameOrigin } = await import("@/lib/server/origin");
+    expect(
+      verifySameOrigin(
+        new Request("https://scoretracker-lyart.vercel.app/api/sync/create", {
+          method: "POST",
+          headers: { "sec-fetch-site": "same-site" },
+        })
+      )
+    ).toBe(false);
+    expect(
+      verifySameOrigin(
+        new Request("https://custom.example.com/api/sync/create", {
+          method: "POST",
+          headers: {
+            origin: "https://custom.example.com",
+            "x-forwarded-host": "custom.example.com, proxy.internal",
+          },
+        })
+      )
+    ).toBe(true);
+
+    const deviceId = "33333333-3333-4333-8333-333333333331";
+    const validSecret = "valid-header-secret-token-123456";
+    const secretHash = sha256Hex(validSecret);
+    let deviceSelectCount = 0;
+
+    vi.doMock("@/lib/server/supabaseAdmin", () => ({
+      getSupabaseAdmin: () => ({
+        from: (table: string) => {
+          if (table === "devices") {
+            return {
+              select: () => ({
+                eq: () => ({
+                  maybeSingle: async () => {
+                    deviceSelectCount++;
+                    return {
+                      data: {
+                        device_id: deviceId,
+                        profile_id: "44444444-4444-4444-8444-444444444441",
+                        secret_hash: secretHash,
+                        revoked_at: null,
+                        last_seen_at: new Date().toISOString(),
+                      },
+                      error: null,
+                    };
+                  },
+                }),
+              }),
+            };
+          }
+          return {};
+        },
+      }),
+    }));
+
+    const { authenticateDevice } = await import("@/lib/server/auth");
+    const { clearMemoryRateLimits } = await import("@/lib/server/rateLimit");
+    clearMemoryRateLimits();
+
+    // Valid header auth must never be blocked across >30 calls
+    for (let i = 0; i < 35; i++) {
+      const ok = await authenticateDevice(
+        new Request("https://scoretracker-lyart.vercel.app/api/dashboard", {
+          headers: {
+            "x-vercel-forwarded-for": "198.51.100.10",
+            "x-device-id": deviceId,
+            "x-device-secret": validSecret,
+          },
+        })
+      );
+      expect(ok?.via).toBe("header");
+    }
+    expect(deviceSelectCount).toBe(35);
+
+    // Invalid header probes stop hitting DB after 30 failed attempts from same IP
+    deviceSelectCount = 0;
+    for (let i = 0; i < 35; i++) {
+      const bad = await authenticateDevice(
+        new Request("https://scoretracker-lyart.vercel.app/api/dashboard", {
+          headers: {
+            "x-vercel-forwarded-for": "198.51.100.99",
+            "x-device-id": deviceId,
+            "x-device-secret": "wrong-secret-token-value-123456",
+          },
+        })
+      );
+      expect(bad).toBeNull();
+    }
+    expect(deviceSelectCount).toBe(30);
+
+    const robotsMod = await import("@/app/robots");
+    const sitemapMod = await import("@/app/sitemap");
+    const robotsConfig = robotsMod.default();
+    const sitemapEntries = sitemapMod.default();
+    expect(JSON.stringify(robotsConfig)).toContain("/admin");
+    expect(JSON.stringify(robotsConfig)).toContain("/recover");
+    expect(sitemapEntries[0].url).toMatch(/\/$/);
+  });
 });

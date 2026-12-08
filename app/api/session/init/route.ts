@@ -55,6 +55,9 @@ export async function POST(req: Request) {
     let rawBody: unknown = {};
     try {
       const text = await req.text();
+      if (text.length > 8192) {
+        return NextResponse.json({ error: "Payload too large" }, { status: 413 });
+      }
       if (text.trim()) rawBody = JSON.parse(text);
     } catch {
       return NextResponse.json({ error: "Invalid JSON" }, { status: 400 });
@@ -105,17 +108,17 @@ export async function POST(req: Request) {
           }
 
           const claimFailRl = await checkRateLimit(`legacy_claim_fail:${ipHash}`, 5, 900);
-          await logSecurityEvent({
-            eventType: "legacy_claim_rejected",
-            deviceId: legacyDeviceId,
-            ipHash,
-          });
           if (!claimFailRl.allowed) {
             return NextResponse.json(
               { error: "Too many invalid claim attempts. Please wait." },
               { status: 429, headers: { "Retry-After": String(claimFailRl.retryAfterSeconds) } }
             );
           }
+          await logSecurityEvent({
+            eventType: "legacy_claim_rejected",
+            deviceId: legacyDeviceId,
+            ipHash,
+          });
           return NextResponse.json(
             { error: "Device already claimed" },
             { status: 401 }

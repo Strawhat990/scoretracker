@@ -4,6 +4,8 @@ import {
   authenticateDevice,
   shouldRefreshLastSeen,
 } from "@/lib/server/auth";
+import { checkMemoryRateLimit } from "@/lib/server/rateLimit";
+import { getCachedSubjects } from "@/lib/server/subjectsCache";
 import { getSupabaseAdmin } from "@/lib/server/supabaseAdmin";
 
 export const dynamic = "force-dynamic";
@@ -17,6 +19,14 @@ export async function GET(req: Request) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
 
+    const burstRl = checkMemoryRateLimit(`dashboard_read:${auth.deviceId}`, 120, 60);
+    if (!burstRl.allowed) {
+      return NextResponse.json(
+        { error: "Too many refresh requests. Please pause briefly." },
+        { status: 429, headers: { "Retry-After": String(burstRl.retryAfterSeconds) } }
+      );
+    }
+
     const supabase = getSupabaseAdmin();
 
     const refreshLastSeen = shouldRefreshLastSeen(auth.lastSeenAt);
@@ -27,10 +37,7 @@ export async function GET(req: Request) {
       { data: profile, error: profErr },
       { data: extraMarks, error: extraErr },
     ] = await Promise.all([
-      supabase
-        .from("subjects")
-        .select("code, short_name, full_name, sort_order, trimester")
-        .order("sort_order"),
+      getCachedSubjects(),
       supabase
         .from("marks")
         .select(
