@@ -8,9 +8,8 @@ interface ProgressSealProps {
 }
 
 /**
- * A circular progress ring rendered in the subject's own accent
- * colour with a soft glow — the signature visual element. Colour
- * identifies the subject at a glance; fill identifies progress.
+ * Circular progress ring rendered in the subject's own accent colour
+ * with a soft glow.
  */
 export default function ProgressSeal({ percentage, accent, glow, size = 56 }: ProgressSealProps) {
   const clamped = Math.max(0, Math.min(percentage, 100));
@@ -20,13 +19,13 @@ export default function ProgressSeal({ percentage, accent, glow, size = 56 }: Pr
 
   return (
     <div className="relative shrink-0" style={{ width: size, height: size }}>
-      <svg width={size} height={size} className="-rotate-90">
+      <svg width={size} height={size} className="-rotate-90" aria-hidden="true">
         <circle
           cx={size / 2}
           cy={size / 2}
           r={radius}
           fill="none"
-          stroke="rgba(255,255,255,0.09)"
+          stroke="rgba(255,255,255,0.12)"
           strokeWidth={4}
         />
         <circle
@@ -46,7 +45,7 @@ export default function ProgressSeal({ percentage, accent, glow, size = 56 }: Pr
         />
       </svg>
       <div className="absolute inset-0 flex items-center justify-center">
-        <span className="font-mono text-[13px] font-semibold text-white">
+        <span className="font-mono text-sm leading-5 font-semibold text-white tabular-nums">
           {Math.round(clamped)}
         </span>
       </div>

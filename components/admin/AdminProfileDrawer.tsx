@@ -11,6 +11,8 @@ import {
 import { formatUserError } from "@/lib/device";
 import { MAX, computeGrade } from "@/lib/grading";
 import { getSubjectColor } from "@/lib/subjectColors";
+import { useBodyScrollLock } from "@/lib/useBodyScrollLock";
+import { validateProfilePin } from "@/lib/uiValidation";
 import { Marks, Subject } from "@/types";
 import MarkInput from "@/components/MarkInput";
 import { AdminDevice, AdminExtraMark, AdminProfile } from "./types";
@@ -57,9 +59,12 @@ export default function AdminProfileDrawer({
   onDeviceToggled,
   onDeleted,
 }: AdminProfileDrawerProps) {
+  useBodyScrollLock(true);
+
   const [name, setName] = useState(profile.name ?? "");
   const [regNo, setRegNo] = useState(profile.reg_no ?? "");
   const [newPin, setNewPin] = useState("");
+  const [pinError, setPinError] = useState<string | null>(null);
   const [profileSaving, setProfileSaving] = useState(false);
   const [profileMsg, setProfileMsg] = useState<{ type: "ok" | "err"; text: string } | null>(null);
 
@@ -105,22 +110,18 @@ export default function AdminProfileDrawer({
   }, [hasUnsavedChanges, onClose]);
 
   useEffect(() => {
-    const prevOverflow = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") requestClose();
     };
     window.addEventListener("keydown", onKeyDown);
-    return () => {
-      document.body.style.overflow = prevOverflow;
-      window.removeEventListener("keydown", onKeyDown);
-    };
+    return () => window.removeEventListener("keydown", onKeyDown);
   }, [requestClose]);
 
   useEffect(() => {
     setName(profile.name ?? "");
     setRegNo(profile.reg_no ?? "");
     setNewPin("");
+    setPinError(null);
     setProfileMsg(null);
     setSyncCode(null);
     setDeleteConfirm("");
@@ -150,7 +151,6 @@ export default function AdminProfileDrawer({
     }
     setDraftExtra(extraMap);
     setDirtyExtra(new Set());
-    // Reset drafts only when switching to a different student profile
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [profile.id]);
 
@@ -171,6 +171,7 @@ export default function AdminProfileDrawer({
         return;
       }
       setNewPin("");
+      setPinError(null);
       setProfileMsg({ type: "ok", text: successText });
       setConfirmDiscard(false);
       const patch: Partial<Pick<AdminProfile, "name" | "reg_no" | "hasRecoveryPin" | "hasRecoveryKey" | "updated_at">> = {
@@ -191,8 +192,10 @@ export default function AdminProfileDrawer({
 
   async function handleSaveProfile(e: React.FormEvent) {
     e.preventDefault();
-    if (newPin && !/^\d{4,6}$/.test(newPin)) {
-      setProfileMsg({ type: "err", text: "Recovery PIN must be 4–6 digits." });
+    const pinCheck = validateProfilePin(newPin);
+    if (pinCheck) {
+      setPinError(pinCheck);
+      setProfileMsg({ type: "err", text: pinCheck });
       return;
     }
     await patchProfile(
@@ -418,24 +421,27 @@ export default function AdminProfileDrawer({
   const trimesters = [...new Set(subjects.map((s) => s.trimester))].sort();
 
   return (
-    <div className="fixed inset-0 z-50 flex justify-end bg-black/70 backdrop-blur-sm">
-      <div className="absolute inset-0" onClick={requestClose} />
-      <aside className="relative z-10 flex h-full w-full max-w-2xl flex-col border-l border-white/10 bg-[#0b1020]/95 shadow-2xl">
+    <div className="fixed inset-0 z-50 flex justify-end">
+      <div
+        className="modal-backdrop-enter absolute inset-0 bg-black/70 backdrop-blur-sm"
+        onClick={requestClose}
+      />
+      <aside className="drawer-panel-enter relative z-10 flex h-full w-full max-w-2xl flex-col border-l border-white/15 bg-[#0b1020]/95 shadow-2xl">
         {/* Header */}
-        <div className="flex items-start justify-between gap-4 border-b border-white/10 px-4 py-4 sm:px-6">
+        <div className="flex items-start justify-between gap-4 border-b border-white/15 px-4 py-4 sm:px-6">
           <div className="min-w-0">
-            <p className="font-mono text-[10px] uppercase tracking-widest text-sky-300/70">
+            <p className="font-mono text-xs leading-4 uppercase tracking-[0.06em] text-sky-300">
               Student Record
             </p>
-            <h2 className="truncate font-serif text-xl font-bold text-white">
+            <h2 className="mt-1 truncate font-sans text-2xl leading-8 font-bold tracking-[-0.02em] text-white">
               {profile.name || "Unnamed Student"}{" "}
               {profile.reg_no && (
-                <span className="font-mono text-sm font-normal text-white/55">
+                <span className="font-mono text-sm leading-5 font-medium text-white/75">
                   ({profile.reg_no})
                 </span>
               )}
             </h2>
-            <p className="mt-0.5 truncate font-mono text-[11px] text-white/35">
+            <p className="mt-1 truncate font-mono text-xs leading-4 text-white/65">
               ID: {profile.id}
             </p>
           </div>
@@ -443,29 +449,29 @@ export default function AdminProfileDrawer({
             type="button"
             aria-label="Close"
             onClick={requestClose}
-            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-white/55 transition-colors hover:bg-white/10 hover:text-white"
+            className="btn-press inline-flex min-h-[44px] min-w-[44px] shrink-0 select-none items-center justify-center rounded-full border border-white/15 bg-white/[0.04] text-white/80 transition-colors hover:bg-white/15 hover:text-white"
           >
-            <svg className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+            <svg className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2} aria-hidden="true">
               <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
             </svg>
           </button>
         </div>
 
         {confirmDiscard && hasUnsavedChanges && (
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-amber-400/25 bg-amber-500/15 px-4 py-3 text-xs text-amber-100 sm:px-6">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-amber-400/30 bg-amber-500/15 px-4 py-3 text-sm leading-5 text-amber-100 sm:px-6">
             <span>You have unsaved edits in this drawer. Discard them?</span>
             <div className="flex items-center gap-2">
               <button
                 type="button"
                 onClick={() => setConfirmDiscard(false)}
-                className="inline-flex h-7 items-center justify-center rounded-lg border border-white/20 px-2.5 font-mono text-[11px] text-white hover:bg-white/10"
+                className="btn-press inline-flex min-h-[44px] items-center justify-center rounded-xl border border-white/25 px-4 py-2 font-mono text-xs leading-4 font-semibold text-white hover:bg-white/10"
               >
                 Keep editing
               </button>
               <button
                 type="button"
                 onClick={onClose}
-                className="inline-flex h-7 items-center justify-center rounded-lg bg-rose-500/30 px-2.5 font-mono text-[11px] font-semibold text-rose-100 hover:bg-rose-500/45"
+                className="btn-press inline-flex min-h-[44px] items-center justify-center rounded-xl bg-rose-500/35 px-4 py-2 font-mono text-xs leading-4 font-bold text-rose-100 hover:bg-rose-500/50"
               >
                 Discard &amp; Close
               </button>
@@ -474,15 +480,15 @@ export default function AdminProfileDrawer({
         )}
 
         {/* Scrollable body */}
-        <div className="flex-1 space-y-6 overflow-y-auto px-4 py-5 sm:px-6">
+        <div className="dark-scroll flex-1 space-y-6 overflow-y-auto overscroll-contain p-4 sm:p-6">
           {/* 1. Profile & Recovery Controls */}
-          <section className="rounded-2xl border border-white/10 bg-white/[0.03] p-4">
-            <h3 className="mb-3 font-mono text-xs font-semibold uppercase tracking-wider text-white/70">
-              Profile & Recovery
+          <section className="rounded-2xl border border-white/15 bg-white/[0.03] p-6">
+            <h3 className="mb-4 font-mono text-xs leading-4 font-bold uppercase tracking-[0.06em] text-white/85">
+              Profile &amp; Recovery
             </h3>
-            <form onSubmit={handleSaveProfile} className="grid gap-3 sm:grid-cols-3">
+            <form onSubmit={handleSaveProfile} className="grid gap-4 sm:grid-cols-3">
               <label className="block">
-                <span className="mb-1 block text-[11px] text-white/45">Name</span>
+                <span className="mb-2 block text-xs leading-4 font-semibold text-white/80">Name</span>
                 <input
                   type="text"
                   value={name}
@@ -493,7 +499,7 @@ export default function AdminProfileDrawer({
                 />
               </label>
               <label className="block">
-                <span className="mb-1 block text-[11px] text-white/45">Reg No.</span>
+                <span className="mb-2 block text-xs leading-4 font-semibold text-white/80">Reg No.</span>
                 <input
                   type="text"
                   value={regNo}
@@ -503,26 +509,41 @@ export default function AdminProfileDrawer({
                   style={{ textAlign: "left" }}
                 />
               </label>
-              <label className="block">
-                <span className="mb-1 block text-[11px] text-white/45">
-                  Set New PIN {profile.hasRecoveryPin && "(set ✓)"}
-                </span>
-                <input
-                  type="text"
-                  inputMode="numeric"
-                  maxLength={6}
-                  value={newPin}
-                  onChange={(e) => setNewPin(e.target.value.replace(/\D/g, ""))}
-                  placeholder="4–6 digits"
-                  className="glass-input px-3 py-2 text-left text-sm"
-                  style={{ textAlign: "left" }}
-                />
-              </label>
+              <div>
+                <label className="block">
+                  <span className="mb-2 block text-xs leading-4 font-semibold text-white/80">
+                    Set New PIN {profile.hasRecoveryPin && "(set ✓)"}
+                  </span>
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    maxLength={6}
+                    aria-invalid={Boolean(pinError)}
+                    value={newPin}
+                    onChange={(e) => {
+                      setNewPin(e.target.value.replace(/\D/g, ""));
+                      setPinError(null);
+                    }}
+                    onBlur={() => setPinError(validateProfilePin(newPin))}
+                    placeholder="4–6 digits"
+                    className={`glass-input px-3 py-2 text-left text-sm${
+                      pinError ? " glass-input--error" : ""
+                    }`}
+                    style={{ textAlign: "left" }}
+                  />
+                </label>
+                {pinError && (
+                  <p role="alert" className="mt-1 text-xs leading-4 text-rose-300">
+                    {pinError}
+                  </p>
+                )}
+              </div>
+
               <div className="flex flex-wrap items-center gap-2 sm:col-span-3">
                 <button
                   type="submit"
                   disabled={profileSaving}
-                  className="inline-flex h-8 items-center justify-center rounded-lg bg-sky-400 px-3.5 font-mono text-[11px] font-semibold text-[#0a0e1a] hover:opacity-90 disabled:opacity-40"
+                  className="btn-press inline-flex min-h-[44px] items-center justify-center rounded-xl bg-[#93C5FD] px-6 py-2 font-mono text-xs leading-4 font-bold text-[#0A0E1A] hover:opacity-90 disabled:opacity-40"
                 >
                   {profileSaving ? "Saving…" : "Save Profile"}
                 </button>
@@ -531,7 +552,7 @@ export default function AdminProfileDrawer({
                     type="button"
                     disabled={profileSaving}
                     onClick={() => patchProfile({ clearRecoveryPin: true }, "Recovery PIN cleared")}
-                    className="inline-flex h-8 items-center justify-center rounded-lg border border-amber-400/25 bg-amber-500/10 px-3 font-mono text-[11px] text-amber-300 hover:bg-amber-500/20"
+                    className="btn-press inline-flex min-h-[44px] items-center justify-center rounded-xl border border-amber-400/30 bg-amber-500/15 px-4 py-2 font-mono text-xs leading-4 font-semibold text-amber-200 hover:bg-amber-500/25"
                   >
                     Clear PIN
                   </button>
@@ -541,26 +562,26 @@ export default function AdminProfileDrawer({
                     type="button"
                     disabled={profileSaving}
                     onClick={() => patchProfile({ clearRecoveryKey: true }, "Backup key revoked")}
-                    className="inline-flex h-8 items-center justify-center rounded-lg border border-amber-400/25 bg-amber-500/10 px-3 font-mono text-[11px] text-amber-300 hover:bg-amber-500/20"
+                    className="btn-press inline-flex min-h-[44px] items-center justify-center rounded-xl border border-amber-400/30 bg-amber-500/15 px-4 py-2 font-mono text-xs leading-4 font-semibold text-amber-200 hover:bg-amber-500/25"
                   >
-                    Revoke Recovery Key
+                    Revoke Key
                   </button>
                 )}
                 <button
                   type="button"
                   disabled={syncLoading}
                   onClick={handleGenerateSyncCode}
-                  className="inline-flex h-8 items-center justify-center rounded-lg border border-white/15 bg-white/5 px-3 font-mono text-[11px] text-white/80 hover:bg-white/10 sm:ml-auto"
+                  className="btn-press inline-flex min-h-[44px] items-center justify-center rounded-xl border border-white/20 bg-white/[0.04] px-4 py-2 font-mono text-xs leading-4 font-semibold text-white/90 hover:bg-white/10 sm:ml-auto"
                 >
-                  {syncLoading ? "Generating…" : "Generate 6-Digit Sync Code"}
+                  {syncLoading ? "Generating…" : "Generate Sync Code"}
                 </button>
               </div>
             </form>
 
             {syncCode && (
-              <div className="mt-3 flex items-center justify-between rounded-xl border border-sky-400/30 bg-sky-500/10 px-4 py-2.5">
-                <span className="text-xs text-sky-200">One-time sync code (10 min):</span>
-                <span className="font-mono text-lg font-bold tracking-[0.25em] text-white">
+              <div className="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-sky-400/35 bg-sky-500/15 p-4">
+                <span className="text-sm leading-5 text-sky-100">One-time sync code (10 min):</span>
+                <span className="font-mono text-xl leading-7 font-bold tracking-[0.25em] text-white tabular-nums">
                   {syncCode}
                 </span>
               </div>
@@ -568,8 +589,9 @@ export default function AdminProfileDrawer({
 
             {profileMsg && (
               <p
-                className={`mt-2.5 font-mono text-xs ${
-                  profileMsg.type === "ok" ? "text-emerald-400" : "text-rose-400"
+                role={profileMsg.type === "err" ? "alert" : "status"}
+                className={`mt-3 font-mono text-xs leading-4 font-semibold ${
+                  profileMsg.type === "ok" ? "text-emerald-300" : "text-rose-300"
                 }`}
               >
                 {profileMsg.text}
@@ -578,10 +600,10 @@ export default function AdminProfileDrawer({
           </section>
 
           {/* 2. Marks Editor */}
-          <section className="rounded-2xl border border-white/10 bg-white/[0.03] p-4">
-            <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <h3 className="font-mono text-xs font-semibold uppercase tracking-wider text-white/70">
+          <section className="rounded-2xl border border-white/15 bg-white/[0.03] p-6">
+            <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center gap-2">
+                <h3 className="font-mono text-xs leading-4 font-bold uppercase tracking-[0.06em] text-white/85">
                   Subject Marks
                 </h3>
                 {(dirtySubjects.size > 0 || dirtyExtra.size > 0) && (
@@ -589,7 +611,7 @@ export default function AdminProfileDrawer({
                     type="button"
                     disabled={savingAll}
                     onClick={handleSaveAllDirtyMarks}
-                    className="inline-flex h-7 items-center justify-center rounded-lg border border-emerald-400/35 bg-emerald-500/15 px-2.5 font-mono text-[10px] font-semibold text-emerald-200 hover:bg-emerald-500/25 disabled:opacity-50"
+                    className="btn-press inline-flex min-h-[44px] items-center justify-center rounded-xl border border-emerald-400/35 bg-emerald-500/20 px-4 py-2 font-mono text-xs leading-4 font-bold text-emerald-200 hover:bg-emerald-500/30 disabled:opacity-50"
                   >
                     {savingAll
                       ? "Saving all…"
@@ -597,14 +619,14 @@ export default function AdminProfileDrawer({
                   </button>
                 )}
               </div>
-              <div className="flex gap-1 rounded-lg bg-white/5 p-1">
+              <div className="flex gap-2 rounded-xl border border-white/10 bg-white/[0.04] p-1">
                 {trimesters.map((t) => (
                   <button
                     key={t}
                     type="button"
                     onClick={() => setTrimesterTab(t)}
-                    className={`inline-flex h-7 items-center justify-center rounded-md px-2.5 font-mono text-[11px] font-semibold transition-colors ${
-                      trimesterTab === t ? "bg-white/15 text-white" : "text-white/45 hover:text-white/75"
+                    className={`btn-press inline-flex min-h-[44px] items-center justify-center rounded-lg px-4 py-2 font-mono text-xs leading-4 font-semibold transition-colors ${
+                      trimesterTab === t ? "bg-white/15 text-white" : "text-white/75 hover:text-white"
                     }`}
                   >
                     Trim {t}
@@ -613,7 +635,7 @@ export default function AdminProfileDrawer({
               </div>
             </div>
 
-            <div className="space-y-3">
+            <div className="space-y-4">
               {visibleSubjects.map((s) => {
                 const m = draftMarks[s.code] ?? {};
                 const grade = computeGrade(m);
@@ -625,45 +647,45 @@ export default function AdminProfileDrawer({
                 return (
                   <div
                     key={s.code}
-                    className={`rounded-xl border p-3.5 ${
+                    className={`rounded-xl border p-4 ${
                       isDirty
-                        ? "border-amber-400/35 bg-amber-500/[0.03]"
-                        : "border-white/10 bg-white/[0.025]"
+                        ? "border-amber-400/40 bg-amber-500/[0.04]"
+                        : "border-white/15 bg-white/[0.03]"
                     }`}
                   >
-                    <div className="mb-2.5 flex items-center justify-between gap-2">
+                    <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
                       <div className="min-w-0">
                         <div className="flex items-center gap-2">
-                          <span className="font-mono text-xs font-semibold" style={{ color: color.accent }}>
+                          <span className="font-mono text-xs leading-4 font-semibold" style={{ color: color.accent }}>
                             {s.code} · {s.short_name}
                           </span>
                           {isDirty && (
-                            <span className="rounded-full bg-amber-500/20 px-1.5 py-0.5 font-mono text-[9px] text-amber-200">
+                            <span className="rounded-full bg-amber-500/20 px-2 py-0 font-mono text-xs leading-4 font-semibold text-amber-200">
                               Unsaved
                             </span>
                           )}
                         </div>
-                        <p className="truncate text-xs text-white/70">{s.full_name}</p>
+                        <p className="mt-1 truncate text-sm leading-5 font-medium text-white/85">{s.full_name}</p>
                       </div>
-                      <div className="flex shrink-0 items-center gap-2">
-                        <span className="font-mono text-xs font-semibold text-white">
+                      <div className="flex shrink-0 items-center gap-3">
+                        <span className="font-mono text-sm leading-5 font-bold text-white tabular-nums">
                           {grade.grandTotal.toFixed(1)}/100
                         </span>
                         <button
                           type="button"
                           disabled={savingSubject === s.code}
                           onClick={() => handleSaveSubject(s.code)}
-                          className="inline-flex h-7 items-center justify-center rounded-lg border border-sky-400/30 bg-sky-500/15 px-2.5 font-mono text-[11px] font-semibold text-sky-200 hover:bg-sky-500/25 disabled:opacity-40"
+                          className="btn-press inline-flex min-h-[44px] items-center justify-center rounded-xl border border-sky-400/35 bg-sky-500/15 px-4 py-2 font-mono text-xs leading-4 font-semibold text-sky-200 hover:bg-sky-500/25 disabled:opacity-40"
                         >
                           {savingSubject === s.code ? "…" : "Save"}
                         </button>
                       </div>
                     </div>
 
-                    <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
+                    <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
                       {SCORE_FIELDS.map((f) => (
                         <label key={f.key} className="flex flex-col justify-between">
-                          <span className="mb-1 block font-mono text-[10px] text-white/45">
+                          <span className="mb-1 block font-mono text-xs leading-4 text-white/75">
                             {f.label} /{f.max}
                           </span>
                           <MarkInput
@@ -673,19 +695,19 @@ export default function AdminProfileDrawer({
                             max={f.max}
                             step={0.5}
                             onChange={(val) => updateDraftField(s.code, f.key, val)}
-                            className="glass-input px-1.5 py-1.5 text-xs disabled:opacity-60"
+                            className="glass-input px-2 py-2 text-sm disabled:opacity-60"
                           />
                         </label>
                       ))}
                     </div>
 
                     {hasMcqs && (
-                      <div className="mt-2.5 grid grid-cols-3 gap-2 border-t border-white/5 pt-2.5 sm:grid-cols-5">
+                      <div className="mt-3 grid grid-cols-3 gap-3 border-t border-white/10 pt-3 sm:grid-cols-5">
                         {[1, 2, 3, 4, 5].map((q) => {
                           const mcqKey = `mcq${q}` as keyof Marks;
                           return (
                             <label key={mcqKey} className="flex flex-col justify-between">
-                              <span className="mb-1 block font-mono text-[9px] text-white/45">
+                              <span className="mb-1 block font-mono text-xs leading-4 text-white/75">
                                 Q{q} /15
                               </span>
                               <MarkInput
@@ -694,7 +716,7 @@ export default function AdminProfileDrawer({
                                 max={15}
                                 step={0.5}
                                 onChange={(val) => updateMcqField(s.code, mcqKey, val)}
-                                className="glass-input px-1 py-1 text-xs"
+                                className="glass-input px-2 py-2 text-sm"
                               />
                             </label>
                           );
@@ -704,8 +726,9 @@ export default function AdminProfileDrawer({
 
                     {notice && (
                       <p
-                        className={`mt-2 font-mono text-[11px] ${
-                          notice.type === "err" ? "text-rose-400" : "text-emerald-400"
+                        role={notice.type === "err" ? "alert" : "status"}
+                        className={`mt-2 font-mono text-xs leading-4 font-semibold ${
+                          notice.type === "err" ? "text-rose-300" : "text-emerald-300"
                         }`}
                       >
                         {notice.text}
@@ -718,14 +741,14 @@ export default function AdminProfileDrawer({
 
             {/* Extra Marks */}
             {visibleExtraItems.length > 0 && (
-              <div className="mt-4 grid gap-3 border-t border-white/10 pt-4 sm:grid-cols-2">
+              <div className="mt-6 grid gap-4 border-t border-white/15 pt-6 sm:grid-cols-2">
                 {visibleExtraItems.map((item) => (
                   <div
                     key={item.key}
-                    className="flex items-end gap-2 rounded-xl border border-white/10 bg-white/[0.02] p-3"
+                    className="flex items-end gap-3 rounded-xl border border-white/15 bg-white/[0.03] p-4"
                   >
                     <label className="flex-1">
-                      <span className="mb-1 block font-mono text-[10px] text-white/50">
+                      <span className="mb-2 block font-mono text-xs leading-4 text-white/80">
                         {item.adminLabel} /{item.max} {dirtyExtra.has(item.key) && "•"}
                       </span>
                       <MarkInput
@@ -738,14 +761,14 @@ export default function AdminProfileDrawer({
                           setDirtyExtra((prev) => new Set(prev).add(item.key));
                           setConfirmDiscard(false);
                         }}
-                        className="glass-input h-8 py-0 text-xs"
+                        className="glass-input py-2 text-sm"
                       />
                     </label>
                     <button
                       type="button"
                       disabled={savingExtra === item.key}
                       onClick={() => handleSaveExtra(item.key, draftExtra[item.key] ?? null)}
-                      className="inline-flex h-8 shrink-0 items-center justify-center rounded-lg border border-white/15 bg-white/5 px-3 font-mono text-[11px] text-white/80 hover:bg-white/10"
+                      className="btn-press inline-flex min-h-[44px] shrink-0 items-center justify-center rounded-xl border border-white/20 bg-white/[0.05] px-4 py-2 font-mono text-xs leading-4 font-semibold text-white/90 hover:bg-white/10"
                     >
                       {savingExtra === item.key ? "…" : "Save"}
                     </button>
@@ -755,8 +778,9 @@ export default function AdminProfileDrawer({
             )}
             {extraNotice && (
               <p
-                className={`mt-2 font-mono text-[11px] ${
-                  extraNotice.type === "err" ? "text-rose-400" : "text-emerald-400"
+                role={extraNotice.type === "err" ? "alert" : "status"}
+                className={`mt-3 font-mono text-xs leading-4 font-semibold ${
+                  extraNotice.type === "err" ? "text-rose-300" : "text-emerald-300"
                 }`}
               >
                 {extraNotice.text}
@@ -765,40 +789,40 @@ export default function AdminProfileDrawer({
           </section>
 
           {/* 3. Linked Devices */}
-          <section className="rounded-2xl border border-white/10 bg-white/[0.03] p-4">
-            <h3 className="mb-3 font-mono text-xs font-semibold uppercase tracking-wider text-white/70">
+          <section className="rounded-2xl border border-white/15 bg-white/[0.03] p-6">
+            <h3 className="mb-4 font-mono text-xs leading-4 font-bold uppercase tracking-[0.06em] text-white/85">
               Linked Devices ({devices.length})
             </h3>
             {deviceError && (
-              <p className="mb-2.5 font-mono text-xs text-rose-400">{deviceError}</p>
+              <p role="alert" className="mb-3 font-mono text-xs leading-4 text-rose-300">{deviceError}</p>
             )}
             {devices.length === 0 ? (
-              <p className="text-xs text-white/40">No devices attached to this profile.</p>
+              <p className="text-sm leading-5 text-white/75">No devices attached to this profile.</p>
             ) : (
-              <div className="space-y-2">
+              <div className="space-y-3">
                 {devices.map((d) => (
                   <div
                     key={d.device_id}
-                    className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-white/10 bg-white/[0.02] px-3 py-2.5"
+                    className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-white/15 bg-white/[0.02] p-4"
                   >
                     <div className="min-w-0">
-                      <div className="flex items-center gap-2">
-                        <code className="font-mono text-[11px] text-white/80">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <code className="font-mono text-xs leading-4 text-white/90">
                           {d.device_id}
                         </code>
                         <span
-                          className={`rounded-full px-2 py-0.5 font-mono text-[9px] uppercase ${
+                          className={`rounded-full px-2 py-0 font-mono text-xs leading-4 font-semibold uppercase ${
                             d.revoked_at
-                              ? "bg-rose-500/15 text-rose-300"
+                              ? "bg-rose-500/20 text-rose-200"
                               : d.isClaimed
-                              ? "bg-emerald-500/15 text-emerald-300"
-                              : "bg-amber-500/15 text-amber-300"
+                              ? "bg-emerald-500/20 text-emerald-200"
+                              : "bg-amber-500/20 text-amber-200"
                           }`}
                         >
                           {d.revoked_at ? "Revoked" : d.isClaimed ? "Secured" : "Legacy"}
                         </span>
                       </div>
-                      <p className="mt-0.5 font-mono text-[10px] text-white/40">
+                      <p className="mt-1 font-mono text-xs leading-4 text-white/70">
                         Last seen: {new Date(d.last_seen_at).toLocaleString()}
                       </p>
                     </div>
@@ -806,10 +830,10 @@ export default function AdminProfileDrawer({
                       type="button"
                       disabled={deviceBusy === d.device_id}
                       onClick={() => handleToggleDevice(d)}
-                      className={`inline-flex h-7 items-center justify-center rounded-lg border px-2.5 font-mono text-[11px] ${
+                      className={`btn-press inline-flex min-h-[44px] items-center justify-center rounded-xl border px-4 py-2 font-mono text-xs leading-4 font-semibold ${
                         d.revoked_at
-                          ? "border-emerald-400/30 bg-emerald-500/10 text-emerald-300 hover:bg-emerald-500/20"
-                          : "border-rose-400/30 bg-rose-500/10 text-rose-300 hover:bg-rose-500/20"
+                          ? "border-emerald-400/35 bg-emerald-500/15 text-emerald-200 hover:bg-emerald-500/25"
+                          : "border-rose-400/35 bg-rose-500/15 text-rose-200 hover:bg-rose-500/25"
                       }`}
                     >
                       {deviceBusy === d.device_id
@@ -825,34 +849,35 @@ export default function AdminProfileDrawer({
           </section>
 
           {/* 4. Danger Zone */}
-          <section className="rounded-2xl border border-rose-500/20 bg-rose-500/[0.05] p-4">
-            <h3 className="mb-1.5 font-mono text-xs font-semibold uppercase tracking-wider text-rose-300">
+          <section className="rounded-2xl border border-rose-400/30 bg-rose-500/[0.05] p-6">
+            <h3 className="mb-2 font-mono text-xs leading-4 font-bold uppercase tracking-[0.06em] text-rose-300">
               Danger Zone
             </h3>
-            <p className="mb-3 text-xs text-white/50">
+            <p className="mb-4 max-w-[65ch] text-sm leading-5 text-white/80">
               Permanently deletes this profile, all marks, and all linked devices. Type{" "}
-              <code className="font-mono text-rose-300">DELETE</code> to confirm.
+              <code className="font-mono font-bold text-rose-300">DELETE</code> to confirm.
             </p>
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="flex flex-wrap items-center gap-3">
               <input
                 type="text"
+                aria-label="Type DELETE to confirm profile deletion"
                 value={deleteConfirm}
                 onChange={(e) => setDeleteConfirm(e.target.value)}
                 placeholder="Type DELETE"
-                className="glass-input h-8 max-w-[160px] px-3 py-0 text-left text-xs"
+                className="glass-input max-w-[180px] px-4 py-2 text-left text-sm"
                 style={{ textAlign: "left" }}
               />
               <button
                 type="button"
                 disabled={deleteConfirm !== "DELETE" || deleting}
                 onClick={handleDeleteProfile}
-                className="inline-flex h-8 items-center justify-center rounded-lg border border-rose-400/35 bg-rose-500/20 px-3.5 font-mono text-xs font-semibold text-rose-200 hover:bg-rose-500/30 disabled:cursor-not-allowed disabled:opacity-40"
+                className="btn-press inline-flex min-h-[44px] items-center justify-center rounded-xl border border-rose-400/40 bg-rose-500/20 px-6 py-2 font-mono text-xs leading-4 font-bold text-rose-200 hover:bg-rose-500/30 disabled:cursor-not-allowed disabled:opacity-40"
               >
                 {deleting ? "Deleting…" : "Delete Profile"}
               </button>
             </div>
             {deleteError && (
-              <p className="mt-2 font-mono text-xs text-rose-400">{deleteError}</p>
+              <p role="alert" className="mt-3 font-mono text-xs leading-4 text-rose-300">{deleteError}</p>
             )}
           </section>
         </div>
