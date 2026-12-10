@@ -17,12 +17,15 @@ import { uuidSchema } from "./validation";
 
 export const SESSION_COOKIE_NAME = "mba_device_session";
 const SESSION_MAX_AGE = 60 * 60 * 24 * 365;
+const COOKIE_REFRESH_WINDOW_SECONDS = 60 * 60 * 24 * 30;
 
 export interface AuthenticatedDevice {
   deviceId: string;
   profileId: string;
   via: "cookie" | "header";
   lastSeenAt?: string | null;
+  secretHash?: string | null;
+  needsCookieRefresh?: boolean;
 }
 
 const LAST_SEEN_REFRESH_MS = 5 * 60 * 1000;
@@ -34,8 +37,12 @@ export function shouldRefreshLastSeen(lastSeenAt?: string | null): boolean {
   return Date.now() - parsed >= LAST_SEEN_REFRESH_MS;
 }
 
-export function attachSessionCookie(res: NextResponse, deviceId: string): void {
-  const token = signSessionToken(deviceId);
+export function attachSessionCookie(
+  res: NextResponse,
+  deviceId: string,
+  secretHash?: string | null
+): void {
+  const token = signSessionToken(deviceId, undefined, secretHash);
   res.cookies.set(SESSION_COOKIE_NAME, token, {
     httpOnly: true,
     secure: process.env.NODE_ENV === "production",
@@ -58,16 +65,28 @@ export async function authenticateDevice(req: Request): Promise<AuthenticatedDev
   if (cookiePayload && uuidSchema.safeParse(cookiePayload.deviceId).success) {
     const { data: device } = await supabase
       .from("devices")
-      .select("device_id, profile_id, revoked_at, last_seen_at")
+      .select("device_id, profile_id, secret_hash, revoked_at, last_seen_at")
       .eq("device_id", cookiePayload.deviceId)
       .maybeSingle();
 
-    if (device && !device.revoked_at) {
+    if (
+      device &&
+      !device.revoked_at &&
+      (!cookiePayload.sv ||
+        !device.secret_hash ||
+        timingSafeEqualHex(cookiePayload.sv, device.secret_hash.slice(0, 16)))
+    ) {
+      const nowSec = Math.floor(Date.now() / 1000);
+      const needsCookieRefresh =
+        (!cookiePayload.sv && Boolean(device.secret_hash)) ||
+        cookiePayload.exp - nowSec < COOKIE_REFRESH_WINDOW_SECONDS;
       return {
         deviceId: device.device_id,
         profileId: device.profile_id,
         via: "cookie",
         lastSeenAt: device.last_seen_at ?? null,
+        secretHash: device.secret_hash ?? null,
+        needsCookieRefresh,
       };
     }
   }
@@ -109,6 +128,8 @@ export async function authenticateDevice(req: Request): Promise<AuthenticatedDev
         profileId: device.profile_id,
         via: "header",
         lastSeenAt: device.last_seen_at ?? null,
+        secretHash: device.secret_hash,
+        needsCookieRefresh: true,
       };
     }
 

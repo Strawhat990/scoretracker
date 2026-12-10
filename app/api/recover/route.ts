@@ -115,6 +115,7 @@ export async function POST(req: Request) {
         for (const row of exactRows) {
           if (row.recovery_pin_hash && verifySecretScrypt(parsed.data.pin, row.recovery_pin_hash)) {
             pinMatched.push({ id: row.id, name: row.name });
+            if (pinMatched.length > 1) break;
           }
         }
         if (pinMatched.length > 1) {
@@ -199,7 +200,7 @@ export async function POST(req: Request) {
       profileName: matchedProfileName,
       deviceSecret: issuedSecret,
     });
-    attachSessionCookie(res, targetDeviceId);
+    attachSessionCookie(res, targetDeviceId, secretHash);
     return res;
   } catch (err) {
     console.error("POST /api/recover error:", err);

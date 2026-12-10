@@ -1504,4 +1504,115 @@ describe("hardening and admin security invariants", () => {
       ["scp", 76],
     ]);
   });
+
+  it("binds session cookies to secret_hash rotation while preserving legacy cookies", async () => {
+    const deviceId = "12121212-3434-4565-8787-121212121212";
+    const profileId = "98989898-7676-4545-8321-989898989898";
+    const secretHashA = sha256Hex("secret-a-token-value-123456");
+    const secretHashB = sha256Hex("secret-b-token-value-123456");
+    let currentHash = secretHashA;
+
+    vi.doMock("@/lib/server/supabaseAdmin", () => ({
+      getSupabaseAdmin: () => ({
+        from: (table: string) => {
+          if (table === "devices") {
+            return {
+              select: () => ({
+                eq: () => ({
+                  maybeSingle: async () => ({
+                    data: {
+                      device_id: deviceId,
+                      profile_id: profileId,
+                      secret_hash: currentHash,
+                      revoked_at: null,
+                      last_seen_at: new Date().toISOString(),
+                    },
+                    error: null,
+                  }),
+                }),
+              }),
+            };
+          }
+          return {};
+        },
+      }),
+    }));
+
+    const { authenticateDevice } = await import("@/lib/server/auth");
+
+    const boundToken = signSessionToken(deviceId, TEST_SECRET, secretHashA);
+    const validRes = await authenticateDevice(
+      new Request("https://scoretracker-lyart.vercel.app/api/dashboard", {
+        headers: { cookie: `mba_device_session=${encodeURIComponent(boundToken)}` },
+      })
+    );
+    expect(validRes?.via).toBe("cookie");
+    expect(validRes?.needsCookieRefresh).toBe(false);
+
+    // Rotate secret_hash -> prior sv-bound cookie must be rejected
+    currentHash = secretHashB;
+    const rotatedRes = await authenticateDevice(
+      new Request("https://scoretracker-lyart.vercel.app/api/dashboard", {
+        headers: { cookie: `mba_device_session=${encodeURIComponent(boundToken)}` },
+      })
+    );
+    expect(rotatedRes).toBeNull();
+
+    // Legacy cookie without sv still works and requests silent upgrade
+    const legacyToken = signSessionToken(deviceId, TEST_SECRET);
+    const legacyRes = await authenticateDevice(
+      new Request("https://scoretracker-lyart.vercel.app/api/dashboard", {
+        headers: { cookie: `mba_device_session=${encodeURIComponent(legacyToken)}` },
+      })
+    );
+    expect(legacyRes?.via).toBe("cookie");
+    expect(legacyRes?.needsCookieRefresh).toBe(true);
+  });
+
+  it("avoids active 6-digit sync code collisions in allocateSyncCode", async () => {
+    let checkAttempt = 0;
+    const inserted: any[] = [];
+
+    const mockSupabase = {
+      from: (table: string) => {
+        if (table === "sync_codes") {
+          return {
+            delete: () => ({
+              lt: async () => ({ error: null }),
+            }),
+            select: () => ({
+              eq: () => ({
+                is: () => ({
+                  gt: () => ({
+                    limit: () => ({
+                      maybeSingle: async () => {
+                        checkAttempt++;
+                        return checkAttempt === 1
+                          ? { data: { code: "deadbe" }, error: null }
+                          : { data: null, error: null };
+                      },
+                    }),
+                  }),
+                }),
+              }),
+            }),
+            insert: async (row: any) => {
+              inserted.push(row);
+              return { error: null };
+            },
+          };
+        }
+        return {};
+      },
+    } as any;
+
+    const { allocateSyncCode } = await import("@/lib/server/marksHelpers");
+    const result = await allocateSyncCode(mockSupabase, "22222222-2222-4222-8222-222222222222");
+    expect(result.ok).toBe(true);
+    expect(checkAttempt).toBe(2);
+    expect(inserted).toHaveLength(1);
+    if (result.ok) {
+      expect(inserted[0].code_hash).toBe(hmacHex(result.code, "sync_code", TEST_SECRET));
+    }
+  });
 });

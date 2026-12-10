@@ -156,7 +156,6 @@ function SubjectCard({
                             <MarkInput
                               ariaLabel={`${subject.code} MCQ Q${num}`}
                               className="glass-input text-center px-1.5"
-                              style={cardStyle}
                               value={marks[mcqKey] as number | null | undefined}
                               max={15}
                               step={0.5}
@@ -200,7 +199,6 @@ function SubjectCard({
                   </span>
                   <MarkInput
                     ariaLabel={`${subject.code} ${f.label}`}
-                    style={cardStyle}
                     value={marks[f.key]}
                     max={currentMax}
                     step={0.5}
@@ -229,7 +227,6 @@ function SubjectCard({
               </span>
               <MarkInput
                 ariaLabel={`${subject.code} End Sem`}
-                style={cardStyle}
                 value={marks.end_sem}
                 max={MAX.end_sem_scaled}
                 step={0.5}

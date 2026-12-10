@@ -67,17 +67,45 @@ export async function saveMarksPatch(
 }
 
 /**
- * Allocates a short-lived 6-digit sync code hashed with HMAC-SHA256 under a random surrogate PK.
+ * Allocates a short-lived 6-digit sync code hashed with HMAC-SHA256 under a random surrogate PK,
+ * verifying no active code collides on code_hash and probabilistically pruning expired codes.
  */
 export async function allocateSyncCode(
   supabase: SupabaseClient,
   profileId: string
 ): Promise<{ ok: true; code: string } | { ok: false; error: string }> {
-  const code = generateSixDigitCode();
-  const codeHash = hmacHex(code, "sync_code");
-  const expiresAt = new Date(Date.now() + 10 * 60 * 1000).toISOString();
+  const nowMs = Date.now();
+  const nowIso = new Date(nowMs).toISOString();
+  const expiresAt = new Date(nowMs + 10 * 60 * 1000).toISOString();
+
+  if (Math.random() < 0.05) {
+    const pruneBefore = new Date(nowMs - 24 * 60 * 60 * 1000).toISOString();
+    Promise.resolve(supabase.from("sync_codes").delete().lt("expires_at", pruneBefore)).catch(
+      () => {}
+    );
+  }
 
   for (let attempt = 0; attempt < 5; attempt++) {
+    const code = generateSixDigitCode();
+    const codeHash = hmacHex(code, "sync_code");
+
+    const { data: activeCollision, error: checkErr } = await supabase
+      .from("sync_codes")
+      .select("code")
+      .eq("code_hash", codeHash)
+      .is("used_at", null)
+      .gt("expires_at", nowIso)
+      .limit(1)
+      .maybeSingle();
+
+    if (checkErr) {
+      console.error("Sync code collision check error:", checkErr.message);
+      return { ok: false, error: "Failed to create sync code" };
+    }
+    if (activeCollision) {
+      continue;
+    }
+
     const surrogateId = crypto.randomBytes(3).toString("hex");
     const { error } = await supabase.from("sync_codes").insert({
       code: surrogateId,

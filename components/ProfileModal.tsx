@@ -78,12 +78,14 @@ export default function ProfileModal({
   const [status, setStatus] = useState<"idle" | "loading" | "error" | "success">("idle");
   const [errorMsg, setErrorMsg] = useState("");
   const closeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
 
   useEffect(() => {
     const prevOverflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
+      if (e.key === "Escape") onCloseRef.current();
     };
     window.addEventListener("keydown", onKeyDown);
     return () => {
@@ -91,7 +93,7 @@ export default function ProfileModal({
       window.removeEventListener("keydown", onKeyDown);
       if (closeTimerRef.current) clearTimeout(closeTimerRef.current);
     };
-  }, [onClose]);
+  }, []);
 
   const pinValid = recoveryPin === "" || /^\d{4,6}$/.test(recoveryPin);
   const canClearExisting = Boolean(defaultName || defaultRegNo);

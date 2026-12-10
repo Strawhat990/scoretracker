@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   EXTRA_ITEM_BY_KEY,
   ExtraKey,
@@ -8,7 +8,7 @@ import {
   getExtraItemsForTrimester,
   isExtraKey,
 } from "@/lib/extraMarks";
-import { formatUserError } from "@/lib/device";
+import { fetchWithTimeout, formatUserError } from "@/lib/device";
 import { MAX, computeGrade } from "@/lib/grading";
 import { getSubjectColor } from "@/lib/subjectColors";
 import { Marks, Subject } from "@/types";
@@ -69,7 +69,7 @@ export default function AdminProfileDrawer({
   const [trimesterTab, setTrimesterTab] = useState<number>(1);
   const [draftMarks, setDraftMarks] = useState<Record<string, Partial<Marks>>>({});
   const [dirtySubjects, setDirtySubjects] = useState<Set<string>>(new Set());
-  const [savingSubject, setSavingSubject] = useState<string | null>(null);
+  const [savingSubjects, setSavingSubjects] = useState<Set<string>>(() => new Set());
   const [savingAll, setSavingAll] = useState(false);
   const [subjectNotice, setSubjectNotice] = useState<
     Record<string, { type: "ok" | "err"; text: string }>
@@ -79,7 +79,7 @@ export default function AdminProfileDrawer({
     () => createEmptyExtraMarksMap()
   );
   const [dirtyExtra, setDirtyExtra] = useState<Set<ExtraKey>>(new Set());
-  const [savingExtra, setSavingExtra] = useState<string | null>(null);
+  const [savingExtras, setSavingExtras] = useState<Set<string>>(() => new Set());
   const [extraNotice, setExtraNotice] = useState<{ type: "ok" | "err"; text: string } | null>(null);
 
   const [deviceBusy, setDeviceBusy] = useState<string | null>(null);
@@ -104,18 +104,21 @@ export default function AdminProfileDrawer({
     onClose();
   }, [hasUnsavedChanges, onClose]);
 
+  const requestCloseRef = useRef(requestClose);
+  requestCloseRef.current = requestClose;
+
   useEffect(() => {
     const prevOverflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") requestClose();
+      if (e.key === "Escape") requestCloseRef.current();
     };
     window.addEventListener("keydown", onKeyDown);
     return () => {
       document.body.style.overflow = prevOverflow;
       window.removeEventListener("keydown", onKeyDown);
     };
-  }, [requestClose]);
+  }, []);
 
   useEffect(() => {
     setName(profile.name ?? "");
@@ -158,10 +161,8 @@ export default function AdminProfileDrawer({
     setProfileSaving(true);
     setProfileMsg(null);
     try {
-      const res = await fetch(`/api/admin/profiles/${encodeURIComponent(profile.id)}`, {
+      const res = await fetchWithTimeout(`/api/admin/profiles/${encodeURIComponent(profile.id)}`, {
         method: "PATCH",
-        credentials: "include",
-        cache: "no-store",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
       });
@@ -209,11 +210,10 @@ export default function AdminProfileDrawer({
     setSyncLoading(true);
     setProfileMsg(null);
     try {
-      const res = await fetch(`/api/admin/profiles/${encodeURIComponent(profile.id)}/sync-code`, {
-        method: "POST",
-        credentials: "include",
-        cache: "no-store",
-      });
+      const res = await fetchWithTimeout(
+        `/api/admin/profiles/${encodeURIComponent(profile.id)}/sync-code`,
+        { method: "POST" }
+      );
       const data = await res.json().catch(() => ({}));
       if (!res.ok || !data?.code) {
         setProfileMsg({ type: "err", text: data?.error ?? "Could not generate code" });
@@ -257,7 +257,7 @@ export default function AdminProfileDrawer({
 
   async function handleSaveSubject(code: string): Promise<boolean> {
     const m = draftMarks[code] ?? {};
-    setSavingSubject(code);
+    setSavingSubjects((prev) => new Set(prev).add(code));
     setSubjectNotice((prev) => {
       const next = { ...prev };
       delete next[code];
@@ -276,12 +276,10 @@ export default function AdminProfileDrawer({
         cia3: m.cia3 ?? null,
         end_sem: m.end_sem != null ? Math.min(m.end_sem, MAX.end_sem_scaled) : null,
       };
-      const res = await fetch(
+      const res = await fetchWithTimeout(
         `/api/admin/profiles/${encodeURIComponent(profile.id)}/marks/${encodeURIComponent(code)}`,
         {
           method: "PUT",
-          credentials: "include",
-          cache: "no-store",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(payload),
         }
@@ -312,21 +310,23 @@ export default function AdminProfileDrawer({
       }));
       return false;
     } finally {
-      setSavingSubject(null);
+      setSavingSubjects((prev) => {
+        const next = new Set(prev);
+        next.delete(code);
+        return next;
+      });
     }
   }
 
   async function handleSaveExtra(type: ExtraKey, value: number | null): Promise<boolean> {
-    setSavingExtra(type);
+    setSavingExtras((prev) => new Set(prev).add(type));
     setExtraNotice(null);
     const label = EXTRA_ITEM_BY_KEY[type].adminLabel;
     try {
-      const res = await fetch(
+      const res = await fetchWithTimeout(
         `/api/admin/profiles/${encodeURIComponent(profile.id)}/extra-marks/${encodeURIComponent(type)}`,
         {
           method: "PUT",
-          credentials: "include",
-          cache: "no-store",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ marks: value }),
         }
@@ -348,7 +348,11 @@ export default function AdminProfileDrawer({
       setExtraNotice({ type: "err", text: formatUserError(err, "Network error") });
       return false;
     } finally {
-      setSavingExtra(null);
+      setSavingExtras((prev) => {
+        const next = new Set(prev);
+        next.delete(type);
+        return next;
+      });
     }
   }
 
@@ -370,10 +374,8 @@ export default function AdminProfileDrawer({
     setDeviceBusy(device.device_id);
     setDeviceError(null);
     try {
-      const res = await fetch(`/api/admin/devices/${encodeURIComponent(device.device_id)}`, {
+      const res = await fetchWithTimeout(`/api/admin/devices/${encodeURIComponent(device.device_id)}`, {
         method: "PATCH",
-        credentials: "include",
-        cache: "no-store",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ revoked: !device.revoked_at }),
       });
@@ -395,10 +397,8 @@ export default function AdminProfileDrawer({
     setDeleting(true);
     setDeleteError(null);
     try {
-      const res = await fetch(`/api/admin/profiles/${encodeURIComponent(profile.id)}`, {
+      const res = await fetchWithTimeout(`/api/admin/profiles/${encodeURIComponent(profile.id)}`, {
         method: "DELETE",
-        credentials: "include",
-        cache: "no-store",
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
@@ -415,7 +415,7 @@ export default function AdminProfileDrawer({
 
   const visibleSubjects = subjects.filter((s) => s.trimester === trimesterTab);
   const visibleExtraItems = getExtraItemsForTrimester(trimesterTab);
-  const trimesters = [...new Set(subjects.map((s) => s.trimester))].sort();
+  const trimesters = [...new Set(subjects.map((s) => s.trimester))].sort((a, b) => a - b);
 
   return (
     <div className="fixed inset-0 z-50 flex justify-end bg-black/70 backdrop-blur-sm">
@@ -651,11 +651,11 @@ export default function AdminProfileDrawer({
                         </span>
                         <button
                           type="button"
-                          disabled={savingSubject === s.code}
+                          disabled={savingSubjects.has(s.code)}
                           onClick={() => handleSaveSubject(s.code)}
                           className="inline-flex h-7 items-center justify-center rounded-lg border border-sky-400/30 bg-sky-500/15 px-2.5 font-mono text-[11px] font-semibold text-sky-200 hover:bg-sky-500/25 disabled:opacity-40"
                         >
-                          {savingSubject === s.code ? "…" : "Save"}
+                          {savingSubjects.has(s.code) ? "…" : "Save"}
                         </button>
                       </div>
                     </div>
@@ -743,11 +743,11 @@ export default function AdminProfileDrawer({
                     </label>
                     <button
                       type="button"
-                      disabled={savingExtra === item.key}
+                      disabled={savingExtras.has(item.key)}
                       onClick={() => handleSaveExtra(item.key, draftExtra[item.key] ?? null)}
                       className="inline-flex h-8 shrink-0 items-center justify-center rounded-lg border border-white/15 bg-white/5 px-3 font-mono text-[11px] text-white/80 hover:bg-white/10"
                     >
-                      {savingExtra === item.key ? "…" : "Save"}
+                      {savingExtras.has(item.key) ? "…" : "Save"}
                     </button>
                   </div>
                 ))}

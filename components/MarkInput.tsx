@@ -68,7 +68,9 @@ export default function MarkInput({
           if (!parsed.accept) return;
           setDraft(parsed.display);
           setClampedHigh(parsed.clampedHigh);
-          onChange(parsed.numeric);
+          if (parsed.numeric !== (value ?? null)) {
+            onChange(parsed.numeric);
+          }
         }}
         onBlur={() => {
           setFocused(false);
@@ -89,7 +91,9 @@ export default function MarkInput({
             const next = Math.max(0, Math.min(Number((base + delta).toFixed(2)), max));
             setDraft(String(next));
             setClampedHigh(false);
-            onChange(next);
+            if (next !== (value ?? null)) {
+              onChange(next);
+            }
           } else if (e.key === "Enter") {
             e.currentTarget.blur();
           }

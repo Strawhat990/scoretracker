@@ -3,7 +3,7 @@ import { authenticateDevice } from "@/lib/server/auth";
 import { logSecurityEvent } from "@/lib/server/audit";
 import { getClientIpHash, hashSecretScrypt } from "@/lib/server/crypto";
 import { verifySameOrigin } from "@/lib/server/origin";
-import { checkRateLimit } from "@/lib/server/rateLimit";
+import { checkMemoryRateLimit, checkRateLimit } from "@/lib/server/rateLimit";
 import { getSupabaseAdmin } from "@/lib/server/supabaseAdmin";
 import { profileUpdateSchema } from "@/lib/server/validation";
 
@@ -42,7 +42,7 @@ export async function PATCH(req: Request) {
         );
       }
     } else {
-      const metaRl = await checkRateLimit(`profile_meta:${auth.profileId}`, 30, 60, false);
+      const metaRl = checkMemoryRateLimit(`profile_meta:${auth.profileId}`, 30, 60);
       if (!metaRl.allowed) {
         return NextResponse.json(
           { error: "Too many profile updates. Please pause briefly." },

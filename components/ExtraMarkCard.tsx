@@ -63,7 +63,6 @@ function ExtraMarkCard({
           <MarkInput
             ariaLabel={label}
             className="glass-input w-16 text-center sm:w-20"
-            style={cardStyle}
             value={value}
             max={maxMarks}
             step={0.5}

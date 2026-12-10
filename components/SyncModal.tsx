@@ -14,6 +14,7 @@ interface SyncModalProps {
   isOffline?: boolean;
   hasPendingEdits?: boolean;
   onFlushPending?: () => void;
+  onLinked?: () => void;
   onClose: () => void;
   onSynced: () => void; // called after a successful redeem, to reload data
   onRecoveryKeyGenerated?: () => void;
@@ -34,6 +35,7 @@ export default function SyncModal({
   isOffline = false,
   hasPendingEdits = false,
   onFlushPending,
+  onLinked,
   onClose,
   onSynced,
   onRecoveryKeyGenerated,
@@ -55,11 +57,18 @@ export default function SyncModal({
   const offlineNow =
     isOffline || (typeof navigator !== "undefined" && navigator.onLine === false);
 
+  const onCloseRef = useRef(onClose);
+  const statusRef = useRef(status);
+  onCloseRef.current = onClose;
+  statusRef.current = status;
+
   useEffect(() => {
     const prevOverflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && status !== "success") onClose();
+      if (e.key === "Escape" && statusRef.current !== "success") {
+        onCloseRef.current();
+      }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => {
@@ -67,7 +76,7 @@ export default function SyncModal({
       window.removeEventListener("keydown", onKeyDown);
       if (syncTimerRef.current) clearTimeout(syncTimerRef.current);
     };
-  }, [onClose, status]);
+  }, []);
 
   useEffect(() => {
     if (!code || countdown <= 0) return;
@@ -125,6 +134,7 @@ export default function SyncModal({
     setErrorMsg("");
     try {
       await redeemSyncCode(entered);
+      onLinked?.();
       setStatus("success");
       syncTimerRef.current = setTimeout(() => {
         onSynced();

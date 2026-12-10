@@ -16,9 +16,12 @@ function useCountUp(target: number, duration = 600) {
     cancelAnimationFrame(rafRef.current);
     const from = fromRef.current;
     const delta = target - from;
-    if (delta === 0) return;
+    if (Math.abs(delta) < 0.001) {
+      if (from !== target) setDisplay(target);
+      return;
+    }
     const tick = (now: number) => {
-      if (!startRef.current) startRef.current = now;
+      if (startRef.current === null) startRef.current = now;
       const elapsed = now - startRef.current;
       const progress = Math.min(elapsed / duration, 1);
       // ease-out cubic
@@ -204,46 +207,66 @@ export default function DashboardPage() {
   const saveTimers = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
   const retryCounts = useRef<Record<string, number>>({});
   const inFlightKeysRef = useRef<Set<string>>(new Set());
+  const inFlightKeepaliveRef = useRef<Set<string>>(new Set());
+  const queuedFlushRef = useRef<Set<string>>(new Set());
   const failedKeysRef = useRef<Record<string, "offline" | "error" | "auth_error">>({});
   const dashboardSnapshotRef = useRef<DashboardResponse | null>(null);
   const serverSyncedOnceRef = useRef(false);
   const reauthPromiseRef = useRef<Promise<boolean> | null>(null);
 
-  const recomputeSaveState = useCallback((justSaved = false) => {
-    if (inFlightKeysRef.current.size > 0) {
-      setSaveState("saving");
-      return;
-    }
-    const failures = Object.values(failedKeysRef.current);
-    if (failures.includes("auth_error")) {
-      setSaveState("auth_error");
-      return;
-    }
-    if (failures.includes("offline")) {
-      setSaveState("offline");
-      return;
-    }
-    if (failures.includes("error")) {
-      setSaveState("error");
-      return;
-    }
-    const hasPending =
+  const hasPendingDrafts = useCallback(
+    () =>
       Object.keys(pendingMarksRef.current).length > 0 ||
-      Object.keys(pendingExtraRef.current).length > 0;
-    if (hasPending) {
-      if (typeof navigator !== "undefined" && navigator.onLine === false) {
-        setSaveState("offline");
-      } else {
-        setSaveState("saving");
-      }
-      return;
-    }
-    if (justSaved) {
-      setSaveState("saved");
-    } else {
-      setSaveState((prev) => (prev === "saved" ? "saved" : "idle"));
-    }
+      Object.keys(pendingExtraRef.current).length > 0,
+    []
+  );
+
+  const cancelPendingSyncState = useCallback(() => {
+    Object.values(saveTimers.current).forEach(clearTimeout);
+    saveTimers.current = {};
+    pendingMarksRef.current = {};
+    pendingExtraRef.current = {};
+    failedKeysRef.current = {};
+    retryCounts.current = {};
+    queuedFlushRef.current.clear();
+    inFlightKeepaliveRef.current.clear();
   }, []);
+
+  const recomputeSaveState = useCallback(
+    (justSaved = false) => {
+      if (inFlightKeysRef.current.size > 0) {
+        setSaveState("saving");
+        return;
+      }
+      const failures = Object.values(failedKeysRef.current);
+      if (failures.includes("auth_error")) {
+        setSaveState("auth_error");
+        return;
+      }
+      if (failures.includes("offline")) {
+        setSaveState("offline");
+        return;
+      }
+      if (failures.includes("error")) {
+        setSaveState("error");
+        return;
+      }
+      if (hasPendingDrafts()) {
+        if (typeof navigator !== "undefined" && navigator.onLine === false) {
+          setSaveState("offline");
+        } else {
+          setSaveState("saving");
+        }
+        return;
+      }
+      if (justSaved) {
+        setSaveState("saved");
+      } else {
+        setSaveState((prev) => (prev === "saved" ? "saved" : "idle"));
+      }
+    },
+    [hasPendingDrafts]
+  );
 
   const attemptReauth = useCallback(async (): Promise<boolean> => {
     if (reauthPromiseRef.current) return reauthPromiseRef.current;
@@ -314,9 +337,23 @@ export default function DashboardPage() {
         return;
       }
 
+      if (inFlightKeysRef.current.has(key)) {
+        if (!keepalive) {
+          queuedFlushRef.current.add(key);
+          return;
+        }
+        if (inFlightKeepaliveRef.current.has(key)) {
+          return;
+        }
+      }
+
       inFlightKeysRef.current.add(key);
+      if (keepalive) inFlightKeepaliveRef.current.add(key);
       delete failedKeysRef.current[key];
       recomputeSaveState();
+
+      let didSucceed = false;
+      let shouldFollowUp = false;
 
       try {
         await perform();
@@ -325,16 +362,16 @@ export default function DashboardPage() {
         setIsOffline(false);
         setSyncNotice(null);
         onSuccess();
+        didSucceed = true;
       } catch (err) {
         if (err instanceof ApiError) {
           if (err.status === 401 && !keepalive) {
             const recovered = await attemptReauth();
             if (recovered) {
-              inFlightKeysRef.current.delete(key);
-              retrySelf();
-              return;
+              shouldFollowUp = true;
+            } else {
+              failedKeysRef.current[key] = "auth_error";
             }
-            failedKeysRef.current[key] = "auth_error";
           } else if (err.status === 429) {
             failedKeysRef.current[key] = "error";
             if (!keepalive) {
@@ -343,8 +380,12 @@ export default function DashboardPage() {
             }
           } else if (err.status >= 400 && err.status < 500) {
             onQuarantine();
-            failedKeysRef.current[key] = err.status === 403 ? "auth_error" : "error";
-            setSyncNotice(err.message || errorFallback);
+            if (err.status === 403) {
+              failedKeysRef.current[key] = "auth_error";
+            } else {
+              delete failedKeysRef.current[key];
+              setSyncNotice(err.message || errorFallback);
+            }
           } else {
             failedKeysRef.current[key] = "error";
             if (!keepalive) {
@@ -368,7 +409,15 @@ export default function DashboardPage() {
         }
       } finally {
         inFlightKeysRef.current.delete(key);
-        recomputeSaveState(true);
+        inFlightKeepaliveRef.current.delete(key);
+        if (queuedFlushRef.current.has(key)) {
+          queuedFlushRef.current.delete(key);
+          shouldFollowUp = true;
+        }
+        recomputeSaveState(didSucceed);
+        if (shouldFollowUp && !keepalive) {
+          retrySelf();
+        }
       }
     },
     [attemptReauth, recomputeSaveState]
@@ -479,7 +528,7 @@ export default function DashboardPage() {
       setExtraMarks(extraMap);
 
       if (resolvedSubjects.length > 0) {
-        const available = [...new Set(resolvedSubjects.map((s) => s.trimester))].sort();
+        const available = [...new Set(resolvedSubjects.map((s) => s.trimester))].sort((a, b) => a - b);
         setTrimester((prev) => {
           if (available.includes(prev)) return prev;
           const next = available[0] ?? 1;
@@ -510,10 +559,7 @@ export default function DashboardPage() {
     try {
       const dashboard = await loadDashboard();
       applyDashboardSnapshot(dashboard, { fromServer: true });
-      if (
-        Object.keys(pendingMarksRef.current).length > 0 ||
-        Object.keys(pendingExtraRef.current).length > 0
-      ) {
+      if (hasPendingDrafts()) {
         flushAllPending(false);
       } else {
         recomputeSaveState();
@@ -529,10 +575,7 @@ export default function DashboardPage() {
       const networkFail = isNetworkError(err);
       if (dashboardSnapshotRef.current) {
         setIsOffline(true);
-        if (
-          Object.keys(pendingMarksRef.current).length > 0 ||
-          Object.keys(pendingExtraRef.current).length > 0
-        ) {
+        if (hasPendingDrafts()) {
           setSaveState("offline");
         }
         return;
@@ -543,7 +586,7 @@ export default function DashboardPage() {
     } finally {
       setLoading(false);
     }
-  }, [applyDashboardSnapshot, flushAllPending, recomputeSaveState]);
+  }, [applyDashboardSnapshot, flushAllPending, hasPendingDrafts, recomputeSaveState]);
 
   function switchTrimester(t: number) {
     setTrimester(t);
@@ -574,10 +617,7 @@ export default function DashboardPage() {
       setLoading(false);
       if (typeof navigator !== "undefined" && navigator.onLine === false) {
         setIsOffline(true);
-        if (
-          Object.keys(pendingMarksRef.current).length > 0 ||
-          Object.keys(pendingExtraRef.current).length > 0
-        ) {
+        if (hasPendingDrafts()) {
           setSaveState("offline");
         }
       }
@@ -649,7 +689,7 @@ export default function DashboardPage() {
       window.removeEventListener("offline", onOffline);
       window.removeEventListener("storage", onStorage);
     };
-  }, [applyDashboardSnapshot, flushAllPending, recomputeSaveState, syncFromServer]);
+  }, [applyDashboardSnapshot, flushAllPending, hasPendingDrafts, recomputeSaveState, syncFromServer]);
 
   useEffect(() => {
     if (!trimesterOpen) return;
@@ -659,6 +699,21 @@ export default function DashboardPage() {
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [trimesterOpen]);
+
+  const scheduleDraftFlush = useCallback(
+    (key: string, flushFn: () => void) => {
+      clearTimeout(saveTimers.current[key]);
+      if (typeof navigator !== "undefined" && navigator.onLine === false) {
+        setIsOffline(true);
+        failedKeysRef.current[key] = "offline";
+        recomputeSaveState();
+        return;
+      }
+      setSaveState("saving");
+      saveTimers.current[key] = setTimeout(flushFn, 400);
+    },
+    [recomputeSaveState]
+  );
 
   const handleBatchChange = useCallback(
     (subjectCode: string, patch: Partial<Marks>) => {
@@ -679,21 +734,11 @@ export default function DashboardPage() {
         },
       };
       writeJsonStorage(PENDING_MARKS_KEY, pendingMarksRef.current);
-
-      clearTimeout(saveTimers.current[subjectCode]);
-      if (typeof navigator !== "undefined" && navigator.onLine === false) {
-        setIsOffline(true);
-        failedKeysRef.current[subjectCode] = "offline";
-        recomputeSaveState();
-        return;
-      }
-
-      setSaveState("saving");
-      saveTimers.current[subjectCode] = setTimeout(() => {
+      scheduleDraftFlush(subjectCode, () => {
         void flushSubject(subjectCode);
-      }, 400);
+      });
     },
-    [profileId, flushSubject, recomputeSaveState]
+    [profileId, flushSubject, scheduleDraftFlush]
   );
 
   const handleChange = useCallback(
@@ -717,36 +762,36 @@ export default function DashboardPage() {
         [extraKey]: val,
       };
       writeJsonStorage(PENDING_EXTRA_KEY, pendingExtraRef.current);
-
-      const timerKey = `extra_${extraKey}`;
-      clearTimeout(saveTimers.current[timerKey]);
-      if (typeof navigator !== "undefined" && navigator.onLine === false) {
-        setIsOffline(true);
-        failedKeysRef.current[timerKey] = "offline";
-        recomputeSaveState();
-        return;
-      }
-      setSaveState("saving");
-      saveTimers.current[timerKey] = setTimeout(() => {
+      scheduleDraftFlush(`extra_${extraKey}`, () => {
         void flushExtra(extraKey);
-      }, 400);
+      });
     },
-    [profileId, flushExtra, recomputeSaveState]
+    [profileId, flushExtra, scheduleDraftFlush]
   );
 
   const availableTrimesters = useMemo(
-    () => [...new Set(allSubjects.map((s) => s.trimester))].sort(),
+    () => [...new Set(allSubjects.map((s) => s.trimester))].sort((a, b) => a - b),
     [allSubjects]
   );
 
+  const subjectGrades = useMemo(
+    () =>
+      subjects.map((s) => ({
+        subject: s,
+        grade: computeGrade(marks[s.code] ?? STABLE_EMPTY_MARKS),
+        color: getSubjectColor(s.code),
+      })),
+    [subjects, marks]
+  );
+
   const overall = useMemo(() => {
-    if (subjects.length === 0) return 0;
+    if (subjectGrades.length === 0) return 0;
     let sum = 0;
-    for (const s of subjects) {
-      sum += computeGrade(marks[s.code] ?? {}).grandTotal;
+    for (const item of subjectGrades) {
+      sum += item.grade.grandTotal;
     }
-    return sum / subjects.length;
-  }, [subjects, marks]);
+    return sum / subjectGrades.length;
+  }, [subjectGrades]);
 
   const showPinNudge = useMemo(() => {
     if (hasRecoveryPin || hasRecoveryKey || pinNudgeDismissed) return false;
@@ -860,7 +905,7 @@ export default function DashboardPage() {
         <div className="inline-flex max-w-full flex-wrap items-center justify-center gap-x-2 gap-y-1 rounded-2xl border border-white/15 bg-white/[0.05] px-3.5 py-1.5 shadow-lg backdrop-blur-md transition-all hover:border-white/25 hover:bg-white/[0.08] sm:rounded-full sm:px-4">
           <span className="inline-flex items-center gap-2">
             <span className="relative flex h-2 w-2 shrink-0">
-              <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
+              <span className="motion-safe:animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
               <span className="relative inline-flex h-2 w-2 rounded-full bg-emerald-400"></span>
             </span>
             <span className="text-[11px] font-medium uppercase tracking-wider text-white/50">Developed by</span>
@@ -1007,7 +1052,7 @@ export default function DashboardPage() {
           }`}
         >
           <div className="min-w-0 flex-1">
-            <p className="text-xs font-medium text-amber-100">
+            <p className={`text-xs font-medium ${saveState === "auth_error" ? "text-rose-100" : "text-amber-100"}`}>
               {saveState === "auth_error"
                 ? "Session expired or revoked"
                 : syncNotice
@@ -1017,7 +1062,9 @@ export default function DashboardPage() {
             <p className="text-[11px] text-white/60">
               {saveState === "auth_error"
                 ? "Recover your account to resume syncing marks across devices."
-                : "Edits are saved on this device and will sync automatically once connected."}
+                : isOffline || saveState === "offline" || saveState === "error"
+                ? "Edits are saved on this device and will sync automatically once connected."
+                : "Please check the entered value and try again."}
             </p>
           </div>
           <div className="flex shrink-0 items-center gap-2">
@@ -1028,7 +1075,7 @@ export default function DashboardPage() {
               >
                 Recover
               </a>
-            ) : (
+            ) : (isOffline || saveState === "offline" || saveState === "error" || hasPendingDrafts()) ? (
               <button
                 type="button"
                 onClick={() => {
@@ -1042,7 +1089,7 @@ export default function DashboardPage() {
               >
                 Retry sync
               </button>
-            )}
+            ) : null}
             {syncNotice && (
               <button
                 type="button"
@@ -1187,9 +1234,7 @@ export default function DashboardPage() {
               >
                 <p className="mb-3 font-mono text-[10px] uppercase tracking-widest text-white/40">Subject Scores</p>
                 <div className="space-y-2.5">
-                  {subjects.map((s) => {
-                    const grade = computeGrade(marks[s.code] ?? {});
-                    const color = getSubjectColor(s.code);
+                  {subjectGrades.map(({ subject: s, grade, color }) => {
                     return (
                       <div key={s.code}>
                         <div className="flex items-center justify-between mb-1">
@@ -1288,11 +1333,9 @@ export default function DashboardPage() {
           hasRecoveryKey={hasRecoveryKey}
           hasSession={Boolean(profileId)}
           isOffline={isOffline}
-          hasPendingEdits={
-            Object.keys(pendingMarksRef.current).length > 0 ||
-            Object.keys(pendingExtraRef.current).length > 0
-          }
+          hasPendingEdits={hasPendingDrafts()}
           onFlushPending={() => flushAllPending(false)}
+          onLinked={cancelPendingSyncState}
           onClose={() => setSyncOpen(false)}
           onRecoveryKeyGenerated={() => setHasRecoveryKey(true)}
           onSynced={() => {

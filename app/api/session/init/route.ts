@@ -39,7 +39,7 @@ export async function POST(req: Request) {
         profileId: existingAuth.profileId,
         status: "authenticated",
       });
-      attachSessionCookie(res, existingAuth.deviceId);
+      attachSessionCookie(res, existingAuth.deviceId, existingAuth.secretHash);
       return res;
     }
 
@@ -103,7 +103,7 @@ export async function POST(req: Request) {
               profileId: existingDevice.profile_id,
               status: "restored",
             });
-            attachSessionCookie(res, existingDevice.device_id);
+            attachSessionCookie(res, existingDevice.device_id, existingDevice.secret_hash);
             return res;
           }
 
@@ -166,7 +166,7 @@ export async function POST(req: Request) {
           deviceSecret: newSecret,
           status: "upgraded",
         });
-        attachSessionCookie(res, claimed.device_id);
+        attachSessionCookie(res, claimed.device_id, secretHash);
         return res;
       }
     }
@@ -207,7 +207,7 @@ export async function POST(req: Request) {
       deviceSecret: newSecret,
       status: "created",
     });
-    attachSessionCookie(res, newDeviceId);
+    attachSessionCookie(res, newDeviceId, secretHash);
     return res;
   } catch (err) {
     console.error("POST /api/session/init error:", err);

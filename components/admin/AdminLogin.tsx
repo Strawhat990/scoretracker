@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
+import { fetchWithTimeout, formatUserError } from "@/lib/device";
 
 export default function AdminLogin() {
   const router = useRouter();
@@ -16,10 +17,8 @@ export default function AdminLogin() {
     setError(null);
     setLoading(true);
     try {
-      const res = await fetch("/api/admin/login", {
+      const res = await fetchWithTimeout("/api/admin/login", {
         method: "POST",
-        credentials: "include",
-        cache: "no-store",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ username, password }),
       });
@@ -29,8 +28,8 @@ export default function AdminLogin() {
         return;
       }
       router.refresh();
-    } catch {
-      setError("Network error. Please try again.");
+    } catch (err: unknown) {
+      setError(formatUserError(err, "Network error. Please try again."));
     } finally {
       setLoading(false);
     }

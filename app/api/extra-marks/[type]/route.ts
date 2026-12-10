@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { authenticateDevice } from "@/lib/server/auth";
 import { verifySameOrigin } from "@/lib/server/origin";
-import { checkRateLimit } from "@/lib/server/rateLimit";
+import { checkMemoryRateLimit } from "@/lib/server/rateLimit";
 import { getSupabaseAdmin } from "@/lib/server/supabaseAdmin";
 import { EXTRA_MAX, extraMarkPatchSchema, isExtraKey } from "@/lib/server/validation";
 
@@ -43,7 +43,7 @@ export async function PUT(
       );
     }
 
-    const burstRl = await checkRateLimit(`extra_write:${auth.deviceId}`, 60, 60, false);
+    const burstRl = checkMemoryRateLimit(`extra_write:${auth.deviceId}`, 60, 60);
     if (!burstRl.allowed) {
       return NextResponse.json(
         { error: "Too many save requests. Please pause briefly." },

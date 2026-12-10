@@ -109,6 +109,27 @@ describe("network and auth error classification", () => {
     expect(isNetworkError(authErr)).toBe(false);
     expect(formatUserError(badInputErr)).toBe("Invalid mark values");
   });
+
+  it("throws ApiError cleanly when server returns non-JSON 502 error response", async () => {
+    vi.stubGlobal("window", {});
+    vi.stubGlobal("localStorage", { getItem: () => null, setItem: () => {}, removeItem: () => {} });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response("<html>Bad Gateway</html>", { status: 502 }))
+    );
+
+    const { createSyncCode, updateProfileDetails } = await import("@/lib/device");
+    await expect(createSyncCode()).rejects.toMatchObject({
+      name: "ApiError",
+      status: 502,
+      message: "Failed to create sync code",
+    });
+    await expect(updateProfileDetails({ name: "Alex" })).rejects.toMatchObject({
+      name: "ApiError",
+      status: 502,
+      message: "Failed to save profile",
+    });
+  });
 });
 
 describe("offline dashboard cache and draft reconciliation", () => {

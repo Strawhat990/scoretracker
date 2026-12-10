@@ -1,10 +1,10 @@
 "use client";
 
 import dynamic from "next/dynamic";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useDeferredValue, useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { computeGrade, hasEnteredMarks } from "@/lib/grading";
-import { formatUserError } from "@/lib/device";
+import { fetchWithTimeout, formatUserError } from "@/lib/device";
 import { getSubjectColor } from "@/lib/subjectColors";
 import { ExtraKey } from "@/lib/extraMarks";
 import { Marks } from "@/types";
@@ -38,6 +38,7 @@ export default function AdminDashboard({ username }: AdminDashboardProps) {
   const [tab, setTab] = useState<TabKey>("students");
   const [trimester, setTrimester] = useState<number>(1);
   const [search, setSearch] = useState("");
+  const deferredSearch = useDeferredValue(search);
   const [filter, setFilter] = useState<FilterKey>("all");
   const [sortBy, setSortBy] = useState<SortKey>("avg_desc");
   const [selectedProfileId, setSelectedProfileId] = useState<string | null>(null);
@@ -47,10 +48,8 @@ export default function AdminDashboard({ username }: AdminDashboardProps) {
     setActionError(null);
     setRefreshing(true);
     try {
-      const res = await fetch("/api/admin/overview", {
+      const res = await fetchWithTimeout("/api/admin/overview", {
         method: "GET",
-        credentials: "include",
-        cache: "no-store",
       });
       if (res.status === 401) {
         router.refresh();
@@ -77,10 +76,8 @@ export default function AdminDashboard({ username }: AdminDashboardProps) {
     setLoggingOut(true);
     setActionError(null);
     try {
-      const res = await fetch("/api/admin/logout", {
+      const res = await fetchWithTimeout("/api/admin/logout", {
         method: "POST",
-        credentials: "include",
-        cache: "no-store",
       });
       if (!res.ok) {
         throw new Error("Could not sign out cleanly. Try again.");
@@ -98,7 +95,7 @@ export default function AdminDashboard({ username }: AdminDashboardProps) {
   );
 
   const availableTrimesters = useMemo(
-    () => [...new Set((data?.subjects ?? []).map((s) => s.trimester))].sort(),
+    () => [...new Set((data?.subjects ?? []).map((s) => s.trimester))].sort((a, b) => a - b),
     [data?.subjects]
   );
 
@@ -148,12 +145,16 @@ export default function AdminDashboard({ username }: AdminDashboardProps) {
       const pDevices = devicesByProfile.get(p.id) ?? [];
       let total = 0;
       let enteredSubjects = 0;
+      const trimEvaluatedTotals: [string, number][] = [];
       for (const s of subjectsForTrim) {
         const row = pMarksByCode?.get(s.code);
         if (!row) continue;
         const g = computeGrade(row);
         total += g.grandTotal;
-        if (g.evaluatedMax > 0) enteredSubjects++;
+        if (g.evaluatedMax > 0) {
+          enteredSubjects++;
+          trimEvaluatedTotals.push([s.code, g.grandTotal]);
+        }
       }
       const avg = subjectsForTrim.length > 0 ? total / subjectsForTrim.length : 0;
       const anyMarks = pMarks.some(hasEnteredMarks);
@@ -171,6 +172,7 @@ export default function AdminDashboard({ username }: AdminDashboardProps) {
         devices: pDevices,
         avg,
         enteredSubjects,
+        trimEvaluatedTotals,
         anyMarks,
         lastSeen,
         hasLegacyDevice,
@@ -179,7 +181,7 @@ export default function AdminDashboard({ username }: AdminDashboardProps) {
   }, [data, marksByProfile, devicesByProfile, subjectsForTrim]);
 
   const filteredProfiles = useMemo(() => {
-    const q = search.trim().toLowerCase();
+    const q = deferredSearch.trim().toLowerCase();
     return enrichedProfiles
       .filter((item) => {
         if (filter === "active" && !item.anyMarks) return false;
@@ -210,9 +212,9 @@ export default function AdminDashboard({ username }: AdminDashboardProps) {
         }
         const aTime = a.lastSeen ?? a.profile.updated_at ?? "";
         const bTime = b.lastSeen ?? b.profile.updated_at ?? "";
-        return bTime.localeCompare(aTime);
+        return bTime > aTime ? 1 : bTime < aTime ? -1 : 0;
       });
-  }, [enrichedProfiles, filter, search, sortBy]);
+  }, [enrichedProfiles, filter, deferredSearch, sortBy]);
 
   const stats = useMemo(() => {
     let withMarksCount = 0;
@@ -257,18 +259,13 @@ export default function AdminDashboard({ username }: AdminDashboardProps) {
       accMap.set(s.code, { count: 0, sum: 0, min: Infinity, max: -Infinity });
     }
     for (const item of enrichedProfiles) {
-      if (!item.marksByCode) continue;
-      for (const s of subjectsForTrim) {
-        const row = item.marksByCode.get(s.code);
-        if (!row) continue;
-        const g = computeGrade(row);
-        if (g.evaluatedMax > 0) {
-          const acc = accMap.get(s.code)!;
-          acc.count++;
-          acc.sum += g.grandTotal;
-          if (g.grandTotal > acc.max) acc.max = g.grandTotal;
-          if (g.grandTotal < acc.min) acc.min = g.grandTotal;
-        }
+      for (const [code, grandTotal] of item.trimEvaluatedTotals) {
+        const acc = accMap.get(code);
+        if (!acc) continue;
+        acc.count++;
+        acc.sum += grandTotal;
+        if (grandTotal > acc.max) acc.max = grandTotal;
+        if (grandTotal < acc.min) acc.min = grandTotal;
       }
     }
     return subjectsForTrim.map((s) => {

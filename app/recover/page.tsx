@@ -40,11 +40,12 @@ export default function RecoverPage() {
   }, []);
 
   useEffect(() => {
+    let cancelled = false;
     (async () => {
       const isForced = new URLSearchParams(window.location.search).get("force") === "true";
-      setForceShow(isForced);
+      if (!cancelled) setForceShow(isForced);
       if (isForced) {
-        setStep("form");
+        if (!cancelled) setStep("form");
         return;
       }
 
@@ -58,6 +59,7 @@ export default function RecoverPage() {
       if (hasLocalDevice) {
         try {
           const data = await loadDashboard();
+          if (cancelled) return;
           if (Array.isArray(data.marks) && data.marks.length > 0) {
             localStorage.setItem(RECOVERY_DONE_KEY, "true");
             router.replace("/");
@@ -68,8 +70,11 @@ export default function RecoverPage() {
         }
       }
 
-      setStep("form");
+      if (!cancelled) setStep("form");
     })();
+    return () => {
+      cancelled = true;
+    };
   }, [router]);
 
   async function handleSubmit(e: React.FormEvent) {

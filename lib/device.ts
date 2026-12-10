@@ -183,6 +183,27 @@ export function getAuthHeaders(): Record<string, string> {
   return {};
 }
 
+export async function fetchWithTimeout(
+  input: string,
+  init: RequestInit = {},
+  timeoutMs = 12000
+): Promise<Response> {
+  const shouldTimeout = !init.keepalive && !init.signal && timeoutMs > 0;
+  const controller = shouldTimeout ? new AbortController() : null;
+  const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
+
+  try {
+    return await fetch(input, {
+      cache: init.cache ?? "no-store",
+      ...init,
+      signal: init.signal ?? controller?.signal,
+      credentials: init.credentials ?? "include",
+    });
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
 export async function apiFetch(
   input: string,
   init: RequestInit = {},
@@ -197,21 +218,45 @@ export async function apiFetch(
     headers.set("Content-Type", "application/json");
   }
 
-  const shouldTimeout = !init.keepalive && !init.signal && timeoutMs > 0;
-  const controller = shouldTimeout ? new AbortController() : null;
-  const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
+  return fetchWithTimeout(input, { ...init, headers }, timeoutMs);
+}
 
-  try {
-    return await fetch(input, {
-      cache: init.cache ?? "no-store",
-      ...init,
-      signal: init.signal ?? controller?.signal,
-      credentials: "include",
-      headers,
-    });
-  } finally {
-    if (timer) clearTimeout(timer);
+async function parseJsonSafe(res: Response): Promise<any> {
+  return res.json().catch(() => null);
+}
+
+async function putWithKeepalive(
+  url: string,
+  payload: unknown,
+  fallbackError: string,
+  keepalive: boolean
+): Promise<void> {
+  const res = await apiFetch(url, {
+    method: "PUT",
+    body: JSON.stringify(payload),
+    keepalive,
+  });
+  if (!res.ok) {
+    const err = await parseJsonSafe(res);
+    throw new ApiError(res.status, err?.error ?? fallbackError);
   }
+}
+
+async function requestJsonOrThrow<T>(
+  url: string,
+  fallbackError: string,
+  payload?: unknown,
+  method = "POST"
+): Promise<T> {
+  const res = await apiFetch(url, {
+    method,
+    ...(payload !== undefined ? { body: JSON.stringify(payload) } : {}),
+  });
+  const data = await parseJsonSafe(res);
+  if (!res.ok) {
+    throw new ApiError(res.status, data?.error ?? fallbackError);
+  }
+  return (data ?? {}) as T;
 }
 
 let sessionInitPromise: Promise<{ deviceId: string; profileId: string }> | null = null;
@@ -265,8 +310,8 @@ export async function ensureSession(): Promise<{
       }
     }
 
-    const data = await res.json();
-    if (!res.ok) {
+    const data = await parseJsonSafe(res);
+    if (!res.ok || !data) {
       throw new ApiError(res.status, data?.error ?? "Failed to initialize device session");
     }
 
@@ -302,15 +347,15 @@ export async function loadDashboard(): Promise<DashboardResponse> {
       return json;
     }
     if (fastRes.status !== 401) {
-      const errJson = await fastRes.json().catch(() => ({}));
+      const errJson = await parseJsonSafe(fastRes);
       throw new ApiError(fastRes.status, errJson?.error ?? "Failed to load grade data");
     }
   }
 
   await ensureSession();
   const res = await apiFetch("/api/dashboard", { method: "GET" });
-  const json = await res.json();
-  if (!res.ok) {
+  const json = await parseJsonSafe(res);
+  if (!res.ok || !json) {
     throw new ApiError(res.status, json?.error ?? "Failed to load grade data");
   }
   if (json.profileId) localStorage.setItem(PROFILE_ID_KEY, json.profileId);
@@ -322,15 +367,12 @@ export async function saveSubjectMarks(
   patch: Partial<Marks>,
   keepalive = false
 ): Promise<void> {
-  const res = await apiFetch(`/api/marks/${encodeURIComponent(subjectCode)}`, {
-    method: "PUT",
-    body: JSON.stringify(patch),
-    keepalive,
-  });
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({}));
-    throw new ApiError(res.status, err?.error ?? "Failed to save marks");
-  }
+  await putWithKeepalive(
+    `/api/marks/${encodeURIComponent(subjectCode)}`,
+    patch,
+    "Failed to save marks",
+    keepalive
+  );
 }
 
 export async function saveExtraMark(
@@ -338,15 +380,12 @@ export async function saveExtraMark(
   marks: number | null,
   keepalive = false
 ): Promise<void> {
-  const res = await apiFetch(`/api/extra-marks/${encodeURIComponent(type)}`, {
-    method: "PUT",
-    body: JSON.stringify({ marks }),
-    keepalive,
-  });
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({}));
-    throw new ApiError(res.status, err?.error ?? "Failed to save extra marks");
-  }
+  await putWithKeepalive(
+    `/api/extra-marks/${encodeURIComponent(type)}`,
+    { marks },
+    "Failed to save extra marks",
+    keepalive
+  );
 }
 
 export async function updateProfileDetails(payload: {
@@ -354,25 +393,24 @@ export async function updateProfileDetails(payload: {
   reg_no?: string | null;
   recoveryPin?: string;
 }): Promise<{ hasRecoveryPin?: boolean }> {
-  const res = await apiFetch("/api/profile", {
-    method: "PATCH",
-    body: JSON.stringify(payload),
-  });
-  const data = await res.json();
-  if (!res.ok) {
-    throw new Error(data?.error ?? "Failed to save profile");
-  }
-  return data;
+  return requestJsonOrThrow<{ hasRecoveryPin?: boolean }>(
+    "/api/profile",
+    "Failed to save profile",
+    payload,
+    "PATCH"
+  );
 }
 
 /** Generates a 6-digit sync code for this device's profile. */
 export async function createSyncCode(): Promise<string> {
-  const res = await apiFetch("/api/sync/create", { method: "POST" });
-  const data = await res.json();
-  if (!res.ok || !data?.code) {
-    throw new Error(data?.error ?? "Failed to create sync code");
+  const data = await requestJsonOrThrow<{ code?: string }>(
+    "/api/sync/create",
+    "Failed to create sync code"
+  );
+  if (!data.code) {
+    throw new ApiError(500, "Failed to create sync code");
   }
-  return data.code as string;
+  return data.code;
 }
 
 /** Redeems a 6-digit code, linking this device to the target profile. */
@@ -381,9 +419,9 @@ export async function redeemSyncCode(code: string): Promise<string> {
     method: "POST",
     body: JSON.stringify({ code }),
   });
-  const data = await res.json();
+  const data = await parseJsonSafe(res);
   if (!res.ok || !data?.profileId) {
-    throw new Error(data?.error ?? "Invalid or expired code");
+    throw new ApiError(res.status, data?.error ?? "Invalid or expired code");
   }
   clearPendingDrafts();
   clearProfileCaches();
@@ -394,12 +432,14 @@ export async function redeemSyncCode(code: string): Promise<string> {
 }
 
 export async function generateBackupRecoveryKey(): Promise<string> {
-  const res = await apiFetch("/api/session/recovery-key", { method: "POST" });
-  const data = await res.json();
-  if (!res.ok || !data?.recoveryKey) {
-    throw new Error(data?.error ?? "Failed to generate recovery key");
+  const data = await requestJsonOrThrow<{ recoveryKey?: string }>(
+    "/api/session/recovery-key",
+    "Failed to generate recovery key"
+  );
+  if (!data.recoveryKey) {
+    throw new ApiError(500, "Failed to generate recovery key");
   }
-  return data.recoveryKey as string;
+  return data.recoveryKey;
 }
 
 export async function recoverAccount(
@@ -407,19 +447,17 @@ export async function recoverAccount(
     | { mode: "key"; recoveryKey: string }
     | { mode: "pin"; regNo: string; pin: string }
 ): Promise<{ profileName: string | null }> {
-  const res = await apiFetch("/api/recover", {
-    method: "POST",
-    body: JSON.stringify(payload),
-  });
-  const data = await res.json();
-  if (!res.ok) {
-    throw new Error(data?.error ?? "Recovery failed");
-  }
+  const data = await requestJsonOrThrow<{
+    deviceId?: string;
+    profileId?: string;
+    deviceSecret?: string;
+    profileName?: string | null;
+  }>("/api/recover", "Recovery failed", payload);
   clearPendingDrafts();
   clearProfileCaches();
   if (data.deviceId) localStorage.setItem(DEVICE_ID_KEY, data.deviceId);
   if (data.profileId) localStorage.setItem(PROFILE_ID_KEY, data.profileId);
   if (data.deviceSecret) localStorage.setItem(DEVICE_SECRET_KEY, data.deviceSecret);
   localStorage.setItem(RECOVERY_DONE_KEY, "true");
-  return { profileName: (data.profileName as string | null) ?? null };
+  return { profileName: data.profileName ?? null };
 }

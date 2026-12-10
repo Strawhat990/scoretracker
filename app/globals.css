@@ -79,7 +79,6 @@
   }
   @media (hover: hover) and (pointer: fine) {
     .glass-card:not(.is-open):hover {
-      will-change: transform;
       border-color: color-mix(in srgb, var(--accent, #93c5fd) 45%, transparent);
       box-shadow: 0 0 22px 1px var(--glow, rgba(147, 197, 253, 0.35)),
         inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 8px 30px rgba(0, 0, 0, 0.4);

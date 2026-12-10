@@ -80,11 +80,12 @@ export async function POST(req: Request) {
     }
 
     const rotatedSecret = generateDeviceSecret();
+    const secretHash = sha256Hex(rotatedSecret);
     const { error: updateErr } = await supabase
       .from("devices")
       .update({
         profile_id: redeemed.profile_id,
-        secret_hash: sha256Hex(rotatedSecret),
+        secret_hash: secretHash,
         claimed_at: now,
         last_seen_at: now,
       })
@@ -92,6 +93,11 @@ export async function POST(req: Request) {
 
     if (updateErr) {
       console.error("Device link error:", updateErr.message);
+      await supabase
+        .from("sync_codes")
+        .update({ used_at: null })
+        .eq("code_hash", codeHash)
+        .eq("used_at", now);
       return NextResponse.json({ error: "Failed to link device" }, { status: 500 });
     }
 
@@ -107,7 +113,7 @@ export async function POST(req: Request) {
       profileId: redeemed.profile_id,
       deviceSecret: rotatedSecret,
     });
-    attachSessionCookie(res, auth.deviceId);
+    attachSessionCookie(res, auth.deviceId, secretHash);
     return res;
   } catch (err) {
     console.error("POST /api/sync/redeem error:", err);

@@ -94,8 +94,8 @@ export async function GET(req: Request) {
       }
     );
 
-    if (auth.via === "header") {
-      attachSessionCookie(res, auth.deviceId);
+    if (auth.via === "header" || auth.needsCookieRefresh) {
+      attachSessionCookie(res, auth.deviceId, auth.secretHash);
     }
 
     return res;

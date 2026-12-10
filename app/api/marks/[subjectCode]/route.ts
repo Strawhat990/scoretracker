@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { authenticateDevice } from "@/lib/server/auth";
 import { saveMarksPatch } from "@/lib/server/marksHelpers";
 import { verifySameOrigin } from "@/lib/server/origin";
-import { checkRateLimit } from "@/lib/server/rateLimit";
+import { checkMemoryRateLimit } from "@/lib/server/rateLimit";
 import { isValidSubjectCode } from "@/lib/server/subjectsCache";
 import { getSupabaseAdmin } from "@/lib/server/supabaseAdmin";
 import { marksPatchSchema } from "@/lib/server/validation";
@@ -45,10 +45,17 @@ export async function PUT(
       return NextResponse.json({ error: "Empty patch" }, { status: 400 });
     }
 
+    const burstRl = checkMemoryRateLimit(`marks_write:${auth.deviceId}`, 120, 60);
+    if (!burstRl.allowed) {
+      return NextResponse.json(
+        { error: "Too many save requests. Please pause briefly." },
+        { status: 429, headers: { "Retry-After": String(burstRl.retryAfterSeconds) } }
+      );
+    }
+
     const supabase = getSupabaseAdmin();
 
-    const [burstRl, subjectExists, existingResult] = await Promise.all([
-      checkRateLimit(`marks_write:${auth.deviceId}`, 120, 60, false),
+    const [subjectExists, existingResult] = await Promise.all([
       isValidSubjectCode(subjectCode),
       supabase
         .from("marks")
@@ -57,13 +64,6 @@ export async function PUT(
         .eq("subject_code", subjectCode)
         .maybeSingle(),
     ]);
-
-    if (!burstRl.allowed) {
-      return NextResponse.json(
-        { error: "Too many save requests. Please pause briefly." },
-        { status: 429, headers: { "Retry-After": String(burstRl.retryAfterSeconds) } }
-      );
-    }
 
     if (!subjectExists) {
       return NextResponse.json({ error: "Unknown subject" }, { status: 404 });

@@ -179,12 +179,18 @@ export function parseCookieHeader(cookieHeader: string | null, name: string): st
 export interface SessionPayload {
   deviceId: string;
   exp: number;
+  sv?: string;
 }
 
-export function signSessionToken(deviceId: string, secret?: string): string {
+export function signSessionToken(
+  deviceId: string,
+  secret?: string,
+  secretHash?: string | null
+): string {
   const payload: SessionPayload = {
     deviceId,
     exp: Math.floor(Date.now() / 1000) + SESSION_TTL_SECONDS,
+    ...(secretHash ? { sv: secretHash.slice(0, 16) } : {}),
   };
   const encoded = Buffer.from(JSON.stringify(payload), "utf8").toString("base64url");
   const sig = hmacHex(encoded, "session", secret);
@@ -207,7 +213,9 @@ export function verifySessionToken(token: string | undefined, secret?: string): 
     if (
       typeof parsed?.deviceId !== "string" ||
       typeof parsed?.exp !== "number" ||
-      parsed.exp < Math.floor(Date.now() / 1000)
+      !Number.isFinite(parsed.exp) ||
+      parsed.exp < Math.floor(Date.now() / 1000) ||
+      (parsed.sv !== undefined && typeof parsed.sv !== "string")
     ) {
       return null;
     }
