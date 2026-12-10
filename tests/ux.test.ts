@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { getExtraItemsForTrimester } from "@/lib/extraMarks";
 import { parseMarkDraft } from "@/lib/grading";
 import {
   ApiError,
@@ -143,7 +144,10 @@ describe("offline dashboard cache and draft reconciliation", () => {
           end_sem: null,
         },
       ],
-      extraMarks: [{ type: "mentoring", marks: 40 }],
+      extraMarks: [
+        { type: "mentoring", marks: 40 },
+        { type: "mentoring_t2", marks: 44 },
+      ],
       profile: {
         name: "Alex",
         reg_no: "2410506",
@@ -159,7 +163,7 @@ describe("offline dashboard cache and draft reconciliation", () => {
     const reconciled = reconcileDashboardData(
       cached!.data,
       { MBA131: { cia1: 14.5, cia2: null } },
-      { aim: 85 }
+      { aim: 85, scp: 91 }
     );
 
     expect(reconciled.marksMap.MBA131.cia1).toBe(14.5);
@@ -167,6 +171,22 @@ describe("offline dashboard cache and draft reconciliation", () => {
     expect(reconciled.marksMap.MBA131.class_participation).toBe(14);
     expect(reconciled.extraMap.mentoring).toBe(40);
     expect(reconciled.extraMap.aim).toBe(85);
+    expect(reconciled.extraMap.mentoring_t2).toBe(44);
+    expect(reconciled.extraMap.scp).toBe(91);
+
+    expect(getExtraItemsForTrimester(1).map((i) => ({ key: i.key, max: i.max }))).toEqual([
+      { key: "mentoring", max: 50 },
+      { key: "aim", max: 100 },
+    ]);
+    expect(getExtraItemsForTrimester(2).map((i) => ({
+      key: i.key,
+      label: i.label,
+      shortLabel: i.shortLabel,
+      max: i.max,
+    }))).toEqual([
+      { key: "mentoring_t2", label: "Mentoring", shortLabel: "MEN", max: 50 },
+      { key: "scp", label: "Social Concern Project", shortLabel: "SCP", max: 100 },
+    ]);
 
     storage.setItem(PROFILE_DRAFT_KEY, '{"name":"Draft"}');
     storage.setItem(PROFILE_PROMPT_DISMISSED_KEY, "true");

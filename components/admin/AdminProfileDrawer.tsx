@@ -1,6 +1,13 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import {
+  EXTRA_ITEM_BY_KEY,
+  ExtraKey,
+  createEmptyExtraMarksMap,
+  getExtraItemsForTrimester,
+  isExtraKey,
+} from "@/lib/extraMarks";
 import { formatUserError } from "@/lib/device";
 import { MAX, computeGrade } from "@/lib/grading";
 import { getSubjectColor } from "@/lib/subjectColors";
@@ -20,7 +27,7 @@ interface AdminProfileDrawerProps {
     patch: Partial<Pick<AdminProfile, "name" | "reg_no" | "hasRecoveryPin" | "hasRecoveryKey" | "updated_at">>
   ) => void;
   onSubjectSaved: (profileId: string, subjectCode: string, savedRow: Partial<Marks>, updatedAt: string) => void;
-  onExtraSaved: (profileId: string, type: "mentoring" | "aim", marks: number | null, updatedAt: string) => void;
+  onExtraSaved: (profileId: string, type: ExtraKey, marks: number | null, updatedAt: string) => void;
   onDeviceToggled: (deviceId: string, revokedAt: string | null) => void;
   onDeleted: (profileId: string) => void;
 }
@@ -68,9 +75,10 @@ export default function AdminProfileDrawer({
     Record<string, { type: "ok" | "err"; text: string }>
   >({});
 
-  const [mentoring, setMentoring] = useState<number | null>(null);
-  const [aim, setAim] = useState<number | null>(null);
-  const [dirtyExtra, setDirtyExtra] = useState<Set<"mentoring" | "aim">>(new Set());
+  const [draftExtra, setDraftExtra] = useState<Record<ExtraKey, number | null>>(
+    () => createEmptyExtraMarksMap()
+  );
+  const [dirtyExtra, setDirtyExtra] = useState<Set<ExtraKey>>(new Set());
   const [savingExtra, setSavingExtra] = useState<string | null>(null);
   const [extraNotice, setExtraNotice] = useState<{ type: "ok" | "err"; text: string } | null>(null);
 
@@ -134,10 +142,13 @@ export default function AdminProfileDrawer({
     setDirtySubjects(new Set());
     setSubjectNotice({});
 
-    const men = profileExtraMarks.find((e) => e.type === "mentoring")?.marks ?? null;
-    const aimRow = profileExtraMarks.find((e) => e.type === "aim")?.marks ?? null;
-    setMentoring(men);
-    setAim(aimRow);
+    const extraMap = createEmptyExtraMarksMap();
+    for (const em of profileExtraMarks) {
+      if (isExtraKey(em.type)) {
+        extraMap[em.type] = em.marks ?? null;
+      }
+    }
+    setDraftExtra(extraMap);
     setDirtyExtra(new Set());
     // Reset drafts only when switching to a different student profile
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -305,12 +316,13 @@ export default function AdminProfileDrawer({
     }
   }
 
-  async function handleSaveExtra(type: "mentoring" | "aim", value: number | null): Promise<boolean> {
+  async function handleSaveExtra(type: ExtraKey, value: number | null): Promise<boolean> {
     setSavingExtra(type);
     setExtraNotice(null);
+    const label = EXTRA_ITEM_BY_KEY[type].adminLabel;
     try {
       const res = await fetch(
-        `/api/admin/profiles/${encodeURIComponent(profile.id)}/extra-marks/${type}`,
+        `/api/admin/profiles/${encodeURIComponent(profile.id)}/extra-marks/${encodeURIComponent(type)}`,
         {
           method: "PUT",
           credentials: "include",
@@ -321,7 +333,7 @@ export default function AdminProfileDrawer({
       );
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        setExtraNotice({ type: "err", text: data?.error ?? `Failed to save ${type}` });
+        setExtraNotice({ type: "err", text: data?.error ?? `Failed to save ${label}` });
         return false;
       }
       setDirtyExtra((prev) => {
@@ -329,7 +341,7 @@ export default function AdminProfileDrawer({
         next.delete(type);
         return next;
       });
-      setExtraNotice({ type: "ok", text: `${type.toUpperCase()} saved ✓` });
+      setExtraNotice({ type: "ok", text: `${label} saved ✓` });
       onExtraSaved(profile.id, type, value, data.updatedAt ?? new Date().toISOString());
       return true;
     } catch (err: unknown) {
@@ -346,7 +358,7 @@ export default function AdminProfileDrawer({
       await Promise.all([
         ...Array.from(dirtySubjects).map((code) => handleSaveSubject(code)),
         ...Array.from(dirtyExtra).map((extraType) =>
-          handleSaveExtra(extraType, extraType === "mentoring" ? mentoring : aim)
+          handleSaveExtra(extraType, draftExtra[extraType] ?? null)
         ),
       ]);
     } finally {
@@ -402,6 +414,7 @@ export default function AdminProfileDrawer({
   }
 
   const visibleSubjects = subjects.filter((s) => s.trimester === trimesterTab);
+  const visibleExtraItems = getExtraItemsForTrimester(trimesterTab);
   const trimesters = [...new Set(subjects.map((s) => s.trimester))].sort();
 
   return (
@@ -704,62 +717,42 @@ export default function AdminProfileDrawer({
             </div>
 
             {/* Extra Marks */}
-            <div className="mt-4 grid gap-3 border-t border-white/10 pt-4 sm:grid-cols-2">
-              <div className="flex items-end gap-2 rounded-xl border border-white/10 bg-white/[0.02] p-3">
-                <label className="flex-1">
-                  <span className="mb-1 block font-mono text-[10px] text-white/50">
-                    Mentoring /50 {dirtyExtra.has("mentoring") && "•"}
-                  </span>
-                  <MarkInput
-                    ariaLabel="Mentoring"
-                    value={mentoring}
-                    max={50}
-                    step={0.5}
-                    onChange={(val) => {
-                      setMentoring(val);
-                      setDirtyExtra((prev) => new Set(prev).add("mentoring"));
-                      setConfirmDiscard(false);
-                    }}
-                    className="glass-input h-8 py-0 text-xs"
-                  />
-                </label>
-                <button
-                  type="button"
-                  disabled={savingExtra === "mentoring"}
-                  onClick={() => handleSaveExtra("mentoring", mentoring)}
-                  className="inline-flex h-8 shrink-0 items-center justify-center rounded-lg border border-white/15 bg-white/5 px-3 font-mono text-[11px] text-white/80 hover:bg-white/10"
-                >
-                  {savingExtra === "mentoring" ? "…" : "Save"}
-                </button>
+            {visibleExtraItems.length > 0 && (
+              <div className="mt-4 grid gap-3 border-t border-white/10 pt-4 sm:grid-cols-2">
+                {visibleExtraItems.map((item) => (
+                  <div
+                    key={item.key}
+                    className="flex items-end gap-2 rounded-xl border border-white/10 bg-white/[0.02] p-3"
+                  >
+                    <label className="flex-1">
+                      <span className="mb-1 block font-mono text-[10px] text-white/50">
+                        {item.adminLabel} /{item.max} {dirtyExtra.has(item.key) && "•"}
+                      </span>
+                      <MarkInput
+                        ariaLabel={`Trimester ${item.trimester} ${item.adminLabel}`}
+                        value={draftExtra[item.key] ?? null}
+                        max={item.max}
+                        step={0.5}
+                        onChange={(val) => {
+                          setDraftExtra((prev) => ({ ...prev, [item.key]: val }));
+                          setDirtyExtra((prev) => new Set(prev).add(item.key));
+                          setConfirmDiscard(false);
+                        }}
+                        className="glass-input h-8 py-0 text-xs"
+                      />
+                    </label>
+                    <button
+                      type="button"
+                      disabled={savingExtra === item.key}
+                      onClick={() => handleSaveExtra(item.key, draftExtra[item.key] ?? null)}
+                      className="inline-flex h-8 shrink-0 items-center justify-center rounded-lg border border-white/15 bg-white/5 px-3 font-mono text-[11px] text-white/80 hover:bg-white/10"
+                    >
+                      {savingExtra === item.key ? "…" : "Save"}
+                    </button>
+                  </div>
+                ))}
               </div>
-              <div className="flex items-end gap-2 rounded-xl border border-white/10 bg-white/[0.02] p-3">
-                <label className="flex-1">
-                  <span className="mb-1 block font-mono text-[10px] text-white/50">
-                    AIM /100 {dirtyExtra.has("aim") && "•"}
-                  </span>
-                  <MarkInput
-                    ariaLabel="AIM"
-                    value={aim}
-                    max={100}
-                    step={0.5}
-                    onChange={(val) => {
-                      setAim(val);
-                      setDirtyExtra((prev) => new Set(prev).add("aim"));
-                      setConfirmDiscard(false);
-                    }}
-                    className="glass-input h-8 py-0 text-xs"
-                  />
-                </label>
-                <button
-                  type="button"
-                  disabled={savingExtra === "aim"}
-                  onClick={() => handleSaveExtra("aim", aim)}
-                  className="inline-flex h-8 shrink-0 items-center justify-center rounded-lg border border-white/15 bg-white/5 px-3 font-mono text-[11px] text-white/80 hover:bg-white/10"
-                >
-                  {savingExtra === "aim" ? "…" : "Save"}
-                </button>
-              </div>
-            </div>
+            )}
             {extraNotice && (
               <p
                 className={`mt-2 font-mono text-[11px] ${

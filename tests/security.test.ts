@@ -1390,4 +1390,118 @@ describe("hardening and admin security invariants", () => {
     expect(JSON.stringify(robotsConfig)).toContain("/recover");
     expect(sitemapEntries[0].url).toMatch(/\/$/);
   });
+
+  it("validates Trimester 1 & Trimester 2 extra marks across student and admin PUT routes", async () => {
+    const deviceId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1";
+    const profileId = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb2";
+    const upserts: any[] = [];
+
+    const mockSupabase = {
+      rpc: vi.fn().mockResolvedValue({
+        data: [{ allowed: true, remaining: 59, retry_after_seconds: 0 }],
+        error: null,
+      }),
+      from: vi.fn((table: string) => {
+        if (table === "devices") {
+          return {
+            select: () => ({
+              eq: () => ({
+                maybeSingle: async () => ({
+                  data: { device_id: deviceId, profile_id: profileId, revoked_at: null },
+                  error: null,
+                }),
+              }),
+            }),
+          };
+        }
+        if (table === "profiles") {
+          return {
+            select: () => ({
+              eq: () => ({
+                maybeSingle: async () => ({ data: { id: profileId }, error: null }),
+              }),
+            }),
+          };
+        }
+        if (table === "extra_marks") {
+          return {
+            upsert: async (row: any) => {
+              upserts.push(row);
+              return { error: null };
+            },
+          };
+        }
+        if (table === "security_events") {
+          return { insert: vi.fn().mockResolvedValue({ error: null }) };
+        }
+        return {};
+      }),
+    };
+
+    vi.doMock("@/lib/server/supabaseAdmin", () => ({
+      getSupabaseAdmin: () => mockSupabase,
+    }));
+
+    const { PUT: studentExtraPut } = await import("@/app/api/extra-marks/[type]/route");
+    const { PUT: adminExtraPut } = await import(
+      "@/app/api/admin/profiles/[profileId]/extra-marks/[type]/route"
+    );
+    const { signAdminSessionToken } = await import("@/lib/server/adminAuth");
+
+    const studentCookie = `mba_device_session=${encodeURIComponent(
+      signSessionToken(deviceId, TEST_SECRET)
+    )}`;
+    const adminCookie = `mba_admin_session=${encodeURIComponent(
+      signAdminSessionToken("philip_admin", adminEnv)
+    )}`;
+
+    const putStudent = (type: string, marks: number | null) =>
+      studentExtraPut(
+        new Request(`https://scoretracker-lyart.vercel.app/api/extra-marks/${type}`, {
+          method: "PUT",
+          headers: {
+            "Content-Type": "application/json",
+            origin: "https://scoretracker-lyart.vercel.app",
+            cookie: studentCookie,
+          },
+          body: JSON.stringify({ marks }),
+        }),
+        { params: { type } }
+      );
+
+    const putAdmin = (type: string, marks: number | null) =>
+      adminExtraPut(
+        new Request(
+          `https://scoretracker-lyart.vercel.app/api/admin/profiles/${profileId}/extra-marks/${type}`,
+          {
+            method: "PUT",
+            headers: {
+              "Content-Type": "application/json",
+              origin: "https://scoretracker-lyart.vercel.app",
+              cookie: adminCookie,
+            },
+            body: JSON.stringify({ marks }),
+          }
+        ),
+        { params: { profileId, type } }
+      );
+
+    expect((await putStudent("mentoring_t2", 42)).status).toBe(200);
+    expect((await putStudent("scp", 88)).status).toBe(200);
+    expect((await putStudent("mentoring_t2", 51)).status).toBe(400);
+    expect((await putStudent("scp", 101)).status).toBe(400);
+    expect((await putStudent("unknown", 10)).status).toBe(400);
+
+    expect((await putAdmin("mentoring_t2", 39)).status).toBe(200);
+    expect((await putAdmin("scp", 76)).status).toBe(200);
+    expect((await putAdmin("mentoring_t2", 55)).status).toBe(400);
+    expect((await putAdmin("unknown", 10)).status).toBe(400);
+
+    expect(upserts.map((r) => [r.type, r.marks])).toEqual([
+      ["mentoring_t2", 42],
+      ["scp", 88],
+      ["mentoring_t2", 39],
+      ["scp", 76],
+    ]);
+  });
 });

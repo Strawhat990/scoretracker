@@ -102,6 +102,11 @@ import {
   writeDashboardCache,
 } from "@/lib/device";
 import { Subject, Marks, EMPTY_MARKS } from "@/types";
+import {
+  createEmptyExtraMarksMap,
+  ExtraKey,
+  getExtraItemsForTrimester,
+} from "@/lib/extraMarks";
 import { computeGrade, hasEnteredMarks } from "@/lib/grading";
 import { getSubjectColor } from "@/lib/subjectColors";
 import SubjectCard from "@/components/SubjectCard";
@@ -119,12 +124,6 @@ const AnalyticsModal = dynamic(() => import("@/components/AnalyticsModal"), {
 });
 
 /** Extra marks items — these don't participate in analytics. */
-const EXTRA_ITEMS = [
-  { key: "mentoring", label: "Mentoring", shortLabel: "MEN", max: 50, accent: "#E879F9", glow: "rgba(232,121,249,0.45)" },
-  { key: "aim", label: "Applied Immersion in Management (AIM)", shortLabel: "AIM", max: 100, accent: "#38BDF8", glow: "rgba(56,189,248,0.45)" },
-] as const;
-
-type ExtraKey = (typeof EXTRA_ITEMS)[number]["key"];
 type ExtraMarksMap = Record<string, number | null>;
 type MarksMap = Record<string, Partial<Marks>>;
 type PendingMarksDrafts = Record<string, Partial<Marks>>;
@@ -158,7 +157,7 @@ export default function DashboardPage() {
   const [profileId, setProfileId] = useState<string | null>(null);
   const [allSubjects, setAllSubjects] = useState<Subject[]>([]);
   const [marks, setMarks] = useState<MarksMap>({});
-  const [extraMarks, setExtraMarks] = useState<ExtraMarksMap>({ mentoring: null, aim: null });
+  const [extraMarks, setExtraMarks] = useState<ExtraMarksMap>(() => createEmptyExtraMarksMap());
   const [syncOpen, setSyncOpen] = useState(false);
   const [profileModalOpen, setProfileModalOpen] = useState(false);
   const [analyticsOpen, setAnalyticsOpen] = useState(false);
@@ -193,6 +192,11 @@ export default function DashboardPage() {
   const subjects = useMemo(
     () => allSubjects.filter((s) => s.trimester === trimester),
     [allSubjects, trimester]
+  );
+
+  const extraItems = useMemo(
+    () => getExtraItemsForTrimester(trimester),
+    [trimester]
   );
 
   const pendingMarksRef = useRef<PendingMarksDrafts>({});
@@ -1114,8 +1118,8 @@ export default function DashboardPage() {
         </div>
       )}
 
-      {/* ── Extra marks (Mentoring & AIM) — Trimester 1 only, not in analytics ── */}
-      {trimester === 1 && (
+      {/* ── Extra marks (per trimester, not in analytics) ── */}
+      {extraItems.length > 0 && (
         <section aria-label="Extra marks">
           <h2 className="sr-only">Extra Marks</h2>
           <div
@@ -1126,14 +1130,14 @@ export default function DashboardPage() {
           />
 
           <div className="space-y-3">
-            {EXTRA_ITEMS.map((item) => (
+            {extraItems.map((item) => (
               <ExtraMarkCard
                 key={item.key}
                 extraKey={item.key}
                 label={item.label}
                 shortLabel={item.shortLabel}
                 maxMarks={item.max}
-                value={extraMarks[item.key]}
+                value={extraMarks[item.key] ?? null}
                 accent={item.accent}
                 glow={item.glow}
                 onChange={handleExtraChange}

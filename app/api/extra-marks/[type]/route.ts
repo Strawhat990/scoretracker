@@ -3,7 +3,7 @@ import { authenticateDevice } from "@/lib/server/auth";
 import { verifySameOrigin } from "@/lib/server/origin";
 import { checkRateLimit } from "@/lib/server/rateLimit";
 import { getSupabaseAdmin } from "@/lib/server/supabaseAdmin";
-import { EXTRA_MAX, extraMarkPatchSchema } from "@/lib/server/validation";
+import { EXTRA_MAX, extraMarkPatchSchema, isExtraKey } from "@/lib/server/validation";
 
 export async function PUT(
   req: Request,
@@ -19,7 +19,7 @@ export async function PUT(
     }
 
     const type = context.params.type?.trim();
-    if (type !== "mentoring" && type !== "aim") {
+    if (!type || !isExtraKey(type)) {
       return NextResponse.json({ error: "Invalid extra mark type" }, { status: 400 });
     }
 

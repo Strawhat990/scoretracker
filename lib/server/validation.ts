@@ -1,10 +1,6 @@
 import { z } from "zod";
 import { MAX } from "@/lib/grading";
-
-export const EXTRA_MAX = {
-  mentoring: 50,
-  aim: 100,
-} as const;
+export { EXTRA_MAX, isExtraKey } from "@/lib/extraMarks";
 
 export const uuidSchema = z.string().uuid();
 

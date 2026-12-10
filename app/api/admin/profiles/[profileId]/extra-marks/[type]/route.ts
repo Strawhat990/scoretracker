@@ -7,6 +7,7 @@ import { getSupabaseAdmin } from "@/lib/server/supabaseAdmin";
 import {
   EXTRA_MAX,
   adminExtraMarkPatchSchema,
+  isExtraKey,
   uuidSchema,
 } from "@/lib/server/validation";
 
@@ -30,7 +31,7 @@ export async function PUT(
     if (!uuidSchema.safeParse(profileId).success) {
       return NextResponse.json({ error: "Invalid profile ID" }, { status: 400 });
     }
-    if (type !== "mentoring" && type !== "aim") {
+    if (!type || !isExtraKey(type)) {
       return NextResponse.json({ error: "Invalid extra mark type" }, { status: 400 });
     }
 

@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import { computeGrade, hasEnteredMarks } from "@/lib/grading";
 import { formatUserError } from "@/lib/device";
 import { getSubjectColor } from "@/lib/subjectColors";
+import { ExtraKey } from "@/lib/extraMarks";
 import { Marks } from "@/types";
 import { AdminDevice, AdminOverviewData, AdminProfile } from "./types";
 
@@ -332,7 +333,7 @@ export default function AdminDashboard({ username }: AdminDashboardProps) {
   );
 
   const handleExtraSaved = useCallback(
-    (profileId: string, type: "mentoring" | "aim", marksVal: number | null, updatedAt: string) => {
+    (profileId: string, type: ExtraKey, marksVal: number | null, updatedAt: string) => {
       setData((prev) => {
         if (!prev) return prev;
         const idx = prev.extraMarks.findIndex(

@@ -1,3 +1,4 @@
+import { ExtraKey } from "@/lib/extraMarks";
 import { Marks, Subject } from "@/types";
 
 export interface AdminProfile {
@@ -23,7 +24,7 @@ export interface AdminDevice {
 
 export interface AdminExtraMark {
   profile_id: string;
-  type: "mentoring" | "aim" | string;
+  type: ExtraKey | string;
   marks: number | null;
   updated_at?: string;
 }

@@ -1,4 +1,5 @@
 import { EMPTY_MARKS, Marks, Subject } from "@/types";
+import { createEmptyExtraMarksMap, ExtraKey } from "@/lib/extraMarks";
 
 export const DEVICE_ID_KEY = "mba-tracker:device-id";
 export const PROFILE_ID_KEY = "mba-tracker:profile-id";
@@ -94,7 +95,7 @@ export function reconcileDashboardData(
     }
   }
 
-  const extraMap: Record<string, number | null> = { mentoring: null, aim: null };
+  const extraMap: Record<string, number | null> = createEmptyExtraMarksMap();
   dashboard.extraMarks.forEach((r) => {
     extraMap[r.type] = r.marks;
   });
@@ -333,7 +334,7 @@ export async function saveSubjectMarks(
 }
 
 export async function saveExtraMark(
-  type: "mentoring" | "aim",
+  type: ExtraKey,
   marks: number | null,
   keepalive = false
 ): Promise<void> {

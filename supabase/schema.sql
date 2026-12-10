@@ -99,7 +99,7 @@ create table if not exists marks (
 -- standard CIA/End-Sem structure. Just a single marks value per type.
 create table if not exists extra_marks (
   profile_id uuid not null references profiles(id) on delete cascade,
-  type text not null,                 -- e.g. 'mentoring', 'aim'
+  type text not null,                 -- e.g. 'mentoring', 'aim', 'mentoring_t2', 'scp'
   marks numeric(5,1),                 -- final marks
   updated_at timestamptz not null default now(),
   primary key (profile_id, type)
