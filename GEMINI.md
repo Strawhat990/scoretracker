@@ -1,0 +1,72 @@
+# GEMINI.md — MBA Grade Tracker
+
+Project-level instructions and architecture rules for `mba-grade-tracker`.
+
+## 1. Project Overview
+
+- **App:** MBA Grade Tracker — tracks CIA, Class Participation, End-Sem, and extra marks across MBA trimesters, with interactive analytics, cross-device sync, recovery, admin console, and an Electron desktop shell.
+- **Stack:** Next.js 14 (App Router), React 18, TypeScript (`strict: true`), Tailwind CSS, Supabase (PostgreSQL + RLS), Recharts, Zod, Electron + electron-builder, Vitest.
+- **Path alias:** `@/*` maps to repo root (`./*`).
+
+## 2. Commands
+
+```bash
+npm run dev                 # Start Next.js dev server (http://localhost:3000)
+npm run build               # Production Next.js build
+npm run lint                # Next.js ESLint check
+npm test                    # Run Vitest suite (tests/**/*.test.ts)
+npm run electron:compile    # Compile electron/ TS -> dist-electron/ & copy offline.html
+npm run electron:dev        # Compile and launch Electron shell
+npm run electron:build      # Package desktop installer (dist-installer/)
+npm run electron:build:win  # Package Windows x64 NSIS installer
+node scripts/hash-admin-password.mjs  # Generate ADMIN_PASSWORD_HASH (scrypt)
+```
+
+## 3. Architecture & Security Rules
+
+### Backend-for-Frontend (BFF) Only
+- **Zero direct client DB access:** All Supabase reads/writes MUST go through Next.js App Router handlers in `app/api/*` using `lib/server/supabaseAdmin.ts` (`SUPABASE_SERVICE_ROLE_KEY`).
+- Browser/client code must NEVER query Supabase directly (`anon` and `authenticated` roles are locked down via RLS in `supabase/migrations/`).
+
+### Server-Only Boundaries
+- Modules in `lib/server/*` use `import "server-only"`. Never import them into client components (`"use client"`) or shared `lib/` files.
+- Vitest mocks `server-only` via `tests/mocks/server-only.ts` (`vitest.config.ts`).
+
+### Auth, Crypto & API Hardening
+- **Device identity:** Account-less sessions use server-generated UUIDs, `HttpOnly` HMAC-SHA256 cookies (`mba_device_session`), and backup device-secret headers (`lib/server/auth.ts`).
+- **Admin auth:** Protected `/admin` routes use `mba_admin_session` (`lib/server/adminAuth.ts`) and `scrypt` password hashes.
+- **Secrets & tokens:** PINs and admin passwords use low-memory `scrypt` (`N=2048, r=8, p=1`, backward-compatible with `N=16384`). Single-use 6-digit sync codes and recovery keys are stored only as domain-separated HMAC-SHA256 digests (`lib/server/crypto.ts`).
+- **Route guards:** Keep origin/CSRF checks (`lib/server/origin.ts`), Zod input validation (`lib/server/validation.ts`), PostgreSQL fixed-window rate limiting (`lib/server/rateLimit.ts`), and security audit logging (`lib/server/audit.ts`) intact on API routes.
+- **Security headers & CSP:** Configured in `next.config.js`. Do not weaken CSP or `no-store` cache headers on `/api/*` and `/admin/*`.
+
+### Environment Secrets
+- Never read, print, or commit `.env.local`, `SUPABASE_SERVICE_ROLE_KEY`, `SESSION_SIGNING_SECRET`, or `ADMIN_PASSWORD_HASH`.
+- Never prefix server secrets with `NEXT_PUBLIC_`.
+
+## 4. Domain Logic & UI Conventions
+
+- **Centralized grading math:** All mark clamping, totals, evaluated-so-far percentages, and decimal draft parsing live in `lib/grading.ts` and `lib/extraMarks.ts`. Do not duplicate grade math in components or API routes.
+- **Component weights (`/100`):** `CIA1` (15) + `CIA2` (25) + `CP` (15) + `CIA3` (15) + `EndSem` (30).
+- **5-MCQ CP averaging:** `MBA134` and `MBA236` compute `CP` from 5 MCQs (`/15` each).
+- **Extra marks:** `Mentoring` (`/50`) and `AIM` (`/100`) belong to Trimester 1 and are excluded from subject analytics (`lib/analytics.ts`).
+- **Subject palette:** Keep subject colors and metadata centralized in `lib/subjectColors.ts`.
+- **Offline-first & input UX:**
+  - `app/page.tsx` and `lib/device.ts` maintain `localStorage` dashboard snapshots, per-keystroke draft queues, retry backoff, `beforeunload` flush, and multi-tab `storage` sync. Preserve these guarantees when editing dashboard state.
+  - `components/MarkInput.tsx` must preserve incomplete decimal drafts (e.g., `.5`, `12.`) and block accidental scroll-wheel changes.
+  - Service Worker (`public/sw.js` via `components/SwRegister.tsx`) is production-only.
+
+## 5. Desktop Shell (Electron)
+
+- Entry: `electron/main.ts`, `electron/preload.ts`, `electron/offline.html`, compiled with `electron/tsconfig.json`.
+- Keep `BrowserWindow` hardened: `contextIsolation: true`, `nodeIntegration: false`, `sandbox: true`, origin allow-list, `persist:mba-tracker` partition, and `flushStorageData()` on close/quit.
+
+## 6. Database & Migrations
+
+- Base schema & subject seeds: `supabase/schema.sql`.
+- Ordered migrations live in `supabase/migrations/`. Any schema or RLS change must be added as a new migration preserving zero-anon lockdown and existing indexes.
+
+## 7. Verification Expectations
+
+- Run `npm test` after any change to `lib/`, `app/api/`, `components/`, or `types/`.
+- Run `npm run lint` and `npm run build` after route, config, or TypeScript changes.
+- Add or update Vitest specs in `tests/` (`grading.test.ts`, `analytics.test.ts`, `security.test.ts`, `ux.test.ts`) when changing scoring, analytics, auth/crypto/validation, or offline/input behavior.
