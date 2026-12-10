@@ -6,8 +6,6 @@ import {
   formatUserError,
   updateProfileDetails,
 } from "@/lib/device";
-import { useBodyScrollLock } from "@/lib/useBodyScrollLock";
-import { validateProfilePin } from "@/lib/uiValidation";
 
 interface ProfileModalProps {
   defaultName?: string;
@@ -62,8 +60,6 @@ export default function ProfileModal({
   onClose,
   onSaved,
 }: ProfileModalProps) {
-  useBodyScrollLock(true);
-
   const initialDraft = readProfileDraft();
   const hasRestoredDraft = Boolean(
     initialDraft &&
@@ -79,23 +75,25 @@ export default function ProfileModal({
   );
   const [draftRestored, setDraftRestored] = useState(hasRestoredDraft);
   const [recoveryPin, setRecoveryPin] = useState("");
-  const [pinError, setPinError] = useState<string | null>(null);
   const [status, setStatus] = useState<"idle" | "loading" | "error" | "success">("idle");
   const [errorMsg, setErrorMsg] = useState("");
   const closeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") onClose();
     };
     window.addEventListener("keydown", onKeyDown);
     return () => {
+      document.body.style.overflow = prevOverflow;
       window.removeEventListener("keydown", onKeyDown);
       if (closeTimerRef.current) clearTimeout(closeTimerRef.current);
     };
   }, [onClose]);
 
-  const pinValid = validateProfilePin(recoveryPin) === null;
+  const pinValid = recoveryPin === "" || /^\d{4,6}$/.test(recoveryPin);
   const canClearExisting = Boolean(defaultName || defaultRegNo);
   const hasPayload = Boolean(name.trim() || regNo.trim() || recoveryPin || canClearExisting);
   const offlineNow =
@@ -116,7 +114,6 @@ export default function ProfileModal({
     setRegNo(defaultRegNo);
     setDraftRestored(false);
     setErrorMsg("");
-    setPinError(null);
     setStatus("idle");
     try {
       localStorage.removeItem(PROFILE_DRAFT_KEY);
@@ -128,10 +125,8 @@ export default function ProfileModal({
   async function handleSave(e?: React.FormEvent) {
     e?.preventDefault();
     if (status === "loading" || status === "success") return;
-    const pinCheck = validateProfilePin(recoveryPin);
-    if (pinCheck) {
-      setPinError(pinCheck);
-      setErrorMsg(pinCheck);
+    if (!pinValid) {
+      setErrorMsg("Recovery PIN must be 4 to 6 digits.");
       setStatus("error");
       return;
     }
@@ -170,45 +165,42 @@ export default function ProfileModal({
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-end justify-center sm:items-center sm:p-6">
-      <div
-        className="modal-backdrop-enter absolute inset-0 bg-black/65 backdrop-blur-sm"
-        onClick={onClose}
-      />
+    <div className="fixed inset-0 z-50 flex items-end justify-center sm:items-center sm:p-4">
+      <div className="absolute inset-0 bg-black/60 backdrop-blur-sm" onClick={onClose} />
       <div
         role="dialog"
         aria-modal="true"
         aria-labelledby="profile-modal-title"
-        className="glass-panel sheet-panel-enter dark-scroll relative max-h-[92dvh] w-full overflow-y-auto overscroll-contain rounded-t-card p-6 pb-[max(1.5rem,env(safe-area-inset-bottom))] sm:max-w-md sm:rounded-card sm:pb-6"
+        className="glass-panel relative max-h-[90dvh] w-full overflow-y-auto rounded-t-card p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] sm:max-w-sm sm:rounded-card sm:pb-5"
         style={{ boxShadow: `0 0 40px 4px ${GLOW}, 0 20px 60px rgba(0,0,0,0.5)` }}
       >
-        <div className="mb-4 flex items-center justify-between gap-4">
-          <h2 id="profile-modal-title" className="font-sans text-2xl leading-8 font-bold tracking-[-0.02em] text-white">
+        <div className="mb-4 flex items-center justify-between gap-2">
+          <h2 id="profile-modal-title" className="font-serif text-lg font-semibold text-white">
             Your Details
           </h2>
           <button
             type="button"
             aria-label="Close"
             onClick={onClose}
-            className="btn-press inline-flex min-h-[44px] min-w-[44px] shrink-0 select-none items-center justify-center rounded-full border border-white/15 bg-white/[0.04] text-white/80 transition-colors hover:bg-white/15 hover:text-white"
+            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-white/55 transition-colors hover:bg-white/10 hover:text-white"
           >
-            <svg className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2} aria-hidden="true">
+            <svg className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
               <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
             </svg>
           </button>
         </div>
 
-        <p className="mb-6 max-w-[65ch] text-base leading-6 text-white/75">
+        <p className="mb-4 text-sm text-white/55">
           Add your name and registration number. This will sync across your devices.
         </p>
 
         {draftRestored && (
-          <div className="mb-4 flex items-center justify-between gap-3 rounded-xl border border-sky-400/30 bg-sky-500/10 p-3 text-xs leading-4 text-sky-200">
+          <div className="mb-3 flex items-center justify-between gap-2 rounded-xl border border-sky-400/25 bg-sky-500/10 px-3 py-2 text-[11px] text-sky-200">
             <span>Restored unsaved draft</span>
             <button
               type="button"
               onClick={discardDraft}
-              className="btn-press inline-flex min-h-[44px] shrink-0 items-center rounded-lg px-3 py-2 font-mono text-xs leading-4 font-semibold underline hover:text-white"
+              className="inline-flex shrink-0 items-center rounded px-1.5 py-0.5 font-mono text-[10px] underline hover:text-white"
             >
               Discard
             </button>
@@ -216,20 +208,17 @@ export default function ProfileModal({
         )}
 
         {offlineNow && (
-          <div className="mb-4 flex items-start gap-2 rounded-xl border border-amber-400/30 bg-amber-500/10 p-3 text-xs leading-4 text-amber-200">
-            <svg className="h-4 w-4 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2} aria-hidden="true">
-              <path strokeLinecap="round" strokeLinejoin="round" d="M12 9v2m0 4h.01M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z" />
-            </svg>
-            <span>Offline — Name &amp; Reg No edits stay saved locally until you reconnect and Save.</span>
+          <div className="mb-3 rounded-xl border border-amber-400/25 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-200">
+            Offline — Name &amp; Reg No edits stay saved locally until you reconnect and Save.
           </div>
         )}
 
-        <form onSubmit={handleSave} className="space-y-4">
-          <label className="block">
-            <span className="mb-2 block text-xs leading-4 font-semibold text-white/85">Name</span>
+        <form onSubmit={handleSave}>
+          <label className="mb-3 block">
+            <span className="mb-1 block text-[11px] font-medium text-white/50">Name</span>
             <input
               type="text"
-              className="glass-input px-4 py-2 text-left"
+              className="glass-input px-3 py-2 text-left"
               style={{ textAlign: "left", ["--accent" as any]: ACCENT, ["--glow" as any]: GLOW }}
               value={name}
               onChange={(e) => updateName(e.target.value)}
@@ -237,13 +226,11 @@ export default function ProfileModal({
             />
           </label>
 
-          <label className="block">
-            <span className="mb-2 block text-xs leading-4 font-semibold text-white/85">
-              Registration No.
-            </span>
+          <label className="mb-3 block">
+            <span className="mb-1 block text-[11px] font-medium text-white/50">Registration No.</span>
             <input
               type="text"
-              className="glass-input px-4 py-2 text-left"
+              className="glass-input px-3 py-2 text-left"
               style={{ textAlign: "left", ["--accent" as any]: ACCENT, ["--glow" as any]: GLOW }}
               value={regNo}
               onChange={(e) => updateRegNo(e.target.value)}
@@ -251,49 +238,30 @@ export default function ProfileModal({
             />
           </label>
 
-          <div>
-            <label className="block">
-              <span className="mb-2 flex items-center justify-between gap-2 text-xs leading-4 font-semibold text-white/85">
-                <span>Recovery PIN (optional, 4–6 digits)</span>
-                {hasRecoveryPin && (
-                  <span className="shrink-0 font-mono text-xs leading-4 text-emerald-300">PIN set ✓</span>
-                )}
-              </span>
-              <input
-                type="password"
-                inputMode="numeric"
-                maxLength={6}
-                aria-invalid={Boolean(pinError)}
-                className={`glass-input px-4 py-2 text-left tracking-widest${
-                  pinError ? " glass-input--error" : ""
-                }`}
-                style={{ textAlign: "left", ["--accent" as any]: ACCENT, ["--glow" as any]: GLOW }}
-                value={recoveryPin}
-                onChange={(e) => {
-                  const next = e.target.value.replace(/\D/g, "");
-                  setRecoveryPin(next);
-                  setPinError(null);
-                  if (status === "error") setStatus("idle");
-                }}
-                onBlur={() => setPinError(validateProfilePin(recoveryPin))}
-                placeholder={hasRecoveryPin ? "•••• (enter to change)" : "Protects account recovery"}
-              />
-            </label>
-            {pinError && (
-              <p role="alert" className="mt-1 flex items-center gap-1 text-xs leading-4 text-rose-300">
-                <svg className="h-4 w-4 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2} aria-hidden="true">
-                  <path strokeLinecap="round" strokeLinejoin="round" d="M12 9v2m0 4h.01M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z" />
-                </svg>
-                <span>{pinError}</span>
-              </p>
-            )}
-          </div>
+          <label className="mb-5 block">
+            <span className="mb-1 flex items-center justify-between gap-2 text-[11px] font-medium text-white/50">
+              <span>Recovery PIN (optional, 4–6 digits)</span>
+              {hasRecoveryPin && (
+                <span className="shrink-0 font-mono text-[10px] text-emerald-400/85">PIN set ✓</span>
+              )}
+            </span>
+            <input
+              type="password"
+              inputMode="numeric"
+              maxLength={6}
+              className="glass-input px-3 py-2 text-left tracking-widest"
+              style={{ textAlign: "left", ["--accent" as any]: ACCENT, ["--glow" as any]: GLOW }}
+              value={recoveryPin}
+              onChange={(e) => setRecoveryPin(e.target.value.replace(/\D/g, ""))}
+              placeholder={hasRecoveryPin ? "•••• (enter to change)" : "Protects account recovery"}
+            />
+          </label>
 
-          <div className="flex gap-3 pt-2">
+          <div className="flex gap-3">
             <button
               type="button"
               onClick={onClose}
-              className="btn-press inline-flex min-h-[44px] flex-1 select-none items-center justify-center rounded-xl border border-white/20 bg-white/[0.04] px-4 py-2 text-sm leading-5 font-semibold text-white/90 transition-colors hover:bg-white/10 hover:text-white"
+              className="btn-press inline-flex h-10 flex-1 items-center justify-center rounded-[10px] border border-white/12 bg-white/[0.04] text-sm font-medium text-white/75 transition-colors hover:bg-white/[0.08] hover:text-white"
             >
               Cancel
             </button>
@@ -305,20 +273,13 @@ export default function ProfileModal({
                 !hasPayload ||
                 !pinValid
               }
-              className="btn-press inline-flex min-h-[44px] flex-1 select-none items-center justify-center rounded-xl px-6 py-2 text-sm leading-5 font-bold transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40"
+              className="btn-press inline-flex h-10 flex-1 items-center justify-center rounded-[10px] text-sm font-medium transition-opacity hover:opacity-90 disabled:opacity-40"
               style={{ background: ACCENT, color: "#0A0E1A", boxShadow: `0 0 16px ${GLOW}` }}
             >
               {status === "loading" ? "Saving…" : status === "success" ? "Saved ✓" : "Save"}
             </button>
           </div>
-          {status === "error" && errorMsg && (
-            <p role="alert" className="mt-2 flex items-center gap-2 text-sm leading-5 text-rose-300">
-              <svg className="h-4 w-4 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2} aria-hidden="true">
-                <path strokeLinecap="round" strokeLinejoin="round" d="M12 9v2m0 4h.01M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z" />
-              </svg>
-              <span>{errorMsg}</span>
-            </p>
-          )}
+          {status === "error" && <p className="mt-2 text-xs text-rose-400">{errorMsg}</p>}
         </form>
       </div>
     </div>

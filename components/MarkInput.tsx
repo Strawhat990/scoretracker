@@ -2,7 +2,6 @@
 
 import { CSSProperties, useEffect, useState } from "react";
 import { clampInput, parseMarkDraft } from "@/lib/grading";
-import { validateMarkString } from "@/lib/uiValidation";
 
 interface MarkInputProps {
   value: number | null | undefined;
@@ -18,8 +17,8 @@ interface MarkInputProps {
 
 /**
  * Decimal-safe mark input that preserves in-progress typing (".5", "12."),
- * validates on blur, supports ArrowUp/Down stepping, and displays an
- * accessible clamping badge when exceeding max.
+ * blocks accidental wheel scroll changes, supports ArrowUp/Down stepping,
+ * and shows a brief "Max X" hint when clamped.
  */
 export default function MarkInput({
   value,
@@ -35,13 +34,11 @@ export default function MarkInput({
   const [focused, setFocused] = useState(false);
   const [draft, setDraft] = useState("");
   const [clampedHigh, setClampedHigh] = useState(false);
-  const [blurError, setBlurError] = useState<string | null>(null);
 
   useEffect(() => {
     if (disabled && focused) {
       setFocused(false);
       setClampedHigh(false);
-      setBlurError(null);
     }
   }, [disabled, focused]);
 
@@ -56,8 +53,7 @@ export default function MarkInput({
         autoComplete="off"
         disabled={disabled}
         aria-label={ariaLabel}
-        aria-invalid={Boolean(blurError)}
-        className={`${className}${blurError ? " glass-input--error" : ""}`}
+        className={className}
         style={style}
         placeholder={placeholder}
         value={displayValue}
@@ -65,7 +61,6 @@ export default function MarkInput({
           setFocused(true);
           setDraft(externalDisplay);
           setClampedHigh(false);
-          setBlurError(null);
           e.currentTarget.select();
         }}
         onChange={(e) => {
@@ -73,20 +68,14 @@ export default function MarkInput({
           if (!parsed.accept) return;
           setDraft(parsed.display);
           setClampedHigh(parsed.clampedHigh);
-          setBlurError(null);
           onChange(parsed.numeric);
         }}
         onBlur={() => {
           setFocused(false);
-          const err = validateMarkString(draft, max);
           setClampedHigh(false);
           const normalized = clampInput(draft, max);
           if (normalized !== (value ?? null)) {
             onChange(normalized);
-          }
-          setBlurError(err);
-          if (err) {
-            setTimeout(() => setBlurError(null), 2400);
           }
         }}
         onKeyDown={(e) => {
@@ -100,7 +89,6 @@ export default function MarkInput({
             const next = Math.max(0, Math.min(Number((base + delta).toFixed(2)), max));
             setDraft(String(next));
             setClampedHigh(false);
-            setBlurError(null);
             onChange(next);
           } else if (e.key === "Enter") {
             e.currentTarget.blur();
@@ -110,21 +98,10 @@ export default function MarkInput({
       {clampedHigh && focused && (
         <span
           role="status"
-          className="pointer-events-none absolute -top-6 right-0 z-20 rounded border border-amber-400/40 bg-[#1a1625]/95 px-2 py-0 font-mono text-xs leading-4 font-semibold text-amber-200 shadow-md"
+          className="pointer-events-none absolute -top-5 right-0 rounded bg-amber-500/20 px-1.5 py-0.5 font-mono text-[9px] font-semibold text-amber-200 backdrop-blur-sm"
         >
           Max {max}
         </span>
-      )}
-      {blurError && (
-        <p
-          role="alert"
-          className="mt-1 flex items-center gap-1 font-mono text-xs leading-4 text-rose-300"
-        >
-          <svg className="h-3 w-3 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2} aria-hidden="true">
-            <path strokeLinecap="round" strokeLinejoin="round" d="M12 9v2m0 4h.01M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z" />
-          </svg>
-          <span>{blurError}</span>
-        </p>
       )}
     </div>
   );

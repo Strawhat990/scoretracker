@@ -4,7 +4,7 @@
 @tailwind components;
 @tailwind utilities;
 
-/* ── Easing tokens ── */
+/* ── Easing tokens (Emil Kowalski / animate skill) ── */
 :root {
   --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
 }
@@ -12,15 +12,12 @@
 @layer base {
   html {
     -webkit-tap-highlight-color: transparent;
-    scroll-behavior: smooth;
-    scrollbar-width: thin;
-    scrollbar-color: rgba(255, 255, 255, 0.2) transparent;
   }
   body {
-    @apply font-sans text-base leading-6 text-white antialiased;
+    @apply text-white antialiased;
     overflow-x: clip;
     background-color: #0a0e1a;
-    min-height: 100dvh;
+    min-height: 100vh;
     position: relative;
   }
   body::before {
@@ -33,13 +30,6 @@
       radial-gradient(800px 450px at 95% 8%, rgba(192, 132, 252, 0.12), transparent 60%),
       radial-gradient(700px 500px at 50% 105%, rgba(45, 212, 191, 0.10), transparent 60%);
   }
-  button,
-  a,
-  input,
-  select,
-  [role="button"] {
-    touch-action: manipulation;
-  }
   input[type="number"]::-webkit-outer-spin-button,
   input[type="number"]::-webkit-inner-spin-button {
     -webkit-appearance: none;
@@ -48,31 +38,13 @@
   input[type="number"] {
     -moz-appearance: textfield;
   }
-
-  /* Subtle dark scrollbars across desktop browsers */
-  *::-webkit-scrollbar {
-    width: 8px;
-    height: 8px;
-  }
-  *::-webkit-scrollbar-track {
-    background: transparent;
-  }
-  *::-webkit-scrollbar-thumb {
-    background-color: rgba(255, 255, 255, 0.2);
-    border-radius: 9999px;
-    border: 2px solid transparent;
-    background-clip: content-box;
-  }
-  *::-webkit-scrollbar-thumb:hover {
-    background-color: rgba(255, 255, 255, 0.35);
-  }
 }
 
-/* ── Entrance keyframes (GPU transform & opacity only) ── */
+/* ── Card entrance stagger (choreograph skill) ── */
 @keyframes card-enter {
   from {
     opacity: 0;
-    transform: translateY(12px);
+    transform: translateY(10px);
   }
   to {
     opacity: 1;
@@ -80,6 +52,7 @@
   }
 }
 
+/* ── Sidebar panel entrance ── */
 @keyframes sidebar-enter {
   from {
     opacity: 0;
@@ -91,78 +64,17 @@
   }
 }
 
-@keyframes modal-backdrop-enter {
-  from {
-    opacity: 0;
-  }
-  to {
-    opacity: 1;
-  }
-}
-
-@keyframes modal-panel-enter {
-  from {
-    opacity: 0;
-    transform: translateY(8px) scale(0.98);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0) scale(1);
-  }
-}
-
-@keyframes sheet-panel-enter {
-  from {
-    opacity: 0;
-    transform: translateY(20px);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
-}
-
-@keyframes drawer-panel-enter {
-  from {
-    opacity: 0;
-    transform: translateX(24px);
-  }
-  to {
-    opacity: 1;
-    transform: translateX(0);
-  }
-}
-
-@keyframes menu-enter {
-  from {
-    opacity: 0;
-    transform: translateY(-4px) scale(0.97);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0) scale(1);
-  }
-}
-
 @layer components {
-  .dark-scroll {
-    scrollbar-width: thin;
-    scrollbar-color: rgba(255, 255, 255, 0.2) transparent;
-    -webkit-overflow-scrolling: touch;
-  }
-
-  .tabular-nums {
-    font-variant-numeric: tabular-nums;
-  }
-
-  /* Base frosted-glass surface */
+  /* Base frosted-glass surface. Per-card accent/glow come in via the
+     --accent / --glow CSS custom properties set inline per subject. */
   .glass-card {
     background: rgba(255, 255, 255, 0.045);
     backdrop-filter: blur(20px);
     -webkit-backdrop-filter: blur(20px);
-    border: 1px solid rgba(255, 255, 255, 0.14);
+    border: 1px solid rgba(255, 255, 255, 0.09);
     border-radius: 20px;
     box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06), 0 8px 30px rgba(0, 0, 0, 0.35);
+    /* Improved easing: strong ease-out instead of built-in ease */
     transition: border-color 0.25s var(--ease-out), box-shadow 0.25s var(--ease-out), transform 0.25s var(--ease-out);
   }
   @media (hover: hover) and (pointer: fine) {
@@ -180,102 +92,81 @@
       inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 8px 36px rgba(0, 0, 0, 0.45);
   }
 
+  /* Sidebar glass cards — no scale hover (too frequent) */
   .glass-card--static {
     background: rgba(255, 255, 255, 0.045);
     backdrop-filter: blur(20px);
     -webkit-backdrop-filter: blur(20px);
-    border: 1px solid rgba(255, 255, 255, 0.14);
+    border: 1px solid rgba(255, 255, 255, 0.09);
     border-radius: 20px;
     box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06), 0 8px 30px rgba(0, 0, 0, 0.35);
     transition: border-color 0.2s var(--ease-out), box-shadow 0.2s var(--ease-out);
   }
   @media (hover: hover) and (pointer: fine) {
     .glass-card--static:hover {
-      border-color: rgba(255, 255, 255, 0.2);
+      border-color: rgba(255, 255, 255, 0.15);
       box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 8px 30px rgba(0, 0, 0, 0.4);
     }
   }
 
+  /* Staggered card entrance — set --delay on each card via inline style */
   .card-enter {
-    animation: card-enter 240ms var(--ease-out) both;
+    animation: card-enter 250ms var(--ease-out) both;
     animation-delay: var(--delay, 0ms);
   }
+
+  /* Sidebar panel entrance */
   .sidebar-enter {
-    animation: sidebar-enter 280ms var(--ease-out) both;
+    animation: sidebar-enter 300ms var(--ease-out) both;
     animation-delay: var(--delay, 0ms);
-  }
-  .modal-backdrop-enter {
-    animation: modal-backdrop-enter 160ms var(--ease-out) both;
-  }
-  .modal-panel-enter {
-    animation: modal-panel-enter 200ms var(--ease-out) both;
-  }
-  .sheet-panel-enter {
-    animation: sheet-panel-enter 220ms var(--ease-out) both;
-  }
-  @media (min-width: 640px) {
-    .sheet-panel-enter {
-      animation: modal-panel-enter 200ms var(--ease-out) both;
-    }
-  }
-  .drawer-panel-enter {
-    animation: drawer-panel-enter 220ms var(--ease-out) both;
-  }
-  .menu-enter {
-    transform-origin: top left;
-    animation: menu-enter 160ms var(--ease-out) both;
   }
 
   button:focus-visible,
   a:focus-visible,
   select:focus-visible {
-    outline: 2px solid #93c5fd;
+    outline: 2px solid rgba(147, 197, 253, 0.75);
     outline-offset: 2px;
   }
 
+  /* Button press feedback (apple-design skill) */
   .btn-press {
-    transition: transform 160ms var(--ease-out), opacity 160ms var(--ease-out), background-color 160ms var(--ease-out), border-color 160ms var(--ease-out);
+    transition: transform 160ms var(--ease-out), opacity 160ms var(--ease-out);
   }
-  .btn-press:active:not(:disabled) {
+  .btn-press:active {
     transform: scale(0.97);
     opacity: 0.85;
   }
 
-  .btn-press-subtle:active:not(:disabled) {
+  /* Subject card header button press — subtler (high-frequency) */
+  .btn-press-subtle:active {
     transform: scale(0.99);
     transition: transform 100ms var(--ease-out);
   }
 
   .glass-panel {
-    background: rgba(15, 23, 42, 0.92);
+    background: rgba(255, 255, 255, 0.05);
     backdrop-filter: blur(24px);
     -webkit-backdrop-filter: blur(24px);
-    border: 1px solid rgba(255, 255, 255, 0.14);
+    border: 1px solid rgba(255, 255, 255, 0.1);
   }
 
   .glass-input {
-    @apply min-h-[44px] w-full rounded-xl px-3 py-2 text-center font-mono text-base leading-6 font-medium text-white tabular-nums;
+    @apply w-full rounded-[10px] px-2 py-2 text-center font-mono text-[15px] font-medium text-white;
     background: rgba(255, 255, 255, 0.05);
-    border: 1px solid rgba(255, 255, 255, 0.2);
+    border: 1px solid rgba(255, 255, 255, 0.12);
     transition: border-color 0.2s var(--ease-out), box-shadow 0.2s var(--ease-out), background 0.2s var(--ease-out);
   }
   .glass-input::placeholder {
-    color: rgba(255, 255, 255, 0.5);
-  }
-  .glass-input:hover:not(:disabled) {
-    border-color: rgba(255, 255, 255, 0.3);
+    color: rgba(255, 255, 255, 0.3);
   }
   .glass-input:focus {
     outline: none;
     background: rgba(255, 255, 255, 0.08);
     border-color: var(--accent, #93c5fd);
-    box-shadow: 0 0 0 3px var(--glow, rgba(147, 197, 253, 0.28));
-  }
-  .glass-input--error {
-    border-color: #f87171 !important;
-    box-shadow: 0 0 0 3px rgba(248, 113, 113, 0.2) !important;
+    box-shadow: 0 0 0 3px var(--glow, rgba(147, 197, 253, 0.25));
   }
 
+  /* Accordion grid trick — animates rows without animating height directly */
   .accordion-grid {
     display: grid;
     grid-template-rows: 0fr;
@@ -287,6 +178,7 @@
   .accordion-grid > * {
     overflow: hidden;
   }
+  /* Fade the content in slightly after the row opens */
   .accordion-content {
     opacity: 0;
     transition: opacity 150ms var(--ease-out) 60ms;
@@ -295,12 +187,13 @@
     opacity: 1;
   }
 
+  /* Progress bar — explicit property, strong ease-out (animate skill) */
   .progress-bar {
     transition: width 400ms var(--ease-out);
   }
 
   .ledger-rule {
-    background: linear-gradient(to right, transparent, rgba(255, 255, 255, 0.16), transparent);
+    background: linear-gradient(to right, transparent, rgba(255, 255, 255, 0.14), transparent);
     height: 1px;
   }
 
@@ -315,17 +208,10 @@
     100% { background-position: -200% 0; }
   }
 
+  /* ── Reduced motion: gentler, not zero (animate skill) ── */
   @media (prefers-reduced-motion: reduce) {
-    html {
-      scroll-behavior: auto;
-    }
     .card-enter,
-    .sidebar-enter,
-    .modal-backdrop-enter,
-    .modal-panel-enter,
-    .sheet-panel-enter,
-    .drawer-panel-enter,
-    .menu-enter {
+    .sidebar-enter {
       animation: none;
       opacity: 1;
       transform: none;

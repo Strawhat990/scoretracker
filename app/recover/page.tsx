@@ -9,7 +9,6 @@ import {
   loadDashboard,
   recoverAccount,
 } from "@/lib/device";
-import { validateRecoveryFields } from "@/lib/uiValidation";
 
 type Step = "checking" | "form" | "success";
 type Mode = "pin" | "key";
@@ -23,11 +22,6 @@ export default function RecoverPage() {
   const [regNo, setRegNo] = useState("");
   const [pin, setPin] = useState("");
   const [recoveryKey, setRecoveryKey] = useState("");
-  const [fieldErrors, setFieldErrors] = useState<{
-    regNo?: string;
-    pin?: string;
-    recoveryKey?: string;
-  }>({});
   const [restoredName, setRestoredName] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -59,6 +53,7 @@ export default function RecoverPage() {
         return;
       }
 
+      // If this device already has saved marks (including legacy devices awaiting silent claim), fast-redirect home
       const hasLocalDevice = Boolean(localStorage.getItem(DEVICE_ID_KEY));
       if (hasLocalDevice) {
         try {
@@ -79,11 +74,6 @@ export default function RecoverPage() {
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
-    const errs = validateRecoveryFields(mode, { regNo, pin, recoveryKey });
-    if (Object.keys(errs).length > 0) {
-      setFieldErrors(errs);
-      return;
-    }
     if (isOffline || (typeof navigator !== "undefined" && navigator.onLine === false)) {
       setError("No internet connection. Account recovery requires internet access.");
       return;
@@ -107,187 +97,111 @@ export default function RecoverPage() {
 
   if (step === "checking") {
     return (
-      <main className="mx-auto flex min-h-[100dvh] max-w-lg flex-col items-center justify-center px-4 py-8">
+      <main className="mx-auto flex min-h-screen max-w-lg flex-col items-center justify-center px-4">
         <div className="flex flex-col items-center gap-3">
-          <div className="h-8 w-8 animate-spin rounded-full border-2 border-white/25 border-t-sky-400" />
-          <p className="font-mono text-xs leading-4 text-white/75">Checking device…</p>
+          <div className="h-6 w-6 rounded-full border-2 border-white/20 border-t-sky-400 animate-spin" />
+          <p className="font-mono text-xs text-white/30">Checking device…</p>
         </div>
       </main>
     );
   }
 
   return (
-    <main className="mx-auto flex min-h-[100dvh] max-w-lg flex-col items-center justify-center px-4 py-8 sm:px-6">
-      <div className="mb-8 w-full text-left">
-        <p className="mb-2 font-mono text-xs leading-4 uppercase tracking-[0.08em] text-white/70">
+    <main className="mx-auto flex min-h-screen max-w-lg flex-col items-center justify-center px-4">
+      <div className="mb-8 text-center">
+        <p className="font-mono text-xs uppercase tracking-widest text-white/40 mb-2">
           MBA · Grade Tracker
         </p>
-        <h1 className="font-sans text-[32px] leading-10 font-bold tracking-[-0.02em] text-white">
+        <h1 className="font-serif text-2xl font-bold text-white">
           Recover Your Data
         </h1>
-        <p className="mt-2 max-w-[65ch] text-base leading-6 text-white/75">
+        <p className="mt-2 text-sm text-white/50 max-w-sm mx-auto">
           Verify ownership with your Registration No. + Recovery PIN or your Backup Recovery Key.
         </p>
         {forceShow && (
-          <p className="mt-2 font-mono text-xs leading-4 uppercase tracking-[0.06em] text-amber-300">
+          <p className="mt-2 font-mono text-[10px] text-amber-400/60 uppercase tracking-widest">
             ⚠ Force mode active
           </p>
         )}
       </div>
 
-      <div className="w-full rounded-2xl border border-white/15 bg-white/[0.04] p-6 shadow-2xl backdrop-blur-xl">
+      <div className="w-full rounded-2xl border border-white/10 bg-white/[0.04] p-5 backdrop-blur-xl shadow-2xl sm:p-6">
         {step === "form" && (
           <>
             {isOffline && (
-              <div className="mb-4 flex items-start gap-2 rounded-xl border border-amber-400/30 bg-amber-500/10 p-3 text-xs leading-4 text-amber-200">
-                <svg className="h-4 w-4 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2} aria-hidden="true">
-                  <path strokeLinecap="round" strokeLinejoin="round" d="M12 9v2m0 4h.01M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z" />
-                </svg>
-                <span>Offline — connect to the internet to verify and restore your account.</span>
+              <div className="mb-4 rounded-xl border border-amber-400/25 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
+                Offline — connect to the internet to verify and restore your account.
               </div>
             )}
-
-            <div className="mb-6 flex gap-2 rounded-xl border border-white/10 bg-white/[0.04] p-1">
+            <div className="mb-5 flex rounded-[10px] bg-white/5 p-1">
               <button
                 type="button"
-                onClick={() => {
-                  setMode("pin");
-                  setError(null);
-                  setFieldErrors({});
-                }}
-                className={`btn-press inline-flex min-h-[44px] flex-1 select-none items-center justify-center rounded-lg px-3 py-2 text-sm leading-5 font-semibold transition-colors ${
-                  mode === "pin" ? "bg-white/15 text-white" : "text-white/75 hover:text-white"
+                onClick={() => { setMode("pin"); setError(null); }}
+                className={`inline-flex min-h-[36px] flex-1 items-center justify-center rounded-lg px-2 py-2 text-xs font-medium transition-colors sm:text-sm ${
+                  mode === "pin" ? "bg-white/15 text-white" : "text-white/50 hover:text-white/80"
                 }`}
               >
                 Reg No + PIN
               </button>
               <button
                 type="button"
-                onClick={() => {
-                  setMode("key");
-                  setError(null);
-                  setFieldErrors({});
-                }}
-                className={`btn-press inline-flex min-h-[44px] flex-1 select-none items-center justify-center rounded-lg px-3 py-2 text-sm leading-5 font-semibold transition-colors ${
-                  mode === "key" ? "bg-white/15 text-white" : "text-white/75 hover:text-white"
+                onClick={() => { setMode("key"); setError(null); }}
+                className={`inline-flex min-h-[36px] flex-1 items-center justify-center rounded-lg px-2 py-2 text-xs font-medium transition-colors sm:text-sm ${
+                  mode === "key" ? "bg-white/15 text-white" : "text-white/50 hover:text-white/80"
                 }`}
               >
                 Recovery Key
               </button>
             </div>
 
-            <form onSubmit={handleSubmit} className="flex flex-col gap-4">
+            <form onSubmit={handleSubmit} className="flex flex-col gap-3">
               {mode === "pin" ? (
                 <>
-                  <div>
-                    <label className="block">
-                      <span className="mb-2 block font-mono text-xs leading-4 font-semibold uppercase tracking-[0.06em] text-white/80">
-                        Registration No
-                      </span>
-                      <input
-                        type="text"
-                        aria-invalid={Boolean(fieldErrors.regNo)}
-                        value={regNo}
-                        onChange={(e) => {
-                          setRegNo(e.target.value);
-                          setError(null);
-                          setFieldErrors((prev) => ({ ...prev, regNo: undefined }));
-                        }}
-                        onBlur={() => {
-                          const errs = validateRecoveryFields("pin", { regNo, pin, recoveryKey });
-                          setFieldErrors((prev) => ({ ...prev, regNo: errs.regNo }));
-                        }}
-                        placeholder="e.g. 2410506"
-                        className={`glass-input px-4 text-left${
-                          fieldErrors.regNo ? " glass-input--error" : ""
-                        }`}
-                        style={{ textAlign: "left" }}
-                        autoFocus
-                      />
-                    </label>
-                    {fieldErrors.regNo && (
-                      <p role="alert" className="mt-1 flex items-center gap-1 text-xs leading-4 text-rose-300">
-                        <svg className="h-4 w-4 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2} aria-hidden="true">
-                          <path strokeLinecap="round" strokeLinejoin="round" d="M12 9v2m0 4h.01M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z" />
-                        </svg>
-                        <span>{fieldErrors.regNo}</span>
-                      </p>
-                    )}
-                  </div>
-
-                  <div>
-                    <label className="block">
-                      <span className="mb-2 block font-mono text-xs leading-4 font-semibold uppercase tracking-[0.06em] text-white/80">
-                        Recovery PIN
-                      </span>
-                      <input
-                        type="password"
-                        inputMode="numeric"
-                        maxLength={6}
-                        aria-invalid={Boolean(fieldErrors.pin)}
-                        value={pin}
-                        onChange={(e) => {
-                          setPin(e.target.value.replace(/\D/g, ""));
-                          setError(null);
-                          setFieldErrors((prev) => ({ ...prev, pin: undefined }));
-                        }}
-                        onBlur={() => {
-                          const errs = validateRecoveryFields("pin", { regNo, pin, recoveryKey });
-                          setFieldErrors((prev) => ({ ...prev, pin: errs.pin }));
-                        }}
-                        placeholder="4–6 digit PIN"
-                        className={`glass-input px-4 text-left tracking-widest${
-                          fieldErrors.pin ? " glass-input--error" : ""
-                        }`}
-                        style={{ textAlign: "left" }}
-                      />
-                    </label>
-                    {fieldErrors.pin && (
-                      <p role="alert" className="mt-1 flex items-center gap-1 text-xs leading-4 text-rose-300">
-                        <svg className="h-4 w-4 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2} aria-hidden="true">
-                          <path strokeLinecap="round" strokeLinejoin="round" d="M12 9v2m0 4h.01M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z" />
-                        </svg>
-                        <span>{fieldErrors.pin}</span>
-                      </p>
-                    )}
-                  </div>
-                </>
-              ) : (
-                <div>
                   <label className="block">
-                    <span className="mb-2 block font-mono text-xs leading-4 font-semibold uppercase tracking-[0.06em] text-white/80">
-                      Backup Recovery Key
+                    <span className="mb-1 block font-mono text-[11px] uppercase tracking-widest text-white/40">
+                      Registration No
                     </span>
                     <input
                       type="text"
-                      aria-invalid={Boolean(fieldErrors.recoveryKey)}
-                      value={recoveryKey}
-                      onChange={(e) => {
-                        setRecoveryKey(e.target.value);
-                        setError(null);
-                        setFieldErrors((prev) => ({ ...prev, recoveryKey: undefined }));
-                      }}
-                      onBlur={() => {
-                        const errs = validateRecoveryFields("key", { regNo, pin, recoveryKey });
-                        setFieldErrors((prev) => ({ ...prev, recoveryKey: errs.recoveryKey }));
-                      }}
-                      placeholder="MBA-XXXX-XXXX-XXXX-XXXX"
-                      className={`glass-input px-4 text-left font-mono uppercase${
-                        fieldErrors.recoveryKey ? " glass-input--error" : ""
-                      }`}
+                      value={regNo}
+                      onChange={(e) => { setRegNo(e.target.value); setError(null); }}
+                      placeholder="e.g. 2410506"
+                      className="glass-input text-left px-4"
                       style={{ textAlign: "left" }}
                       autoFocus
                     />
                   </label>
-                  {fieldErrors.recoveryKey && (
-                    <p role="alert" className="mt-1 flex items-center gap-1 text-xs leading-4 text-rose-300">
-                      <svg className="h-4 w-4 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2} aria-hidden="true">
-                        <path strokeLinecap="round" strokeLinejoin="round" d="M12 9v2m0 4h.01M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z" />
-                      </svg>
-                      <span>{fieldErrors.recoveryKey}</span>
-                    </p>
-                  )}
-                </div>
+                  <label className="block">
+                    <span className="mb-1 block font-mono text-[11px] uppercase tracking-widest text-white/40">
+                      Recovery PIN
+                    </span>
+                    <input
+                      type="password"
+                      inputMode="numeric"
+                      maxLength={6}
+                      value={pin}
+                      onChange={(e) => { setPin(e.target.value.replace(/\D/g, "")); setError(null); }}
+                      placeholder="4–6 digit PIN"
+                      className="glass-input text-left px-4 tracking-widest"
+                      style={{ textAlign: "left" }}
+                    />
+                  </label>
+                </>
+              ) : (
+                <label className="block">
+                  <span className="mb-1 block font-mono text-[11px] uppercase tracking-widest text-white/40">
+                    Backup Recovery Key
+                  </span>
+                  <input
+                    type="text"
+                    value={recoveryKey}
+                    onChange={(e) => { setRecoveryKey(e.target.value); setError(null); }}
+                    placeholder="MBA-XXXX-XXXX-XXXX-XXXX"
+                    className="glass-input text-left px-4 font-mono uppercase"
+                    style={{ textAlign: "left" }}
+                    autoFocus
+                  />
+                </label>
               )}
 
               <button
@@ -298,40 +212,35 @@ export default function RecoverPage() {
                     ? recoveryKey.trim().length < 10
                     : !regNo.trim() || !/^\d{4,6}$/.test(pin))
                 }
-                className="btn-press mt-2 inline-flex min-h-[44px] w-full select-none items-center justify-center rounded-xl bg-[#93C5FD] px-6 py-2 text-sm leading-5 font-bold text-[#0A0E1A] transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40"
+                className="btn-press mt-2 inline-flex h-10 w-full items-center justify-center rounded-full border border-emerald-400/30 bg-emerald-500/20 px-5 text-sm font-semibold text-emerald-300 transition-all hover:bg-emerald-500/30 hover:text-emerald-200 disabled:cursor-not-allowed disabled:opacity-40"
               >
                 {loading ? "Verifying…" : "Restore my data"}
               </button>
             </form>
 
             {error && (
-              <p role="alert" className="mt-4 flex items-center gap-2 text-sm leading-5 text-rose-300">
-                <svg className="h-4 w-4 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2} aria-hidden="true">
-                  <path strokeLinecap="round" strokeLinejoin="round" d="M12 9v2m0 4h.01M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z" />
-                </svg>
-                <span>{error}</span>
-              </p>
+              <p className="mt-4 text-sm text-rose-400/80 text-center">{error}</p>
             )}
           </>
         )}
 
         {step === "success" && (
-          <div className="flex flex-col items-center gap-4 py-4 text-center">
-            <div className="flex h-14 w-14 items-center justify-center rounded-full border border-emerald-400/35 bg-emerald-500/15">
-              <svg className="h-7 w-7 text-emerald-300" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2} aria-hidden="true">
+          <div className="flex flex-col items-center gap-5 py-4 text-center">
+            <div className="flex h-14 w-14 items-center justify-center rounded-full border border-emerald-400/30 bg-emerald-500/10">
+              <svg className="h-7 w-7 text-emerald-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
                 <path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" />
               </svg>
             </div>
             <div>
-              <p className="font-sans text-xl leading-7 font-bold text-white">Data Restored!</p>
-              <p className="mt-2 max-w-[65ch] text-base leading-6 text-white/75">
-                Device linked{restoredName ? <> to <span className="font-semibold text-white">{restoredName}</span></> : ""}. Your marks are back.
+              <p className="font-serif text-lg font-bold text-white">Data Restored!</p>
+              <p className="mt-1 text-sm text-white/50">
+                Device linked{restoredName ? <> to <span className="text-white font-medium">{restoredName}</span></> : ""}. Your marks are back.
               </p>
             </div>
             <button
               type="button"
               onClick={() => router.push("/")}
-              className="btn-press inline-flex min-h-[44px] items-center justify-center rounded-xl bg-[#93C5FD] px-6 py-2 text-sm leading-5 font-bold text-[#0A0E1A] transition-opacity hover:opacity-90"
+              className="btn-press inline-flex h-10 items-center justify-center rounded-full border border-sky-400/30 bg-sky-500/20 px-6 text-sm font-semibold text-sky-300 transition-all hover:bg-sky-500/30 hover:text-sky-200"
             >
               Go to Grade Tracker →
             </button>
@@ -342,11 +251,11 @@ export default function RecoverPage() {
       <div className="mt-6 flex flex-col items-center gap-2 text-center">
         <a
           href="/"
-          className="btn-press inline-flex min-h-[44px] items-center justify-center rounded-xl px-4 py-2 font-mono text-xs leading-4 font-semibold text-white/75 transition-colors hover:bg-white/10 hover:text-white"
+          className="font-mono text-xs text-white/50 transition-colors hover:text-white/80"
         >
           ← Back to Grade Tracker
         </a>
-        <p className="font-mono text-xs leading-4 text-white/70">
+        <p className="text-[11px] text-white/35 font-mono">
           No Recovery PIN or Key set? Contact Philip Samuel Rajan A Y
         </p>
       </div>

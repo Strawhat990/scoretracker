@@ -1,13 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { getExtraItemsForTrimester } from "@/lib/extraMarks";
 import { parseMarkDraft } from "@/lib/grading";
-import { lockBodyScroll, resetBodyScrollLockForTests } from "@/lib/useBodyScrollLock";
-import {
-  validateMarkString,
-  validateProfilePin,
-  validateRecoveryFields,
-  validateSyncCode,
-} from "@/lib/uiValidation";
 import {
   ApiError,
   DASHBOARD_CACHE_KEY,
@@ -204,59 +197,5 @@ describe("offline dashboard cache and draft reconciliation", () => {
     expect(storage.getItem(PROFILE_DRAFT_KEY)).toBeNull();
     expect(storage.getItem(PROFILE_PROMPT_DISMISSED_KEY)).toBeNull();
     expect(storage.getItem(OPEN_SUBJECTS_KEY)).toBeNull();
-  });
-});
-
-describe("ui validation and ref-counted body scroll lock", () => {
-  afterEach(() => {
-    resetBodyScrollLockForTests();
-  });
-
-  it("validates profile PIN, sync code, recovery fields, and mark inputs", () => {
-    expect(validateProfilePin("")).toBeNull();
-    expect(validateProfilePin("123")).toBe("Recovery PIN must be 4 to 6 digits.");
-    expect(validateProfilePin("1234")).toBeNull();
-
-    expect(validateSyncCode("")).toBe("Enter the 6-digit sync code.");
-    expect(validateSyncCode("12345")).toBe("Sync code must be exactly 6 digits.");
-    expect(validateSyncCode("123456")).toBeNull();
-
-    expect(validateRecoveryFields("pin", { regNo: "", pin: "12", recoveryKey: "" })).toEqual({
-      regNo: "Enter your registration number.",
-      pin: "Recovery PIN must be 4 to 6 digits.",
-    });
-    expect(validateRecoveryFields("key", { regNo: "", pin: "", recoveryKey: "short" })).toEqual({
-      recoveryKey: "Enter your full backup recovery key.",
-    });
-
-    expect(validateMarkString("12.5", 15)).toBeNull();
-    expect(validateMarkString("20", 15)).toBe("Maximum allowed is 15.");
-    expect(validateMarkString("-1", 15)).toBe("Enter a valid positive score.");
-  });
-
-  it("ref-counts concurrent scroll locks and compensates scrollbar width without layout jump", () => {
-    const body = { style: { overflow: "auto", paddingRight: "0px" } } as unknown as HTMLElement;
-    const doc = {
-      body,
-      documentElement: { clientWidth: 1265 } as HTMLElement,
-    } as Document;
-    const win = {
-      innerWidth: 1280,
-      getComputedStyle: () => ({ paddingRight: "0px" } as CSSStyleDeclaration),
-    };
-
-    const unlockA = lockBodyScroll(win, doc);
-    expect(body.style.overflow).toBe("hidden");
-    expect(body.style.paddingRight).toBe("15px");
-
-    const unlockB = lockBodyScroll(win, doc);
-    unlockA();
-    // Still locked because B is active
-    expect(body.style.overflow).toBe("hidden");
-    expect(body.style.paddingRight).toBe("15px");
-
-    unlockB();
-    expect(body.style.overflow).toBe("auto");
-    expect(body.style.paddingRight).toBe("0px");
   });
 });

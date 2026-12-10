@@ -2,6 +2,81 @@
 
 import dynamic from "next/dynamic";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+
+/** Count-up hook for the sidebar hero number (delight — rare/first-time) */
+function useCountUp(target: number, duration = 600) {
+  const [display, setDisplay] = useState(0);
+  const rafRef = useRef<number>(0);
+  const startRef = useRef<number | null>(null);
+  const fromRef = useRef(0);
+
+  useEffect(() => {
+    fromRef.current = display;
+    startRef.current = null;
+    cancelAnimationFrame(rafRef.current);
+    const from = fromRef.current;
+    const delta = target - from;
+    if (delta === 0) return;
+    const tick = (now: number) => {
+      if (!startRef.current) startRef.current = now;
+      const elapsed = now - startRef.current;
+      const progress = Math.min(elapsed / duration, 1);
+      // ease-out cubic
+      const eased = 1 - Math.pow(1 - progress, 3);
+      setDisplay(from + delta * eased);
+      if (progress < 1) rafRef.current = requestAnimationFrame(tick);
+    };
+    rafRef.current = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(rafRef.current);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [target]);
+
+  return display;
+}
+
+const SidebarOverallCard = memo(function SidebarOverallCard({
+  trimester,
+  overall,
+  subjectCount,
+}: {
+  trimester: number;
+  overall: number;
+  subjectCount: number;
+}) {
+  const overallDisplay = useCountUp(overall);
+  return (
+    <div
+      className="glass-card--static rounded-2xl p-5 sidebar-enter"
+      style={{ ["--accent" as any]: "#93C5FD", ["--glow" as any]: "rgba(147,197,253,0.3)", ["--delay" as any]: "80ms" }}
+    >
+      <p className="mb-1 font-mono text-[10px] uppercase tracking-widest text-white/40">
+        MBA · Trimester {trimester}
+      </p>
+      <p className="font-serif text-[13px] font-semibold text-white/60 mb-3">Overall Average</p>
+      <div className="flex items-end gap-1 mb-3">
+        <span className="font-mono text-4xl font-bold text-white leading-none">{overallDisplay.toFixed(1)}</span>
+        <span className="font-mono text-lg text-white/40 mb-0.5">/100</span>
+      </div>
+      <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/[0.08]">
+        <div
+          className="h-full rounded-full progress-bar"
+          style={{
+            width: `${Math.min(overall, 100)}%`,
+            background: "linear-gradient(90deg, #60A5FA, #93C5FD)",
+            boxShadow: "0 0 10px rgba(147,197,253,0.4)",
+          }}
+        />
+      </div>
+      <p className="mt-2 font-mono text-[10px] text-white/35">
+        Across {subjectCount} subjects
+      </p>
+    </div>
+  );
+});
+
+const TRIMESTER_KEY = "mba-tracker:trimester";
+const STABLE_EMPTY_MARKS: Partial<Marks> = {};
+
 import {
   ApiError,
   DASHBOARD_CACHE_KEY,
@@ -43,85 +118,10 @@ const AnalyticsModal = dynamic(() => import("@/components/AnalyticsModal"), {
   ssr: false,
   loading: () => (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm">
-      <span className="text-sm leading-5 font-medium text-white/80">Loading analytics…</span>
+      <span className="text-sm text-white/50">Loading analytics…</span>
     </div>
   ),
 });
-
-/** Count-up hook for the sidebar hero number */
-function useCountUp(target: number, duration = 600) {
-  const [display, setDisplay] = useState(0);
-  const rafRef = useRef<number>(0);
-  const startRef = useRef<number | null>(null);
-  const fromRef = useRef(0);
-
-  useEffect(() => {
-    fromRef.current = display;
-    startRef.current = null;
-    cancelAnimationFrame(rafRef.current);
-    const from = fromRef.current;
-    const delta = target - from;
-    if (delta === 0) return;
-    const tick = (now: number) => {
-      if (!startRef.current) startRef.current = now;
-      const elapsed = now - startRef.current;
-      const progress = Math.min(elapsed / duration, 1);
-      const eased = 1 - Math.pow(1 - progress, 3);
-      setDisplay(from + delta * eased);
-      if (progress < 1) rafRef.current = requestAnimationFrame(tick);
-    };
-    rafRef.current = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(rafRef.current);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [target]);
-
-  return display;
-}
-
-const SidebarOverallCard = memo(function SidebarOverallCard({
-  trimester,
-  overall,
-  subjectCount,
-}: {
-  trimester: number;
-  overall: number;
-  subjectCount: number;
-}) {
-  const overallDisplay = useCountUp(overall);
-  return (
-    <div
-      className="glass-card--static sidebar-enter rounded-2xl p-6"
-      style={{ ["--accent" as any]: "#93C5FD", ["--glow" as any]: "rgba(147,197,253,0.3)", ["--delay" as any]: "80ms" }}
-    >
-      <p className="mb-2 font-mono text-xs leading-4 uppercase tracking-[0.06em] text-white/70">
-        MBA · Trimester {trimester}
-      </p>
-      <p className="mb-3 font-sans text-sm leading-5 font-semibold text-white/85">Overall Average</p>
-      <div className="mb-3 flex items-baseline gap-1">
-        <span className="font-mono text-4xl leading-10 font-bold text-white tabular-nums">
-          {overallDisplay.toFixed(1)}
-        </span>
-        <span className="font-mono text-base leading-6 text-white/70">/100</span>
-      </div>
-      <div className="h-2 w-full overflow-hidden rounded-full bg-white/10">
-        <div
-          className="progress-bar h-full rounded-full"
-          style={{
-            width: `${Math.min(overall, 100)}%`,
-            background: "linear-gradient(90deg, #60A5FA, #93C5FD)",
-            boxShadow: "0 0 10px rgba(147,197,253,0.4)",
-          }}
-        />
-      </div>
-      <p className="mt-3 font-mono text-xs leading-4 text-white/70 tabular-nums">
-        Across {subjectCount} subjects
-      </p>
-    </div>
-  );
-});
-
-const TRIMESTER_KEY = "mba-tracker:trimester";
-const STABLE_EMPTY_MARKS: Partial<Marks> = {};
 
 /** Extra marks items — these don't participate in analytics. */
 type ExtraMarksMap = Record<string, number | null>;
@@ -188,16 +188,6 @@ export default function DashboardPage() {
     }
     return [];
   });
-
-  const [scrollProgress, setScrollProgress] = useState(0);
-  const [navHidden, setNavHidden] = useState(false);
-  const [hasScrolled, setHasScrolled] = useState(false);
-  const [activeSubjectCode, setActiveSubjectCode] = useState<string | null>(null);
-
-  const trimesterRef = useRef<HTMLDivElement>(null);
-  const trimesterBtnRef = useRef<HTMLButtonElement>(null);
-  const optionRefs = useRef<(HTMLButtonElement | null)[]>([]);
-  const sectionRefs = useRef<Record<string, HTMLElement | null>>({});
 
   const subjects = useMemo(
     () => allSubjects.filter((s) => s.trimester === trimester),
@@ -467,7 +457,10 @@ export default function DashboardPage() {
   );
 
   const applyDashboardSnapshot = useCallback(
-    (dashboard: DashboardResponse, options: { fromServer: boolean }) => {
+    (
+      dashboard: DashboardResponse,
+      options: { fromServer: boolean }
+    ) => {
       dashboardSnapshotRef.current = dashboard;
       setProfileId(dashboard.profileId);
       setProfileName(dashboard.profile.name);
@@ -557,37 +550,21 @@ export default function DashboardPage() {
     localStorage.setItem(TRIMESTER_KEY, String(t));
     setTrimesterOpen(false);
     setAnalyticsOpen(false);
-    window.scrollTo({ top: 0, behavior: "smooth" });
   }
 
   const toggleSubjectOpen = useCallback((code?: string) => {
     if (!code) return;
     setOpenSubjects((prev) => {
-      const next = prev.includes(code) ? prev.filter((c) => c !== code) : [...prev, code];
+      const next = prev.includes(code)
+        ? prev.filter((c) => c !== code)
+        : [...prev, code];
       writeJsonStorage(OPEN_SUBJECTS_KEY, next);
       return next;
     });
-  }, []);
-
-  const registerSectionRef = useCallback((code: string, el: HTMLElement | null) => {
-    sectionRefs.current[code] = el;
-  }, []);
-
-  const jumpToSubject = useCallback((code: string) => {
-    setOpenSubjects((prev) => {
-      if (prev.includes(code)) return prev;
-      const next = [...prev, code];
-      writeJsonStorage(OPEN_SUBJECTS_KEY, next);
-      return next;
-    });
-    setActiveSubjectCode(code);
-    const el = sectionRefs.current[code];
-    if (el) {
-      el.scrollIntoView({ behavior: "smooth", block: "start" });
-    }
   }, []);
 
   useEffect(() => {
+    // Load any un-synced local drafts first so hydration & edits never lose work
     pendingMarksRef.current = readJsonStorage<PendingMarksDrafts>(PENDING_MARKS_KEY, {});
     pendingExtraRef.current = readJsonStorage<PendingExtraDrafts>(PENDING_EXTRA_KEY, {});
 
@@ -674,77 +651,14 @@ export default function DashboardPage() {
     };
   }, [applyDashboardSnapshot, flushAllPending, recomputeSaveState, syncFromServer]);
 
-  // Outside tap + keyboard Escape handling for Trimester dropdown (single-tap friendly)
   useEffect(() => {
     if (!trimesterOpen) return;
-    const onPointerDown = (e: PointerEvent) => {
-      if (!trimesterRef.current?.contains(e.target as Node)) {
-        setTrimesterOpen(false);
-      }
-    };
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        setTrimesterOpen(false);
-        trimesterBtnRef.current?.focus();
-      }
+      if (e.key === "Escape") setTrimesterOpen(false);
     };
-    document.addEventListener("pointerdown", onPointerDown);
     window.addEventListener("keydown", onKeyDown);
-    return () => {
-      document.removeEventListener("pointerdown", onPointerDown);
-      window.removeEventListener("keydown", onKeyDown);
-    };
+    return () => window.removeEventListener("keydown", onKeyDown);
   }, [trimesterOpen]);
-
-  // Scroll progress bar, smart mobile hide-down/show-up sticky header, and active subject tracking
-  useEffect(() => {
-    let lastY = window.scrollY;
-    let rafId = 0;
-
-    const update = () => {
-      rafId = 0;
-      const y = window.scrollY;
-      const docHeight = document.documentElement.scrollHeight - window.innerHeight;
-      setScrollProgress(docHeight > 0 ? Math.min(1, Math.max(0, y / docHeight)) : 0);
-      setHasScrolled(y > 48);
-
-      const delta = y - lastY;
-      if (y <= 64 || trimesterOpen || analyticsOpen || syncOpen || profileModalOpen) {
-        setNavHidden(false);
-      } else if (delta > 8) {
-        setNavHidden(true);
-      } else if (delta < -8) {
-        setNavHidden(false);
-      }
-      lastY = y;
-
-      // Highlight subject section nearest top bar
-      let currentCode: string | null = null;
-      for (const s of subjects) {
-        const el = sectionRefs.current[s.code];
-        if (!el) continue;
-        const rect = el.getBoundingClientRect();
-        if (rect.top <= 160) {
-          currentCode = s.code;
-        }
-      }
-      if (!currentCode && subjects[0]) {
-        currentCode = subjects[0].code;
-      }
-      setActiveSubjectCode(currentCode);
-    };
-
-    const onScroll = () => {
-      if (!rafId) rafId = window.requestAnimationFrame(update);
-    };
-
-    update();
-    window.addEventListener("scroll", onScroll, { passive: true });
-    return () => {
-      window.removeEventListener("scroll", onScroll);
-      if (rafId) window.cancelAnimationFrame(rafId);
-    };
-  }, [subjects, trimesterOpen, analyticsOpen, syncOpen, profileModalOpen]);
 
   const handleBatchChange = useCallback(
     (subjectCode: string, patch: Partial<Marks>) => {
@@ -825,8 +739,6 @@ export default function DashboardPage() {
     [allSubjects]
   );
 
-  const trimesterOptions = availableTrimesters.length > 0 ? availableTrimesters : [1, 2];
-
   const overall = useMemo(() => {
     if (subjects.length === 0) return 0;
     let sum = 0;
@@ -846,7 +758,7 @@ export default function DashboardPage() {
     return (
       <main
         aria-busy="true"
-        className="mx-auto min-h-[100dvh] max-w-2xl px-4 pb-16 pt-8 sm:px-6 lg:max-w-6xl lg:px-8"
+        className="mx-auto min-h-screen max-w-2xl px-4 pb-16 pt-8 sm:px-6 lg:max-w-6xl lg:px-8"
       >
         <div className="sr-only">
           <h1>MBA Grade Tracker</h1>
@@ -854,14 +766,20 @@ export default function DashboardPage() {
             Track your MBA marks across CIAs, class participation, and end semester exams with live grade calculation and subject-wise analytics.
           </p>
         </div>
-        <div className="mb-6 space-y-4">
-          <div className="skeleton h-12 w-full rounded-xl" />
-          <div className="skeleton h-10 w-64 rounded-xl" />
+        <div className="mb-6 space-y-3">
+          <div className="skeleton h-10 w-64 rounded-xl"></div>
+          <div className="flex items-center justify-between gap-2.5">
+            <div className="skeleton h-9 w-28 rounded-[10px]"></div>
+            <div className="flex gap-2">
+              <div className="skeleton h-9 w-24 rounded-[10px]"></div>
+              <div className="skeleton h-9 w-28 rounded-[10px]"></div>
+            </div>
+          </div>
         </div>
-        <div className="mb-8 skeleton h-24 w-full rounded-2xl" />
-        <div className="flex flex-col gap-4">
+        <div className="mb-8 skeleton h-32 w-full rounded-2xl"></div>
+        <div className="flex flex-col gap-5">
           {[1, 2, 3].map((i) => (
-            <div key={i} className="skeleton h-28 w-full rounded-2xl" />
+            <div key={i} className="skeleton h-48 w-full rounded-2xl"></div>
           ))}
         </div>
       </main>
@@ -870,694 +788,500 @@ export default function DashboardPage() {
 
   if (loadError) {
     return (
-      <main className="mx-auto flex min-h-[100dvh] max-w-md flex-col items-center justify-center px-4 py-8 text-center">
-        <div className="w-full rounded-2xl border border-rose-400/25 bg-white/[0.04] p-6">
-          <div className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-full border border-rose-400/30 bg-rose-500/15 text-rose-300">
-            <svg className="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2} aria-hidden="true">
-              <path strokeLinecap="round" strokeLinejoin="round" d="M12 9v2m0 4h.01M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z" />
-            </svg>
-          </div>
-          <h1 className="font-sans text-xl leading-7 font-bold text-white">Unable to Load Data</h1>
-          <p className="mt-2 font-mono text-sm leading-5 text-rose-300">{loadError}</p>
-          <p className="mt-3 text-sm leading-5 text-white/75">
-            {loadErrorIsNetwork
-              ? "Check your internet connection and retry. Your saved local drafts stay safe."
-              : "If this device session expired or mismatched, recover your existing profile or reset this browser."}
-          </p>
-          <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
+      <main className="mx-auto flex min-h-screen max-w-md flex-col items-center justify-center px-4 text-center">
+        <p className="font-mono text-sm text-rose-400">{loadError}</p>
+        <p className="mt-2 text-xs text-white/50">
+          {loadErrorIsNetwork
+            ? "Check your internet connection and retry. Your saved local drafts stay safe."
+            : "If this device session expired or mismatched, recover your existing profile or start a fresh session."}
+        </p>
+        <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">
+          <button
+            type="button"
+            onClick={() => {
+              setLoading(true);
+              setLoadError(null);
+              void syncFromServer();
+            }}
+            className="btn-press inline-flex h-9 items-center justify-center rounded-full border border-white/15 bg-white/[0.06] px-4 text-xs font-medium text-white/85 transition-colors hover:bg-white/10"
+          >
+            Retry
+          </button>
+          <a
+            href="/recover"
+            className="btn-press inline-flex h-9 items-center justify-center rounded-full border border-sky-400/30 bg-sky-500/15 px-4 text-xs font-medium text-sky-300 transition-colors hover:bg-sky-500/25"
+          >
+            Recover Account
+          </a>
+          {!loadErrorIsNetwork && !resetConfirm && (
             <button
               type="button"
-              onClick={() => {
-                setLoading(true);
-                setLoadError(null);
-                void syncFromServer();
-              }}
-              className="btn-press inline-flex min-h-[44px] items-center justify-center rounded-full bg-[#93C5FD] px-6 py-2 text-sm leading-5 font-bold text-[#0A0E1A] transition-opacity hover:opacity-90"
+              onClick={() => setResetConfirm(true)}
+              className="btn-press inline-flex h-9 items-center justify-center rounded-full border border-white/10 bg-white/[0.03] px-4 text-xs text-white/60 transition-colors hover:bg-white/10 hover:text-white/85"
             >
-              Retry
+              Reset Browser Session
             </button>
-            <a
-              href="/recover"
-              className="btn-press inline-flex min-h-[44px] items-center justify-center rounded-full border border-sky-400/35 bg-sky-500/15 px-5 py-2 text-sm leading-5 font-semibold text-sky-200 transition-colors hover:bg-sky-500/25"
-            >
-              Recover Account
-            </a>
-            {!loadErrorIsNetwork && !resetConfirm && (
-              <button
-                type="button"
-                onClick={() => setResetConfirm(true)}
-                className="btn-press inline-flex min-h-[44px] items-center justify-center rounded-full border border-white/20 bg-white/[0.04] px-5 py-2 text-sm leading-5 font-medium text-white/80 transition-colors hover:bg-white/10 hover:text-white"
-              >
-                Reset Browser
-              </button>
-            )}
-          </div>
-          {resetConfirm && (
-            <div className="mt-4 rounded-xl border border-rose-400/30 bg-rose-500/10 p-4 text-left text-sm leading-5 text-rose-200">
-              <p className="mb-3">
-                This unlinks this browser and discards any unsynced local marks. Continue?
-              </p>
-              <div className="flex flex-wrap justify-end gap-2">
-                <button
-                  type="button"
-                  onClick={() => setResetConfirm(false)}
-                  className="btn-press inline-flex min-h-[44px] items-center justify-center rounded-full border border-white/20 px-4 py-2 text-sm leading-5 text-white/85 hover:bg-white/10"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    clearLocalSession();
-                    window.location.reload();
-                  }}
-                  className="btn-press inline-flex min-h-[44px] items-center justify-center rounded-full bg-rose-500/35 px-4 py-2 text-sm leading-5 font-semibold text-rose-100 hover:bg-rose-500/50"
-                >
-                  Confirm Reset
-                </button>
-              </div>
-            </div>
           )}
         </div>
+        {resetConfirm && (
+          <div className="mt-4 rounded-xl border border-rose-400/25 bg-rose-500/10 p-3 text-xs text-rose-200">
+            <p className="mb-2.5">
+              This unlinks this browser and discards any unsynced local marks. Continue?
+            </p>
+            <div className="flex flex-wrap justify-center gap-2">
+              <button
+                type="button"
+                onClick={() => setResetConfirm(false)}
+                className="inline-flex h-8 items-center justify-center rounded-full border border-white/15 px-3.5 text-xs text-white/75 hover:bg-white/10"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  clearLocalSession();
+                  window.location.reload();
+                }}
+                className="inline-flex h-8 items-center justify-center rounded-full bg-rose-500/30 px-3.5 text-xs font-semibold text-rose-100 hover:bg-rose-500/45"
+              >
+                Confirm Reset
+              </button>
+            </div>
+          </div>
+        )}
       </main>
     );
   }
 
   return (
-    <>
-      {/* ── Smart Sticky Navigation Bar (auto-hides on mobile scroll down, reveals on scroll up) ── */}
-      <nav
-        aria-label="Primary navigation"
-        className={`sticky top-0 z-30 border-b border-white/10 bg-[#0a0e1a]/90 backdrop-blur-xl transition-transform duration-200 ${
-          navHidden ? "-translate-y-full lg:translate-y-0" : "translate-y-0"
-        }`}
-      >
-        {/* 4px GPU-accelerated Scroll Progress Indicator */}
-        <div className="h-1 w-full bg-white/[0.06]" aria-hidden="true">
-          <div
-            className="h-full w-full origin-left bg-gradient-to-r from-sky-400 via-indigo-400 to-emerald-400 transition-transform duration-75"
-            style={{ transform: `scaleX(${scrollProgress})` }}
-          />
+    <main className="mx-auto min-h-screen max-w-2xl px-4 pb-16 pt-6 sm:px-6 lg:max-w-6xl lg:px-8">
+      {/* Top Author Badge */}
+      <div className="mb-6 flex justify-center lg:justify-start">
+        <div className="inline-flex max-w-full flex-wrap items-center justify-center gap-x-2 gap-y-1 rounded-2xl border border-white/15 bg-white/[0.05] px-3.5 py-1.5 shadow-lg backdrop-blur-md transition-all hover:border-white/25 hover:bg-white/[0.08] sm:rounded-full sm:px-4">
+          <span className="inline-flex items-center gap-2">
+            <span className="relative flex h-2 w-2 shrink-0">
+              <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
+              <span className="relative inline-flex h-2 w-2 rounded-full bg-emerald-400"></span>
+            </span>
+            <span className="text-[11px] font-medium uppercase tracking-wider text-white/50">Developed by</span>
+            <span className="font-mono text-xs font-bold tracking-tight text-white">Philip Samuel Rajan A Y</span>
+          </span>
+          <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
+            <span className="rounded-full bg-white/10 px-2 py-0.5 font-mono text-[10px] font-semibold text-sky-300">1MBA J</span>
+            <span className="text-[10px] text-white/40">&copy; {new Date().getFullYear()}</span>
+          </span>
+        </div>
+      </div>
+
+      {/* Two-column layout: main content left, sticky sidebar right (lg+) */}
+      <div className="lg:grid lg:grid-cols-[1fr_300px] lg:gap-8 xl:grid-cols-[1fr_320px]">
+
+        {/* ── LEFT COLUMN: header + cards ── */}
+        <div className="min-w-0">
+      {/* Header */}
+      <header className="relative z-30 mb-6">
+        <p className="mb-1.5 font-mono text-xs uppercase tracking-widest text-white/40">
+          MBA · Trimester {trimester}
+        </p>
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+          <h1
+            className="whitespace-nowrap font-serif text-[26px] font-bold leading-none text-white sm:text-3xl"
+            style={{ textShadow: "0 0 30px rgba(147,197,253,0.25)" }}
+          >
+            Grade Tracker
+          </h1>
+          <button
+            type="button"
+            onClick={() => setProfileModalOpen(true)}
+            title={
+              profileName || profileRegNo
+                ? `${profileName ?? ""}${profileRegNo ? ` (${profileRegNo})` : ""}`.trim()
+                : "Add your details"
+            }
+            className="btn-press inline-flex h-7 max-w-full items-center rounded-full border border-white/15 bg-white/[0.05] px-3 font-mono text-[10px] uppercase tracking-wide text-white/70 transition-colors hover:border-white/25 hover:bg-white/10 hover:text-white sm:max-w-[260px]"
+          >
+            <span className="truncate">
+              {profileName || profileRegNo ? (
+                <>
+                  {profileName} {profileRegNo && `(${profileRegNo})`}
+                </>
+              ) : (
+                "+ Add Details"
+              )}
+            </span>
+          </button>
         </div>
 
-        <div className="mx-auto flex max-w-2xl flex-wrap items-center justify-between gap-2 px-4 py-2 sm:px-6 lg:max-w-6xl lg:px-8">
-          {/* Left: Brand cue + Click-activated Trimester switcher */}
-          <div className="flex items-center gap-3">
-            <span className="hidden font-sans text-base leading-6 font-bold tracking-tight text-white md:inline">
-              Grade Tracker
-            </span>
+        <p className="mt-2.5 text-sm text-white/50">
+          Average across {subjects.length} subjects:{" "}
+          <span className="font-mono font-semibold text-white">{overall.toFixed(1)}</span>
+          <span className="text-white/40">/100</span>
+        </p>
 
-            <div className="relative" ref={trimesterRef}>
-              <button
-                ref={trimesterBtnRef}
-                type="button"
-                aria-haspopup="listbox"
-                aria-expanded={trimesterOpen}
-                onClick={() => setTrimesterOpen((v) => !v)}
-                className="btn-press inline-flex min-h-[44px] select-none items-center gap-2 rounded-xl border border-white/20 bg-white/[0.06] px-4 py-2 font-mono text-xs leading-4 font-semibold uppercase tracking-[0.05em] text-white transition-colors hover:border-white/30 hover:bg-white/10"
-              >
-                <span className="h-2 w-2 rounded-full bg-sky-300" aria-hidden="true" />
-                <span>Trimester {trimester}</span>
-                <svg
-                  className={`h-4 w-4 shrink-0 text-white/80 transition-transform duration-200 ${
-                    trimesterOpen ? "rotate-180" : ""
-                  }`}
-                  fill="none"
-                  viewBox="0 0 24 24"
-                  stroke="currentColor"
-                  strokeWidth={2.5}
-                  aria-hidden="true"
-                >
-                  <path strokeLinecap="round" strokeLinejoin="round" d="M19 9l-7 7-7-7" />
-                </svg>
-              </button>
-
-              {trimesterOpen && (
+        {/* Action & Trimester Toolbar */}
+        <div className="mt-4 flex flex-wrap items-center justify-between gap-2.5">
+          {/* Trimester switcher */}
+          <div className="relative">
+            <button
+              type="button"
+              aria-haspopup="listbox"
+              aria-expanded={trimesterOpen}
+              onClick={() => setTrimesterOpen((v) => !v)}
+              className="btn-press inline-flex h-9 items-center justify-center gap-1.5 rounded-[10px] border border-white/15 bg-white/[0.06] px-3 font-mono text-[11px] font-semibold uppercase tracking-wide text-white/85 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] backdrop-blur-md transition-all hover:border-white/25 hover:bg-white/[0.1] hover:text-white"
+            >
+              Trimester {trimester}
+              <svg className={`h-3 w-3 shrink-0 transition-transform ${trimesterOpen ? "rotate-180" : ""}`} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5}>
+                <path strokeLinecap="round" strokeLinejoin="round" d="M19 9l-7 7-7-7" />
+              </svg>
+            </button>
+            {trimesterOpen && (
+              <>
+                <div className="fixed inset-0 z-30" onClick={() => setTrimesterOpen(false)} />
                 <div
                   role="listbox"
                   aria-label="Select Trimester"
-                  onKeyDown={(e) => {
-                    const count = trimesterOptions.length;
-                    const focusedIdx = optionRefs.current.findIndex(
-                      (el) => el === document.activeElement
-                    );
-                    if (e.key === "ArrowDown") {
-                      e.preventDefault();
-                      const next = focusedIdx >= 0 ? (focusedIdx + 1) % count : 0;
-                      optionRefs.current[next]?.focus();
-                    } else if (e.key === "ArrowUp") {
-                      e.preventDefault();
-                      const prev = focusedIdx >= 0 ? (focusedIdx - 1 + count) % count : count - 1;
-                      optionRefs.current[prev]?.focus();
-                    } else if (e.key === "Home") {
-                      e.preventDefault();
-                      optionRefs.current[0]?.focus();
-                    } else if (e.key === "End") {
-                      e.preventDefault();
-                      optionRefs.current[count - 1]?.focus();
-                    }
-                  }}
-                  className="menu-enter absolute left-0 top-full z-40 mt-2 min-w-[208px] max-w-[calc(100vw-2rem)] overflow-hidden rounded-xl border border-white/15 bg-[#0d1526]/95 p-1 shadow-2xl backdrop-blur-xl"
+                  className="absolute left-0 top-full z-40 mt-1.5 min-w-[140px] max-w-[calc(100vw-2rem)] overflow-hidden rounded-xl border border-white/10 bg-[#0d1526]/95 shadow-2xl backdrop-blur-xl"
                 >
-                  {trimesterOptions.map((t, idx) => {
-                    const isActive = t === trimester;
-                    return (
-                      <button
-                        key={t}
-                        ref={(el) => {
-                          optionRefs.current[idx] = el;
-                        }}
-                        type="button"
-                        role="option"
-                        aria-selected={isActive}
-                        onClick={() => switchTrimester(t)}
-                        className={`btn-press flex min-h-[44px] w-full select-none items-center gap-3 rounded-lg px-3 py-2 text-left font-mono text-sm leading-5 transition-colors ${
-                          isActive
-                            ? "bg-white/15 font-bold text-white"
-                            : "text-white/80 hover:bg-white/10 hover:text-white"
-                        }`}
-                      >
-                        <span
-                          className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full border border-white/25 text-xs leading-4 font-bold tabular-nums"
-                          style={
-                            isActive
-                              ? { background: "#93C5FD", borderColor: "#93C5FD", color: "#0A0E1A" }
-                              : {}
-                          }
-                        >
-                          {t}
-                        </span>
-                        <span className="flex-1">Trimester {t}</span>
-                        {isActive && (
-                          <span className="rounded-full bg-sky-400/20 px-2 py-0 text-xs leading-4 font-semibold text-sky-200">
-                            Active
-                          </span>
-                        )}
-                      </button>
-                    );
-                  })}
+                  {(availableTrimesters.length > 0 ? availableTrimesters : [1, 2]).map((t) => (
+                    <button
+                      key={t}
+                      type="button"
+                      role="option"
+                      aria-selected={t === trimester}
+                      onClick={() => switchTrimester(t)}
+                      className={`flex w-full items-center gap-2 px-3 py-2.5 text-left font-mono text-[12px] transition-colors ${
+                        t === trimester
+                          ? "bg-white/10 font-bold text-white"
+                          : "text-white/55 hover:bg-white/5 hover:text-white/90"
+                      }`}
+                    >
+                      <span className="flex h-5 w-5 items-center justify-center rounded-full border border-white/20 text-[9px] font-bold" style={t === trimester ? { background: "#93C5FD", borderColor: "#93C5FD", color: "#0a0e1a" } : {}}>{t}</span>
+                      Trimester {t}
+                      {t === trimester && <span className="ml-auto text-[9px] text-white/40">active</span>}
+                    </button>
+                  ))}
                 </div>
-              )}
-            </div>
+              </>
+            )}
           </div>
 
-          {/* Right: Secondary utilities + 1 High-contrast Primary CTA (Analytics) */}
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex shrink-0 flex-wrap items-center gap-2">
             <button
               type="button"
-              onClick={() => {
-                setTrimesterOpen(false);
-                setProfileModalOpen(true);
-              }}
-              title={
-                profileName || profileRegNo
-                  ? `${profileName ?? ""}${profileRegNo ? ` (${profileRegNo})` : ""}`.trim()
-                  : "Edit profile"
-              }
-              className="btn-press inline-flex min-h-[44px] select-none items-center gap-2 rounded-xl border border-white/20 bg-white/[0.04] px-4 py-2 text-sm leading-5 font-semibold text-white/90 transition-colors hover:border-white/30 hover:bg-white/10"
+              onClick={() => setAnalyticsOpen(true)}
+              className="btn-press inline-flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-[10px] border border-white/15 bg-white/[0.05] px-3.5 text-xs font-medium text-white/85 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] backdrop-blur-md transition-all hover:border-emerald-400/45 hover:bg-white/[0.09] hover:text-white hover:shadow-[0_0_18px_rgba(16,185,129,0.28)]"
             >
-              <svg className="h-4 w-4 shrink-0 text-violet-300" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2} aria-hidden="true">
-                <path strokeLinecap="round" strokeLinejoin="round" d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z" />
+              <svg className="h-3.5 w-3.5 shrink-0 text-emerald-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                <path strokeLinecap="round" strokeLinejoin="round" d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z" />
               </svg>
-              <span className="max-w-[96px] truncate sm:max-w-[140px]">
-                {profileName || "Profile"}
-              </span>
+              Analytics
             </button>
-
             <button
               type="button"
-              onClick={() => {
-                setTrimesterOpen(false);
-                setSyncOpen(true);
-              }}
-              className="btn-press inline-flex min-h-[44px] select-none items-center gap-2 rounded-xl border border-white/20 bg-white/[0.04] px-4 py-2 text-sm leading-5 font-semibold text-white/90 transition-colors hover:border-white/30 hover:bg-white/10"
+              onClick={() => setSyncOpen(true)}
+              className="btn-press inline-flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-[10px] border border-white/15 bg-white/[0.05] px-3.5 text-xs font-medium text-white/85 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] backdrop-blur-md transition-all hover:border-sky-300/45 hover:bg-white/[0.09] hover:text-white hover:shadow-[0_0_18px_rgba(147,197,253,0.28)]"
             >
-              <svg className="h-4 w-4 shrink-0 text-sky-300" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2} aria-hidden="true">
+              <svg className="h-3.5 w-3.5 shrink-0 text-sky-300" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
                 <path
                   strokeLinecap="round"
                   strokeLinejoin="round"
                   d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"
                 />
               </svg>
-              <span>Sync</span>
+              Sync device
             </button>
+          </div>
+        </div>
+      </header>
 
+      {/* Ruled divider under header, like the top rule of a mark sheet */}
+      <div className="ledger-rule mb-6" />
+
+      {(isOffline || saveState === "offline" || saveState === "auth_error" || syncNotice) && (
+        <div
+          role="status"
+          className={`mb-5 flex flex-wrap items-center justify-between gap-3 rounded-2xl border px-4 py-3 ${
+            saveState === "auth_error"
+              ? "border-rose-400/30 bg-rose-500/[0.08]"
+              : "border-amber-400/25 bg-amber-500/[0.08]"
+          }`}
+        >
+          <div className="min-w-0 flex-1">
+            <p className="text-xs font-medium text-amber-100">
+              {saveState === "auth_error"
+                ? "Session expired or revoked"
+                : syncNotice
+                ? syncNotice
+                : "Offline — showing cached data"}
+            </p>
+            <p className="text-[11px] text-white/60">
+              {saveState === "auth_error"
+                ? "Recover your account to resume syncing marks across devices."
+                : "Edits are saved on this device and will sync automatically once connected."}
+            </p>
+          </div>
+          <div className="flex shrink-0 items-center gap-2">
+            {saveState === "auth_error" ? (
+              <a
+                href="/recover"
+                className="inline-flex h-8 items-center justify-center rounded-full border border-sky-400/35 bg-sky-500/20 px-3 font-mono text-[11px] font-semibold text-sky-200 hover:bg-sky-500/30"
+              >
+                Recover
+              </a>
+            ) : (
+              <button
+                type="button"
+                onClick={() => {
+                  if (!serverSyncedOnceRef.current) {
+                    void syncFromServer();
+                  } else {
+                    flushAllPending(false);
+                  }
+                }}
+                className="inline-flex h-8 items-center justify-center rounded-full border border-amber-300/30 bg-amber-500/15 px-3 font-mono text-[11px] font-semibold text-amber-200 hover:bg-amber-500/25"
+              >
+                Retry sync
+              </button>
+            )}
+            {syncNotice && (
+              <button
+                type="button"
+                onClick={() => setSyncNotice(null)}
+                className="inline-flex h-8 items-center justify-center rounded-full px-2.5 font-mono text-[11px] text-white/50 hover:bg-white/5 hover:text-white"
+              >
+                Dismiss
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
+      {showPinNudge && (
+        <div className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-sky-400/20 bg-sky-500/[0.07] px-4 py-3">
+          <div className="min-w-0 flex-1">
+            <p className="text-xs font-medium text-sky-200">
+              Protect your marks against browser data clears
+            </p>
+            <p className="text-[11px] text-white/50">
+              Set a 4–6 digit Recovery PIN so you can restore your grades on any device.
+            </p>
+          </div>
+          <div className="flex shrink-0 items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setProfileModalOpen(true)}
+              className="inline-flex h-8 items-center justify-center rounded-full border border-sky-400/30 bg-sky-500/20 px-3.5 font-mono text-[11px] font-semibold text-sky-200 hover:bg-sky-500/30"
+            >
+              Set PIN
+            </button>
             <button
               type="button"
               onClick={() => {
-                setTrimesterOpen(false);
-                setAnalyticsOpen(true);
+                localStorage.setItem(PIN_NUDGE_DISMISSED_KEY, "true");
+                setPinNudgeDismissed(true);
               }}
-              className="btn-press inline-flex min-h-[44px] select-none items-center gap-2 rounded-xl bg-[#93C5FD] px-6 py-2 text-sm leading-5 font-bold text-[#0A0E1A] shadow-[0_0_16px_rgba(147,197,253,0.35)] transition-opacity hover:opacity-90"
+              className="inline-flex h-8 items-center justify-center rounded-full px-2.5 font-mono text-[11px] text-white/45 hover:bg-white/5 hover:text-white/75"
             >
-              <svg className="h-4 w-4 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.2} aria-hidden="true">
-                <path strokeLinecap="round" strokeLinejoin="round" d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z" />
-              </svg>
-              <span>Analytics</span>
+              Dismiss
             </button>
           </div>
         </div>
-      </nav>
+      )}
 
-      <main className="mx-auto flex min-h-[calc(100dvh-64px)] max-w-2xl flex-col px-4 pb-12 pt-6 sm:px-6 lg:max-w-6xl lg:px-8">
-        {/* Top Author Badge */}
-        <div className="mb-6 flex justify-center lg:justify-start">
-          <div className="inline-flex max-w-full select-none flex-wrap items-center justify-center gap-x-2 gap-y-1 rounded-full border border-white/15 bg-white/[0.05] px-4 py-2 shadow-lg backdrop-blur-md">
-            <span className="inline-flex items-center gap-2">
-              <span className="relative flex h-2 w-2 shrink-0">
-                <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75" />
-                <span className="relative inline-flex h-2 w-2 rounded-full bg-emerald-400" />
-              </span>
-              <span className="text-xs leading-4 font-medium uppercase tracking-[0.06em] text-white/75">
-                Developed by
-              </span>
-              <span className="font-mono text-xs leading-4 font-bold text-white">
-                Philip Samuel Rajan A Y
-              </span>
-            </span>
-            <span className="inline-flex items-center gap-2 whitespace-nowrap">
-              <span className="rounded-full bg-white/15 px-2 py-0 font-mono text-xs leading-4 font-semibold text-sky-200">
-                1MBA J
-              </span>
-              <span className="text-xs leading-4 text-white/70">&copy; {new Date().getFullYear()}</span>
-            </span>
-          </div>
+      {/* Subject cards */}
+      <section aria-label="Subjects">
+        <h2 className="sr-only">Subjects</h2>
+        <div className="space-y-3">
+          {subjects.map((s, i) => (
+            <SubjectCard
+              key={s.code}
+              subject={s}
+              marks={marks[s.code] ?? STABLE_EMPTY_MARKS}
+              onChange={handleChange}
+              onBatchChange={handleBatchChange}
+              open={openSubjects.includes(s.code)}
+              onToggle={toggleSubjectOpen}
+              index={i}
+            />
+          ))}
         </div>
+      </section>
 
-        {/* Two-column layout: main content left, sticky sidebar right (lg+) */}
-        <div className="lg:grid lg:grid-cols-[1fr_320px] lg:gap-8">
-          {/* ── LEFT COLUMN: header + cards ── */}
-          <div className="min-w-0">
-            <header className="mb-6">
-              <p className="mb-2 font-mono text-xs leading-4 uppercase tracking-[0.08em] text-white/70">
-                MBA · Trimester {trimester}
-              </p>
-              <div className="flex flex-wrap items-center gap-3">
-                <h1
-                  className="font-sans text-[32px] leading-10 font-bold tracking-[-0.02em] text-white sm:text-4xl sm:leading-[44px]"
-                  style={{ textShadow: "0 0 30px rgba(147,197,253,0.25)" }}
-                >
-                  Grade Tracker
-                </h1>
-                {(profileName || profileRegNo) && (
-                  <span className="rounded-full border border-white/15 bg-white/[0.06] px-3 py-1 font-mono text-xs leading-4 font-semibold text-white/85">
-                    {profileName}
-                    {profileRegNo ? ` (${profileRegNo})` : ""}
-                  </span>
-                )}
-              </div>
+      {/* Empty state when trimester has no subjects */}
+      {subjects.length === 0 && !loading && (
+        <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-white/10 py-16 text-center">
+          <p className="font-mono text-4xl text-white/10">📋</p>
+          <p className="mt-3 font-serif text-lg font-semibold text-white/60">No subjects yet</p>
+          <p className="mt-1 text-sm text-white/35">
+            Trimester {trimester} subjects haven&apos;t been added to the database yet.
+          </p>
+        </div>
+      )}
 
-              <p className="mt-3 max-w-[65ch] text-base leading-6 text-white/80">
-                Average across {subjects.length} subjects:{" "}
-                <span className="font-mono font-bold text-white tabular-nums">
-                  {overall.toFixed(1)}
-                </span>
-                <span className="font-mono text-white/70">/100</span>
-              </p>
-            </header>
+      {/* ── Extra marks (per trimester, not in analytics) ── */}
+      {extraItems.length > 0 && (
+        <section aria-label="Extra marks">
+          <h2 className="sr-only">Extra Marks</h2>
+          <div
+            className="my-5"
+            style={{
+              borderBottom: "2px dashed rgba(255,255,255,0.12)",
+            }}
+          />
 
-            <div className="ledger-rule mb-6" />
+          <div className="space-y-3">
+            {extraItems.map((item) => (
+              <ExtraMarkCard
+                key={item.key}
+                extraKey={item.key}
+                label={item.label}
+                shortLabel={item.shortLabel}
+                maxMarks={item.max}
+                value={extraMarks[item.key] ?? null}
+                accent={item.accent}
+                glow={item.glow}
+                onChange={handleExtraChange}
+              />
+            ))}
+          </div>
+        </section>
+      )}
 
-            {(isOffline || saveState === "offline" || saveState === "auth_error" || syncNotice) && (
+      {/* Save status, unobtrusive */}
+      <div className="mt-6 text-center">
+        <span
+          className={`font-mono text-[11px] ${
+            saveState === "auth_error"
+              ? "text-rose-300/85"
+              : saveState === "offline" || saveState === "error"
+              ? "text-amber-300/80"
+              : "text-white/35"
+          }`}
+        >
+          {saveState === "saving" && "Saving…"}
+          {saveState === "saved" && "All changes saved"}
+          {saveState === "offline" && "Offline — saved locally, will sync when online"}
+          {saveState === "error" && "Sync issue — saved locally, retrying…"}
+          {saveState === "auth_error" && "Session expired — recover account to sync"}
+          {saveState === "idle" && "Marks sync automatically across devices"}
+        </span>
+      </div>
+        </div>{/* end left column */}
+
+        {/* ── RIGHT SIDEBAR (lg+ only) ── */}
+        <aside className="hidden lg:block">
+          <div className="sticky top-6 space-y-4">
+
+            {/* Overall score card */}
+            <SidebarOverallCard
+              trimester={trimester}
+              overall={overall}
+              subjectCount={subjects.length}
+            />
+
+            {/* Per-subject mini scores */}
+            {subjects.length > 0 && (
               <div
-                role="status"
-                className={`mb-6 flex flex-wrap items-center justify-between gap-4 rounded-2xl border p-4 ${
-                  saveState === "auth_error"
-                    ? "border-rose-400/35 bg-rose-500/10"
-                    : "border-amber-400/30 bg-amber-500/10"
-                }`}
+                className="glass-card--static rounded-2xl p-4 sidebar-enter"
+                style={{ ["--accent" as any]: "#93C5FD", ["--glow" as any]: "rgba(147,197,253,0.2)", ["--delay" as any]: "140ms" }}
               >
-                <div className="flex min-w-0 flex-1 items-start gap-3">
-                  <svg
-                    className={`mt-1 h-5 w-5 shrink-0 ${
-                      saveState === "auth_error" ? "text-rose-300" : "text-amber-300"
-                    }`}
-                    fill="none"
-                    viewBox="0 0 24 24"
-                    stroke="currentColor"
-                    strokeWidth={2}
-                    aria-hidden="true"
-                  >
-                    <path strokeLinecap="round" strokeLinejoin="round" d="M12 9v2m0 4h.01M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z" />
+                <p className="mb-3 font-mono text-[10px] uppercase tracking-widest text-white/40">Subject Scores</p>
+                <div className="space-y-2.5">
+                  {subjects.map((s) => {
+                    const grade = computeGrade(marks[s.code] ?? {});
+                    const color = getSubjectColor(s.code);
+                    return (
+                      <div key={s.code}>
+                        <div className="flex items-center justify-between mb-1">
+                          <div className="min-w-0 flex-1">
+                            <span className="font-mono text-[10px] font-semibold" style={{ color: color.accent }}>
+                              {s.code}
+                            </span>
+                            <p className="truncate font-sans text-[11px] text-white/60 leading-tight">{s.full_name}</p>
+                          </div>
+                          <span className="ml-2 shrink-0 font-mono text-xs font-semibold text-white">
+                            {grade.grandTotal.toFixed(1)}
+                          </span>
+                        </div>
+                        <div className="h-1 w-full overflow-hidden rounded-full bg-white/[0.07]">
+                          <div className="h-full rounded-full progress-bar"
+                            style={{
+                              width: `${Math.min(grade.percentage, 100)}%`,
+                              background: color.accent,
+                            }}
+                          />
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            {/* Quick actions */}
+            <div
+              className="glass-card--static rounded-2xl p-4 sidebar-enter"
+              style={{ ["--accent" as any]: "#93C5FD", ["--glow" as any]: "rgba(147,197,253,0.15)", ["--delay" as any]: "200ms" }}
+            >
+              <p className="mb-3 font-mono text-[10px] uppercase tracking-widest text-white/40">Quick Actions</p>
+              <div className="space-y-2">
+                <button
+                  type="button"
+                  onClick={() => setAnalyticsOpen(true)}
+                  className="btn-press flex h-10 w-full items-center gap-2.5 rounded-xl border border-white/[0.07] bg-white/[0.04] px-3 text-left transition-colors hover:bg-white/[0.08]"
+                >
+                  <svg className="h-4 w-4 shrink-0 text-emerald-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                    <path strokeLinecap="round" strokeLinejoin="round" d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z" />
                   </svg>
-                  <div className="min-w-0 flex-1">
-                    <p className="text-sm leading-5 font-semibold text-white">
-                      {saveState === "auth_error"
-                        ? "Session expired or revoked"
-                        : syncNotice
-                        ? syncNotice
-                        : "Offline — showing cached data"}
-                    </p>
-                    <p className="mt-1 text-xs leading-4 text-white/75">
-                      {saveState === "auth_error"
-                        ? "Recover your account to resume syncing marks across devices."
-                        : "Edits are saved on this device and will sync automatically once connected."}
-                    </p>
-                  </div>
-                </div>
-                <div className="flex shrink-0 items-center gap-2">
-                  {saveState === "auth_error" ? (
-                    <a
-                      href="/recover"
-                      className="btn-press inline-flex min-h-[44px] items-center justify-center rounded-full border border-sky-400/40 bg-sky-500/20 px-4 py-2 font-mono text-xs leading-4 font-semibold text-sky-200 hover:bg-sky-500/30"
-                    >
-                      Recover
-                    </a>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        if (!serverSyncedOnceRef.current) {
-                          void syncFromServer();
-                        } else {
-                          flushAllPending(false);
-                        }
-                      }}
-                      className="btn-press inline-flex min-h-[44px] items-center justify-center rounded-full border border-amber-300/35 bg-amber-500/15 px-4 py-2 font-mono text-xs leading-4 font-semibold text-amber-200 hover:bg-amber-500/25"
-                    >
-                      Retry sync
-                    </button>
-                  )}
-                  {syncNotice && (
-                    <button
-                      type="button"
-                      onClick={() => setSyncNotice(null)}
-                      className="btn-press inline-flex min-h-[44px] items-center justify-center rounded-full px-4 py-2 font-mono text-xs leading-4 text-white/75 hover:bg-white/10 hover:text-white"
-                    >
-                      Dismiss
-                    </button>
-                  )}
-                </div>
-              </div>
-            )}
-
-            {showPinNudge && (
-              <div className="mb-6 flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-sky-400/25 bg-sky-500/10 p-4">
-                <div className="flex min-w-0 flex-1 items-start gap-3">
-                  <svg className="mt-1 h-5 w-5 shrink-0 text-sky-300" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2} aria-hidden="true">
-                    <path strokeLinecap="round" strokeLinejoin="round" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z" />
+                  <span className="text-xs font-medium text-white/75">View Analytics</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSyncOpen(true)}
+                  className="btn-press flex h-10 w-full items-center gap-2.5 rounded-xl border border-white/[0.07] bg-white/[0.04] px-3 text-left transition-colors hover:bg-white/[0.08]"
+                >
+                  <svg className="h-4 w-4 shrink-0 text-sky-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                    <path strokeLinecap="round" strokeLinejoin="round" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
                   </svg>
-                  <div className="min-w-0 flex-1">
-                    <p className="text-sm leading-5 font-semibold text-sky-100">
-                      Protect your marks against browser data clears
-                    </p>
-                    <p className="mt-1 text-xs leading-4 text-white/75">
-                      Set a 4–6 digit Recovery PIN so you can restore your grades on any device.
-                    </p>
-                  </div>
-                </div>
-                <div className="flex shrink-0 items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setProfileModalOpen(true)}
-                    className="btn-press inline-flex min-h-[44px] items-center justify-center rounded-full border border-sky-400/35 bg-sky-500/20 px-4 py-2 font-mono text-xs leading-4 font-semibold text-sky-100 hover:bg-sky-500/30"
-                  >
-                    Set PIN
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      localStorage.setItem(PIN_NUDGE_DISMISSED_KEY, "true");
-                      setPinNudgeDismissed(true);
-                    }}
-                    className="btn-press inline-flex min-h-[44px] items-center justify-center rounded-full px-4 py-2 font-mono text-xs leading-4 text-white/75 hover:bg-white/10 hover:text-white"
-                  >
-                    Dismiss
-                  </button>
-                </div>
+                  <span className="text-xs font-medium text-white/75">Sync Device</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setProfileModalOpen(true)}
+                  className="btn-press flex h-10 w-full items-center gap-2.5 rounded-xl border border-white/[0.07] bg-white/[0.04] px-3 text-left transition-colors hover:bg-white/[0.08]"
+                >
+                  <svg className="h-4 w-4 shrink-0 text-violet-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                    <path strokeLinecap="round" strokeLinejoin="round" d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z" />
+                  </svg>
+                  <span className="text-xs font-medium text-white/75">Edit Profile</span>
+                </button>
               </div>
-            )}
-
-            {/* Subject cards */}
-            <section aria-label="Subjects">
-              <h2 className="sr-only">Subjects</h2>
-              <div className="space-y-4">
-                {subjects.map((s, i) => (
-                  <SubjectCard
-                    key={s.code}
-                    subject={s}
-                    marks={marks[s.code] ?? STABLE_EMPTY_MARKS}
-                    onChange={handleChange}
-                    onBatchChange={handleBatchChange}
-                    open={openSubjects.includes(s.code)}
-                    onToggle={toggleSubjectOpen}
-                    index={i}
-                    registerSectionRef={registerSectionRef}
-                  />
-                ))}
-              </div>
-            </section>
-
-            {/* Empty state when trimester has no subjects */}
-            {subjects.length === 0 && !loading && (
-              <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-white/20 p-8 text-center">
-                <h2 className="font-sans text-xl leading-7 font-bold text-white">No subjects yet</h2>
-                <p className="mt-2 max-w-[65ch] text-base leading-6 text-white/75">
-                  Trimester {trimester} subjects haven&apos;t been added yet.
-                </p>
-                <div className="mt-6 flex flex-wrap justify-center gap-3">
-                  {trimesterOptions.some((t) => t !== trimester) ? (
-                    <button
-                      type="button"
-                      onClick={() =>
-                        switchTrimester(trimesterOptions.find((t) => t !== trimester) ?? 1)
-                      }
-                      className="btn-press inline-flex min-h-[44px] items-center justify-center rounded-xl bg-[#93C5FD] px-6 py-2 text-sm leading-5 font-bold text-[#0A0E1A] hover:opacity-90"
-                    >
-                      Switch to Trimester {trimesterOptions.find((t) => t !== trimester) ?? 1}
-                    </button>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={() => void syncFromServer()}
-                      className="btn-press inline-flex min-h-[44px] items-center justify-center rounded-xl bg-[#93C5FD] px-6 py-2 text-sm leading-5 font-bold text-[#0A0E1A] hover:opacity-90"
-                    >
-                      Reload Subjects
-                    </button>
-                  )}
-                </div>
-              </div>
-            )}
-
-            {/* ── Extra marks (per trimester, not in analytics) ── */}
-            {extraItems.length > 0 && (
-              <section aria-label="Extra marks" className="mt-8">
-                <h2 className="sr-only">Extra Marks</h2>
-                <div
-                  className="mb-6"
-                  style={{
-                    borderBottom: "2px dashed rgba(255,255,255,0.16)",
-                  }}
-                />
-
-                <div className="space-y-4">
-                  {extraItems.map((item) => (
-                    <ExtraMarkCard
-                      key={item.key}
-                      extraKey={item.key}
-                      label={item.label}
-                      shortLabel={item.shortLabel}
-                      maxMarks={item.max}
-                      value={extraMarks[item.key] ?? null}
-                      accent={item.accent}
-                      glow={item.glow}
-                      onChange={handleExtraChange}
-                    />
-                  ))}
-                </div>
-              </section>
-            )}
+            </div>
 
             {/* Save status */}
-            <div className="mt-6 text-center">
+            <div className="text-center">
               <span
-                className={`font-mono text-xs leading-4 font-medium ${
+                className={`font-mono text-[10px] ${
                   saveState === "auth_error"
-                    ? "text-rose-300"
+                    ? "text-rose-300/85"
                     : saveState === "offline" || saveState === "error"
-                    ? "text-amber-300"
-                    : "text-white/70"
+                    ? "text-amber-300/80"
+                    : "text-white/30"
                 }`}
               >
                 {saveState === "saving" && "Saving…"}
                 {saveState === "saved" && "All changes saved"}
-                {saveState === "offline" && "Offline — saved locally, will sync when online"}
-                {saveState === "error" && "Sync issue — saved locally, retrying…"}
-                {saveState === "auth_error" && "Session expired — recover account to sync"}
-                {saveState === "idle" && "Marks sync automatically across devices"}
+                {saveState === "offline" && "Offline — saved locally"}
+                {saveState === "error" && "Retrying sync…"}
+                {saveState === "auth_error" && "Session expired"}
+                {saveState === "idle" && "Auto-synced across devices"}
               </span>
             </div>
+
           </div>
+        </aside>
 
-          {/* ── RIGHT SIDEBAR (lg+ local subject navigation + overall summary) ── */}
-          <aside className="hidden lg:block">
-            <div className="dark-scroll sticky top-24 max-h-[calc(100dvh-7rem)] space-y-6 overflow-y-auto pr-1">
-              <SidebarOverallCard
-                trimester={trimester}
-                overall={overall}
-                subjectCount={subjects.length}
-              />
-
-              {/* Local Subject Navigation (scrolls & opens subject, tracks active scroll position) */}
-              {subjects.length > 0 && (
-                <div
-                  className="glass-card--static sidebar-enter rounded-2xl p-6"
-                  style={{ ["--accent" as any]: "#93C5FD", ["--glow" as any]: "rgba(147,197,253,0.2)", ["--delay" as any]: "140ms" }}
-                >
-                  <p className="mb-3 font-mono text-xs leading-4 uppercase tracking-[0.06em] text-white/70">
-                    Subject Jump Menu
-                  </p>
-                  <div className="space-y-2">
-                    {subjects.map((s) => {
-                      const grade = computeGrade(marks[s.code] ?? {});
-                      const color = getSubjectColor(s.code);
-                      const isActive = activeSubjectCode === s.code;
-                      return (
-                        <button
-                          key={s.code}
-                          type="button"
-                          onClick={() => jumpToSubject(s.code)}
-                          className={`btn-press flex min-h-[44px] w-full flex-col justify-center rounded-xl border px-3 py-2 text-left transition-colors ${
-                            isActive
-                              ? "border-white/25 bg-white/10"
-                              : "border-transparent bg-white/[0.03] hover:border-white/15 hover:bg-white/[0.06]"
-                          }`}
-                        >
-                          <div className="mb-1 flex w-full items-center justify-between gap-2">
-                            <div className="min-w-0 flex-1">
-                              <span
-                                className="font-mono text-xs leading-4 font-semibold"
-                                style={{ color: color.accent }}
-                              >
-                                {s.code}
-                              </span>
-                              <p className="truncate font-sans text-xs leading-4 text-white/80">
-                                {s.full_name}
-                              </p>
-                            </div>
-                            <span className="shrink-0 font-mono text-xs leading-4 font-bold text-white tabular-nums">
-                              {grade.grandTotal.toFixed(1)}
-                            </span>
-                          </div>
-                          <div className="h-1 w-full overflow-hidden rounded-full bg-white/10">
-                            <div
-                              className="progress-bar h-full rounded-full"
-                              style={{
-                                width: `${Math.min(grade.percentage, 100)}%`,
-                                background: color.accent,
-                              }}
-                            />
-                          </div>
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              )}
-
-              {/* Quick actions */}
-              <div
-                className="glass-card--static sidebar-enter rounded-2xl p-6"
-                style={{ ["--accent" as any]: "#93C5FD", ["--glow" as any]: "rgba(147,197,253,0.15)", ["--delay" as any]: "200ms" }}
-              >
-                <p className="mb-3 font-mono text-xs leading-4 uppercase tracking-[0.06em] text-white/70">
-                  Quick Actions
-                </p>
-                <div className="space-y-2">
-                  <button
-                    type="button"
-                    onClick={() => setAnalyticsOpen(true)}
-                    className="btn-press flex min-h-[44px] w-full items-center gap-3 rounded-xl bg-[#93C5FD] px-4 py-2 text-left text-sm leading-5 font-bold text-[#0A0E1A] transition-opacity hover:opacity-90"
-                  >
-                    <svg className="h-4 w-4 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.2} aria-hidden="true">
-                      <path strokeLinecap="round" strokeLinejoin="round" d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z" />
-                    </svg>
-                    <span>View Analytics</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setSyncOpen(true)}
-                    className="btn-press flex min-h-[44px] w-full items-center gap-3 rounded-xl border border-white/15 bg-white/[0.04] px-4 py-2 text-left text-sm leading-5 font-medium text-white/90 transition-colors hover:border-white/25 hover:bg-white/10"
-                  >
-                    <svg className="h-4 w-4 shrink-0 text-sky-300" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2} aria-hidden="true">
-                      <path strokeLinecap="round" strokeLinejoin="round" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
-                    </svg>
-                    <span>Sync Device</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setProfileModalOpen(true)}
-                    className="btn-press flex min-h-[44px] w-full items-center gap-3 rounded-xl border border-white/15 bg-white/[0.04] px-4 py-2 text-left text-sm leading-5 font-medium text-white/90 transition-colors hover:border-white/25 hover:bg-white/10"
-                  >
-                    <svg className="h-4 w-4 shrink-0 text-violet-300" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2} aria-hidden="true">
-                      <path strokeLinecap="round" strokeLinejoin="round" d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z" />
-                    </svg>
-                    <span>Edit Profile</span>
-                  </button>
-                </div>
-              </div>
-
-              <div className="text-center">
-                <span
-                  className={`font-mono text-xs leading-4 ${
-                    saveState === "auth_error"
-                      ? "text-rose-300"
-                      : saveState === "offline" || saveState === "error"
-                      ? "text-amber-300"
-                      : "text-white/70"
-                  }`}
-                >
-                  {saveState === "saving" && "Saving…"}
-                  {saveState === "saved" && "All changes saved"}
-                  {saveState === "offline" && "Offline — saved locally"}
-                  {saveState === "error" && "Retrying sync…"}
-                  {saveState === "auth_error" && "Session expired"}
-                  {saveState === "idle" && "Auto-synced across devices"}
-                </span>
-              </div>
-            </div>
-          </aside>
-        </div>
-
-        {/* Below-the-fold scroll cue on initial load */}
-        {subjects.length >= 3 && !hasScrolled && (
-          <div
-            aria-hidden="true"
-            className="pointer-events-none fixed bottom-4 left-1/2 z-20 -translate-x-1/2 transition-opacity duration-200 lg:hidden"
-          >
-            <div className="inline-flex items-center gap-2 rounded-full border border-white/20 bg-[#0d1526]/90 px-4 py-2 font-mono text-xs leading-4 font-semibold text-white/90 shadow-xl backdrop-blur-md">
-              <span>Scroll for subjects</span>
-              <svg className="h-4 w-4 text-sky-300" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-                <path strokeLinecap="round" strokeLinejoin="round" d="M19 9l-7 7-7-7" />
-              </svg>
-            </div>
-          </div>
-        )}
-
-        {/* Footer navigation & copyright */}
-        <footer className="mt-auto pt-12">
-          <div className="ledger-rule mb-6" />
-          <div className="flex flex-col items-center justify-between gap-4 sm:flex-row">
-            <p className="font-mono text-xs leading-4 text-white/70">
-              Developed by Philip Samuel Rajan A Y, 1MBA J &copy; {new Date().getFullYear()}.
-            </p>
-            <nav aria-label="Footer links" className="flex flex-wrap items-center gap-2">
-              <a
-                href="/recover"
-                className="btn-press inline-flex min-h-[44px] items-center justify-center rounded-lg px-4 py-2 font-mono text-xs leading-4 font-medium text-white/75 transition-colors hover:bg-white/10 hover:text-white"
-              >
-                Recover Data
-              </a>
-              <a
-                href="/admin"
-                className="btn-press inline-flex min-h-[44px] items-center justify-center rounded-lg px-4 py-2 font-mono text-xs leading-4 font-medium text-white/75 transition-colors hover:bg-white/10 hover:text-white"
-              >
-                Admin
-              </a>
-            </nav>
-          </div>
-        </footer>
-      </main>
+      </div>{/* end two-col grid */}
 
       {syncOpen && (
         <SyncModal
@@ -1622,6 +1346,13 @@ export default function DashboardPage() {
           onClose={() => setAnalyticsOpen(false)}
         />
       )}
-    </>
+
+      {/* Footer */}
+      <footer className="mt-12 text-center pb-4">
+        <p className="text-xs text-white/30 font-mono">
+          Developed by Philip Samuel Rajan A Y, 1MBA J &copy; {new Date().getFullYear()}. All rights reserved.
+        </p>
+      </footer>
+    </main>
   );
 }

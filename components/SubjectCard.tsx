@@ -16,7 +16,6 @@ interface SubjectCardProps {
   onToggle?: (code?: string) => void;
   defaultOpen?: boolean;
   index?: number;
-  registerSectionRef?: (code: string, el: HTMLElement | null) => void;
 }
 
 const FIELDS: {
@@ -39,7 +38,6 @@ function SubjectCard({
   onToggle,
   defaultOpen,
   index = 0,
-  registerSectionRef,
 }: SubjectCardProps) {
   const [internalOpen, setInternalOpen] = useState(!!defaultOpen);
   const open = controlledOpen !== undefined ? controlledOpen : internalOpen;
@@ -58,6 +56,8 @@ function SubjectCard({
 
   const grade = computeGrade(marks);
   const color = getSubjectColor(subject.code);
+
+  // Stagger delay: first 4 cards get individual delays, rest arrive with card 4
   const staggerDelay = Math.min(index, 3) * 50;
 
   const cardStyle = {
@@ -67,43 +67,38 @@ function SubjectCard({
   } as CSSProperties;
 
   return (
-    <section
-      id={`subject-${subject.code}`}
-      ref={(el) => registerSectionRef?.(subject.code, el)}
-      className={`glass-card scroll-mt-24 rounded-card card-enter ${open ? "is-open" : ""}`}
-      style={cardStyle}
-    >
+    <div className={`glass-card rounded-card card-enter ${open ? "is-open" : ""}`} style={cardStyle}>
       {/* Header row — always visible, tap to expand */}
       <button
         type="button"
         aria-expanded={open}
         onClick={handleToggle}
-        className="btn-press-subtle flex min-h-[44px] w-full select-none items-center gap-4 p-4 text-left sm:p-6"
+        className="btn-press-subtle flex w-full items-center gap-2.5 px-3.5 py-3.5 text-left sm:gap-4 sm:px-5 sm:py-4"
       >
-        <ProgressSeal percentage={grade.percentage} accent={color.accent} glow={color.glow} size={56} />
+        <ProgressSeal percentage={grade.percentage} accent={color.accent} glow={color.glow} size={52} />
 
         <div className="min-w-0 flex-1">
-          <div className="flex items-baseline gap-2">
-            <span className="shrink-0 font-mono text-xs leading-4 font-semibold tracking-[0.05em]" style={{ color: color.accent }}>
+          <div className="flex items-baseline gap-1.5 sm:gap-2">
+            <span className="font-mono text-xs font-semibold shrink-0" style={{ color: color.accent }}>
               {subject.code}
             </span>
-            <span className="truncate font-mono text-xs leading-4 text-white/75">{subject.short_name}</span>
+            <span className="truncate font-mono text-xs text-white/70">{subject.short_name}</span>
           </div>
-          <h3 className="mt-1 truncate font-sans text-xl leading-7 font-bold text-white">
+          <h3 className="truncate font-serif text-[15px] font-semibold leading-tight text-white sm:text-[17px]">
             {subject.full_name}
           </h3>
         </div>
 
-        <div className="flex shrink-0 items-center gap-3">
+        <div className="flex shrink-0 items-center gap-2.5 sm:gap-3">
           <div className="flex flex-col items-end">
-            <span className="font-mono text-base leading-6 font-bold text-white tabular-nums sm:text-xl sm:leading-7">
+            <span className="font-mono text-base font-semibold leading-tight text-white sm:text-lg">
               {grade.grandTotal.toFixed(1)}
-              <span className="text-sm leading-5 font-normal text-white/70">/100</span>
+              <span className="text-xs font-normal text-white/70 sm:text-sm">/100</span>
             </span>
             {grade.evaluatedMax > 0 && grade.evaluatedMax < MAX.grand_total && (
-              <span className="mt-1 whitespace-nowrap text-xs leading-4 font-medium text-white/70 tabular-nums">
+              <span className="mt-0.5 whitespace-nowrap text-[10px] font-medium leading-tight text-white/55">
                 <span className="hidden sm:inline">So far: </span>
-                <span className="font-mono font-semibold text-white/90">
+                <span className="font-mono text-white/75">
                   {grade.grandTotal.toFixed(1)}/{grade.evaluatedMax}
                 </span>{" "}
                 ({((grade.grandTotal / grade.evaluatedMax) * 100).toFixed(1)}%)
@@ -111,174 +106,169 @@ function SubjectCard({
             )}
           </div>
           <svg
-            className={`h-5 w-5 shrink-0 text-white/75 transition-transform duration-200 ${open ? "rotate-180" : ""}`}
+            className={`h-4 w-4 shrink-0 text-white/60 transition-transform ${open ? "rotate-180" : ""}`}
             fill="none"
             viewBox="0 0 24 24"
             stroke="currentColor"
             strokeWidth={2}
-            aria-hidden="true"
           >
             <path strokeLinecap="round" strokeLinejoin="round" d="M19 9l-7 7-7-7" />
           </svg>
         </div>
       </button>
 
-      {/* Animated accordion */}
+      {/* Animated accordion — grid-template-rows trick avoids layout thrash */}
       <div ref={accordionBodyRef} aria-hidden={!open} className={`accordion-grid ${open ? "is-open" : ""}`}>
         <div>
-          <div className="accordion-content border-t border-white/10 p-4 sm:p-6">
-            {/* Internals */}
-            <div className="mb-2 flex items-center justify-between gap-2">
-              <span className="text-xs leading-4 font-semibold uppercase tracking-[0.06em] text-white/80">
-                Internals
-              </span>
-              <span className="font-mono text-xs leading-4 font-semibold text-white/75 tabular-nums">
-                {grade.internalTotal.toFixed(1)} / {MAX.internal_total}
-              </span>
-            </div>
-            <div className="ledger-rule mb-4" />
+        <div className="accordion-content border-t border-white/[0.07] px-3.5 pb-5 pt-1 sm:px-5">
+          {/* Internals */}
+          <div className="mb-1 mt-3 flex items-center justify-between">
+            <span className="text-xs font-semibold uppercase tracking-wide text-white/70">
+              Internals
+            </span>
+            <span className="font-mono text-xs text-white/70">
+              {grade.internalTotal.toFixed(1)} / {MAX.internal_total}
+            </span>
+          </div>
+          <div className="ledger-rule mb-3" />
 
-            <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
-              {FIELDS.map((f) => {
-                if (f.key === "class_participation" && (subject.code === "MBA134" || subject.code === "MBA236")) {
-                  return (
-                    <div key={f.key} className="col-span-2 rounded-xl border border-white/10 bg-white/[0.03] p-4 sm:col-span-4">
-                      <div className="mb-3 flex items-center justify-between gap-2">
-                        <span className="text-xs leading-4 font-semibold uppercase tracking-[0.05em] text-white/85">
-                          Class Participation (5 MCQs)
-                        </span>
-                        <span className="shrink-0 font-mono text-xs leading-4 font-semibold text-white/80 tabular-nums">
-                          {marks.class_participation?.toFixed(1) || "0.0"} / 15
-                        </span>
-                      </div>
-                      <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
-                        {[1, 2, 3, 4, 5].map((num) => {
-                          const mcqKey = `mcq${num}` as keyof Marks;
-                          return (
-                            <label key={mcqKey} className="flex flex-col justify-between text-left sm:text-center">
-                              <span className="mb-1 block text-xs leading-4 font-medium text-white/75">
-                                Q{num} <span className="text-white/65">/15</span>
-                              </span>
-                              <MarkInput
-                                ariaLabel={`${subject.code} MCQ Q${num}`}
-                                className="glass-input px-2 text-center"
-                                style={cardStyle}
-                                value={marks[mcqKey] as number | null | undefined}
-                                max={15}
-                                step={0.5}
-                                onChange={(val) => {
-                                  const currentMarks = { ...marks, [mcqKey]: val };
-                                  let total = 0;
-                                  let anyAnswered = false;
-                                  for (let i = 1; i <= 5; i++) {
-                                    const m = currentMarks[`mcq${i}` as keyof Marks] as number | null;
-                                    if (m != null) {
-                                      total += m / 5;
-                                      anyAnswered = true;
-                                    }
-                                  }
-                                  const cpVal = anyAnswered ? Number(total.toFixed(1)) : null;
-                                  if (onBatchChange) {
-                                    onBatchChange(subject.code, {
-                                      [mcqKey]: val,
-                                      class_participation: cpVal,
-                                    });
-                                  } else {
-                                    onChange(subject.code, mcqKey, val);
-                                    onChange(subject.code, "class_participation", cpVal);
-                                  }
-                                }}
-                              />
-                            </label>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  );
-                }
-
+          <div className="grid grid-cols-2 gap-x-3 gap-y-3 sm:grid-cols-4">
+            {FIELDS.map((f) => {
+              if (f.key === "class_participation" && (subject.code === "MBA134" || subject.code === "MBA236")) {
                 return (
-                  <label key={f.key} className="flex flex-col justify-between">
-                    <span className="mb-1 block text-xs leading-4 font-medium text-white/80">
-                      {f.label}
-                      <span className="ml-1 text-white/65">/{f.max}</span>
-                    </span>
-                    <MarkInput
-                      ariaLabel={`${subject.code} ${f.label}`}
-                      style={cardStyle}
-                      value={marks[f.key]}
-                      max={f.max}
-                      step={0.5}
-                      onChange={(val) => onChange(subject.code, f.key, val)}
-                    />
-                  </label>
+                  <div key={f.key} className="col-span-2 sm:col-span-4 rounded-xl border border-white/5 bg-white/[0.02] p-3">
+                    <div className="mb-3 flex items-center justify-between gap-2">
+                      <span className="text-[11px] font-semibold tracking-wide text-white/80 uppercase">
+                        Class Participation (5 MCQs)
+                      </span>
+                      <span className="shrink-0 font-mono text-[11px] text-white/80">
+                        {marks.class_participation?.toFixed(1) || "0.0"} / 15
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-3 gap-2 sm:grid-cols-5">
+                      {[1, 2, 3, 4, 5].map((num) => {
+                        const mcqKey = `mcq${num}` as keyof Marks;
+                        return (
+                          <label key={mcqKey} className="flex flex-col justify-between text-center">
+                            <span className="mb-1 block text-[10px] font-medium text-white/70">
+                              Q{num} <span className="text-white/50">/15</span>
+                            </span>
+                            <MarkInput
+                              ariaLabel={`${subject.code} MCQ Q${num}`}
+                              className="glass-input text-center px-1.5"
+                              style={cardStyle}
+                              value={marks[mcqKey] as number | null | undefined}
+                              max={15}
+                              step={0.5}
+                              onChange={(val) => {
+                                const currentMarks = { ...marks, [mcqKey]: val };
+                                let total = 0;
+                                let anyAnswered = false;
+                                for (let i = 1; i <= 5; i++) {
+                                  const m = currentMarks[`mcq${i}` as keyof Marks] as number | null;
+                                  if (m != null) {
+                                    total += m / 5;
+                                    anyAnswered = true;
+                                  }
+                                }
+                                const cpVal = anyAnswered ? Number(total.toFixed(1)) : null;
+                                if (onBatchChange) {
+                                  onBatchChange(subject.code, {
+                                    [mcqKey]: val,
+                                    class_participation: cpVal,
+                                  });
+                                } else {
+                                  onChange(subject.code, mcqKey, val);
+                                  onChange(subject.code, "class_participation", cpVal);
+                                }
+                              }}
+                            />
+                          </label>
+                        );
+                      })}
+                    </div>
+                  </div>
                 );
-              })}
-            </div>
+              }
+              const currentMax = f.max;
 
-            {/* End Exam */}
-            <div className="mb-2 mt-6 flex items-center justify-between gap-2">
-              <span className="text-xs leading-4 font-semibold uppercase tracking-[0.06em] text-white/80">
-                End Exam
-              </span>
-              <span className="font-mono text-xs leading-4 font-semibold text-white/75 tabular-nums">
-                {grade.endSemScaled.toFixed(1)} / {MAX.end_sem_scaled}
-              </span>
-            </div>
-            <div className="ledger-rule mb-4" />
-
-            <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
-              <label className="flex flex-col justify-between">
-                <span className="mb-1 block text-xs leading-4 font-medium text-white/80">
-                  End Sem <span className="text-white/65">/{MAX.end_sem_scaled}</span>
-                </span>
-                <MarkInput
-                  ariaLabel={`${subject.code} End Sem`}
-                  style={cardStyle}
-                  value={marks.end_sem}
-                  max={MAX.end_sem_scaled}
-                  step={0.5}
-                  onChange={(val) => onChange(subject.code, "end_sem", val)}
-                />
-              </label>
-            </div>
-
-            {/* Grand total bar */}
-            <div className="mt-6">
-              <div className="mb-2 flex items-end justify-between gap-4">
-                <div className="flex flex-col">
-                  <span className="text-xs leading-4 font-semibold uppercase tracking-[0.06em] text-white/80">
-                    Grand Total
+              return (
+                <label key={f.key} className="flex flex-col justify-between">
+                  <span className="mb-1 block text-[11px] font-medium text-white/70">
+                    {f.label}
+                    <span className="ml-1 text-white/50">/{currentMax}</span>
                   </span>
-                  {grade.evaluatedMax > 0 && grade.evaluatedMax < MAX.grand_total && (
-                    <span className="mt-1 text-xs leading-4 font-medium text-white/70 tabular-nums">
-                      Score so far:{" "}
-                      <span className="font-mono font-semibold text-white">
-                        {grade.grandTotal.toFixed(1)} / {grade.evaluatedMax}
-                      </span>{" "}
-                      ({((grade.grandTotal / grade.evaluatedMax) * 100).toFixed(1)}%)
-                    </span>
-                  )}
-                </div>
-                <span className="font-mono text-sm leading-5 font-semibold text-white tabular-nums">
-                  {grade.grandTotal.toFixed(1)} / {MAX.grand_total}
+                  <MarkInput
+                    ariaLabel={`${subject.code} ${f.label}`}
+                    style={cardStyle}
+                    value={marks[f.key]}
+                    max={currentMax}
+                    step={0.5}
+                    onChange={(val) => onChange(subject.code, f.key, val)}
+                  />
+                </label>
+              );
+            })}
+          </div>
+
+          {/* End Exam */}
+          <div className="mb-1 mt-5 flex items-center justify-between">
+            <span className="text-xs font-semibold uppercase tracking-wide text-white/70">
+              End Exam
+            </span>
+            <span className="font-mono text-xs text-white/70">
+              {grade.endSemScaled.toFixed(1)} / {MAX.end_sem_scaled}
+            </span>
+          </div>
+          <div className="ledger-rule mb-3" />
+
+          <div className="flex items-end gap-3">
+            <label className="block flex-1 max-w-[140px]">
+              <span className="mb-1 block text-[11px] font-medium text-white/70">
+                End Sem <span className="text-white/50">/{MAX.end_sem_scaled}</span>
+              </span>
+              <MarkInput
+                ariaLabel={`${subject.code} End Sem`}
+                style={cardStyle}
+                value={marks.end_sem}
+                max={MAX.end_sem_scaled}
+                step={0.5}
+                onChange={(val) => onChange(subject.code, "end_sem", val)}
+              />
+            </label>
+          </div>
+
+          {/* Grand total bar */}
+          <div className="mt-5">
+            <div className="mb-2 flex items-end justify-between">
+              <div className="flex flex-col">
+                <span className="text-xs font-semibold uppercase tracking-wide text-white/70">
+                  Grand Total
                 </span>
+                {grade.evaluatedMax > 0 && grade.evaluatedMax < MAX.grand_total && (
+                  <span className="mt-1 text-[11px] font-medium text-white/50">
+                    Score so far: <span className="font-mono text-white/80">{grade.grandTotal.toFixed(1)} / {grade.evaluatedMax}</span> ({((grade.grandTotal / grade.evaluatedMax) * 100).toFixed(1)}%)
+                  </span>
+                )}
               </div>
-              <div className="h-2 w-full overflow-hidden rounded-full bg-white/10">
-                <div
-                  className="progress-bar h-full rounded-full"
-                  style={{
-                    width: `${Math.min(grade.percentage, 100)}%`,
-                    background: color.accent,
-                    boxShadow: `0 0 8px ${color.glow}`,
-                  }}
-                />
-              </div>
+              <span className="font-mono text-xs font-semibold text-white">
+                {grade.grandTotal.toFixed(1)} / {MAX.grand_total}
+              </span>
+            </div>
+            <div className="h-2 w-full overflow-hidden rounded-full bg-white/[0.08]">
+              <div className="h-full rounded-full progress-bar"
+                style={{
+                  width: `${Math.min(grade.percentage, 100)}%`,
+                  background: color.accent,
+                  boxShadow: `0 0 8px ${color.glow}`,
+                }}
+              />
             </div>
           </div>
         </div>
-      </div>
-    </section>
+        </div>
+      </div>{/* end accordion-grid */}
+    </div>
   );
 }
 
