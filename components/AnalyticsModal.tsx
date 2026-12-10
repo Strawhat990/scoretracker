@@ -64,22 +64,22 @@ const MultiBarTooltip = ({
     <div
       style={{
         background: "rgba(11,17,32,0.96)",
-        border: "1px solid rgba(255,255,255,0.16)",
-        borderRadius: 12,
-        padding: "12px 14px",
+        border: "1px solid rgba(255,255,255,0.12)",
+        borderRadius: 10,
+        padding: "10px 12px",
         fontFamily: "var(--font-mono), monospace",
-        fontSize: 13,
-        minWidth: 165,
-        boxShadow: "0 12px 30px rgba(0,0,0,0.45)",
+        fontSize: 12,
+        minWidth: 150,
+        boxShadow: "0 10px 24px rgba(0,0,0,0.45)",
       }}
     >
-      <p style={{ color: "#ffffff", marginBottom: 8, fontWeight: 700, fontSize: 13 }}>
+      <p style={{ color: "#ffffff", marginBottom: 6, fontWeight: 700, fontSize: 12 }}>
         {label}
       </p>
       {payload.map((p: any) => (
         <div
           key={p.dataKey}
-          style={{ display: "flex", justifyContent: "space-between", gap: 14, marginBottom: 4 }}
+          style={{ display: "flex", justifyContent: "space-between", gap: 12, marginBottom: 3 }}
         >
           <span style={{ color: p.fill, fontWeight: 700 }}>{p.name}</span>
           <span style={{ color: "#fff", fontWeight: 700 }}>
@@ -90,12 +90,12 @@ const MultiBarTooltip = ({
       {total != null && (
         <div
           style={{
-            borderTop: "1px solid rgba(255,255,255,0.14)",
-            marginTop: 8,
-            paddingTop: 7,
+            borderTop: "1px solid rgba(255,255,255,0.1)",
+            marginTop: 6,
+            paddingTop: 6,
             display: "flex",
             justifyContent: "space-between",
-            gap: 14,
+            gap: 12,
           }}
         >
           <span style={{ color: "#93C5FD", fontWeight: 700 }}>Total</span>
@@ -116,10 +116,10 @@ const TotalLabel = (props: any) => {
   return (
     <text
       x={x + width / 2}
-      y={y - 6}
+      y={y - 5}
       textAnchor="middle"
       fill="#ffffff"
-      fontSize={12}
+      fontSize={11}
       fontFamily="var(--font-mono), monospace"
       fontWeight={700}
     >
@@ -193,28 +193,28 @@ export default function AnalyticsModal({ subjects, marks, onClose }: AnalyticsMo
       ];
 
   const activeView: ViewKey = !isOverview && view === "radar" ? "table" : view;
-  const modalWidthClass = activeComps.length >= 4 ? "max-w-4xl" : "max-w-3xl";
+  const modalWidthClass = activeComps.length >= 4 ? "max-w-[720px]" : "max-w-2xl";
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-5">
-      <div className="absolute inset-0 bg-black/70 backdrop-blur-sm" onClick={onClose} />
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4">
+      <div className="absolute inset-0 bg-black/65 backdrop-blur-sm" onClick={onClose} />
       <div
         role="dialog"
         aria-modal="true"
         aria-labelledby="analytics-modal-title"
-        className={`glass-card--static relative flex max-h-[92dvh] w-full ${modalWidthClass} flex-col overflow-hidden rounded-2xl border border-white/[0.14] bg-[#0b1120]/95 shadow-2xl`}
-        style={{ "--accent": accentColor, "--glow": `${accentColor}66` } as any}
+        className={`glass-card--static relative flex max-h-[92dvh] w-full ${modalWidthClass} flex-col overflow-hidden rounded-2xl border border-white/[0.08] bg-[#0b1120]/95 shadow-2xl`}
+        style={{ "--accent": accentColor, "--glow": `${accentColor}55` } as any}
       >
         {/* Header */}
-        <div className="flex shrink-0 items-center justify-between gap-3 border-b border-white/10 bg-white/[0.02] px-5 py-4 sm:px-6">
+        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-white/[0.07] px-4 py-3 sm:px-5">
           <div className="min-w-0">
             <h2
               id="analytics-modal-title"
-              className="font-serif text-xl font-bold tracking-tight text-white sm:text-2xl"
+              className="font-serif text-lg font-bold tracking-tight text-white"
             >
               Performance Analytics
             </h2>
-            <p className="mt-1 truncate text-xs font-semibold text-white/65 sm:text-sm">
+            <p className="mt-0.5 truncate text-[11px] font-semibold text-white/55 sm:text-xs">
               {headerSub}
             </p>
           </div>
@@ -222,39 +222,39 @@ export default function AnalyticsModal({ subjects, marks, onClose }: AnalyticsMo
             type="button"
             aria-label="Close"
             onClick={onClose}
-            className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-white/10 bg-white/[0.04] text-white/75 transition-colors hover:bg-white/15 hover:text-white"
+            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-white/60 transition-colors hover:bg-white/10 hover:text-white"
           >
-            <svg className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.2}>
+            <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.2}>
               <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
             </svg>
           </button>
         </div>
 
-        <div className="space-y-5 overflow-y-auto p-5 sm:p-6">
+        <div className="space-y-3.5 overflow-y-auto px-4 py-3.5 sm:px-5 sm:py-4">
           {/* ── Controls: Component pills + View switcher ── */}
-          <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
             <div>
-              <p className="mb-2 text-xs font-bold uppercase tracking-wider text-white/65">
+              <p className="mb-1.5 text-[10px] font-bold uppercase tracking-wider text-white/55">
                 Component
               </p>
-              <div className="flex flex-wrap items-center gap-2">
+              <div className="flex flex-wrap items-center gap-1.5">
                 <button
                   type="button"
                   onClick={() => setSelected([])}
-                  className={`inline-flex h-9 items-center justify-center rounded-full border px-3.5 font-mono text-xs font-bold leading-none transition-all sm:text-sm ${
+                  className={`inline-flex h-8 items-center justify-center rounded-full border px-3 font-mono text-xs font-bold leading-none transition-all ${
                     isOverview
                       ? "border-transparent text-slate-950"
-                      : "border-white/15 bg-white/[0.04] text-white/75 hover:border-white/30 hover:text-white"
+                      : "border-white/10 bg-white/[0.03] text-white/70 hover:border-white/20 hover:text-white"
                   }`}
                   style={
                     isOverview
-                      ? { backgroundColor: "#93C5FD", boxShadow: "0 0 14px #93C5FD66" }
+                      ? { backgroundColor: "#93C5FD", boxShadow: "0 0 10px #93C5FD55" }
                       : {}
                   }
                 >
                   ALL
                 </button>
-                <span className="inline-flex h-5 select-none items-center text-xs text-white/25">
+                <span className="inline-flex h-4 select-none items-center text-[11px] text-white/20">
                   |
                 </span>
                 {COMPS.map((c) => {
@@ -264,14 +264,14 @@ export default function AnalyticsModal({ subjects, marks, onClose }: AnalyticsMo
                       type="button"
                       key={c.key}
                       onClick={() => toggleComp(c.key)}
-                      className={`inline-flex h-9 items-center justify-center rounded-full border px-3.5 font-mono text-xs font-bold leading-none transition-all sm:text-sm ${
+                      className={`inline-flex h-8 items-center justify-center rounded-full border px-3 font-mono text-xs font-bold leading-none transition-all ${
                         active
                           ? "border-transparent text-slate-950"
-                          : "border-white/15 bg-white/[0.04] text-white/75 hover:border-white/30 hover:text-white"
+                          : "border-white/10 bg-white/[0.03] text-white/70 hover:border-white/20 hover:text-white"
                       }`}
                       style={
                         active
-                          ? { backgroundColor: c.color, boxShadow: `0 0 14px ${c.color}66` }
+                          ? { backgroundColor: c.color, boxShadow: `0 0 10px ${c.color}55` }
                           : {}
                       }
                     >
@@ -283,7 +283,7 @@ export default function AnalyticsModal({ subjects, marks, onClose }: AnalyticsMo
                   <button
                     type="button"
                     onClick={() => setSelected([])}
-                    className="inline-flex h-9 items-center justify-center rounded-full px-2.5 font-mono text-xs font-bold text-white/60 transition-colors hover:bg-white/10 hover:text-white"
+                    className="inline-flex h-8 items-center justify-center rounded-full px-2 font-mono text-[11px] font-bold text-white/55 transition-colors hover:bg-white/10 hover:text-white"
                   >
                     clear
                   </button>
@@ -292,33 +292,33 @@ export default function AnalyticsModal({ subjects, marks, onClose }: AnalyticsMo
             </div>
 
             <div>
-              <p className="mb-2 text-xs font-bold uppercase tracking-wider text-white/65">
+              <p className="mb-1.5 text-[10px] font-bold uppercase tracking-wider text-white/55">
                 View
               </p>
-              <div className="inline-flex items-center gap-1.5 rounded-xl border border-white/10 bg-white/[0.03] p-1">
+              <div className="inline-flex items-center gap-1 rounded-lg border border-white/[0.08] bg-white/[0.03] p-0.5">
                 {viewTabs.map((vt) => (
                   <button
                     type="button"
                     key={vt.key}
                     onClick={() => setView(vt.key)}
-                    className={`inline-flex h-8 items-center justify-center gap-1.5 rounded-lg px-3.5 font-mono text-xs font-bold transition-all sm:text-sm ${
+                    className={`inline-flex h-7 items-center justify-center gap-1.5 rounded-md px-3 font-mono text-xs font-bold transition-all ${
                       activeView === vt.key
-                        ? "bg-white/15 text-white shadow-sm"
-                        : "text-white/60 hover:bg-white/[0.05] hover:text-white"
+                        ? "bg-white/15 text-white"
+                        : "text-white/55 hover:bg-white/[0.05] hover:text-white"
                     }`}
                   >
                     {vt.key === "table" && (
-                      <svg className="h-4 w-4 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.2}>
+                      <svg className="h-3.5 w-3.5 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.2}>
                         <path strokeLinecap="round" strokeLinejoin="round" d="M4 6h16M4 12h16M4 18h16" />
                       </svg>
                     )}
                     {vt.key === "bar" && (
-                      <svg className="h-4 w-4 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.2}>
+                      <svg className="h-3.5 w-3.5 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.2}>
                         <path strokeLinecap="round" strokeLinejoin="round" d="M7 20V10m5 10V4m5 16v-7" />
                       </svg>
                     )}
                     {vt.key === "radar" && (
-                      <svg className="h-4 w-4 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.2}>
+                      <svg className="h-3.5 w-3.5 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.2}>
                         <circle cx="12" cy="12" r="8" />
                         <circle cx="12" cy="12" r="3" />
                       </svg>
@@ -332,32 +332,32 @@ export default function AnalyticsModal({ subjects, marks, onClose }: AnalyticsMo
 
           {/* ── Tier 1: Overall / Primary Stat Cards (Overview, Single & Multi) ── */}
           {statsObj && (
-            <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+            <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
               {/* Overall Avg Card */}
-              <div className="col-span-2 flex min-w-0 flex-col justify-between overflow-hidden rounded-xl border border-white/12 bg-white/[0.045] p-4 sm:col-span-1">
+              <div className="col-span-2 flex min-w-0 flex-col justify-between overflow-hidden rounded-xl border border-white/[0.08] bg-white/[0.035] p-3 sm:col-span-1">
                 <div className="flex items-center justify-between gap-2">
                   <span
-                    className="text-xs font-bold uppercase tracking-wider"
+                    className="text-[10px] font-bold uppercase tracking-wider"
                     style={{ color: statColor }}
                   >
                     {isOverview ? "Avg Total" : isSingle ? `${singleComp!.shortLabel} Avg` : "Overall Avg"}
                   </span>
                   <span
-                    className="rounded-full px-2 py-0.5 font-mono text-xs font-bold"
-                    style={{ backgroundColor: `${statColor}22`, color: statColor }}
+                    className="rounded-full px-1.5 py-0.5 font-mono text-[11px] font-bold"
+                    style={{ backgroundColor: `${statColor}20`, color: statColor }}
                   >
                     {fmt(statsObj.pct)}%
                   </span>
                 </div>
-                <div className="mt-2 flex items-baseline gap-1">
-                  <span className="font-mono text-2xl font-bold tabular-nums text-white sm:text-3xl">
+                <div className="mt-1 flex items-baseline gap-1">
+                  <span className="font-mono text-xl font-bold tabular-nums text-white sm:text-2xl">
                     {fmt(statsObj.avg)}
                   </span>
-                  <span className="font-mono text-sm font-bold text-white/55 sm:text-base">
+                  <span className="font-mono text-xs font-bold text-white/55 sm:text-sm">
                     /{statsObj.max}
                   </span>
                 </div>
-                <div className="mt-3 h-1.5 w-full overflow-hidden rounded-full bg-white/[0.08]">
+                <div className="mt-2 h-1 w-full overflow-hidden rounded-full bg-white/[0.08]">
                   <div
                     className="h-full rounded-full"
                     style={{
@@ -369,37 +369,37 @@ export default function AnalyticsModal({ subjects, marks, onClose }: AnalyticsMo
               </div>
 
               {/* Highest Subject Card */}
-              <div className="flex min-w-0 flex-col justify-between overflow-hidden rounded-xl border border-emerald-400/20 bg-emerald-400/[0.04] p-4">
-                <span className="text-xs font-bold uppercase tracking-wider text-emerald-400">
+              <div className="flex min-w-0 flex-col justify-between overflow-hidden rounded-xl border border-emerald-400/15 bg-emerald-400/[0.035] p-3">
+                <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-400">
                   Highest
                 </span>
-                <div className="mt-1.5 min-w-0">
-                  <span className="block truncate font-mono text-xl font-bold text-white sm:text-2xl">
+                <div className="mt-0.5 min-w-0">
+                  <span className="block truncate font-mono text-[17px] font-bold text-white sm:text-lg">
                     {statsObj.best.subject}
                   </span>
-                  <span className="block truncate text-xs font-medium text-white/60">
+                  <span className="block truncate text-[10px] font-medium text-white/55">
                     {statsObj.best.fullName}
                   </span>
                 </div>
-                <div className="mt-2 font-mono text-xs font-bold tabular-nums text-emerald-300 sm:text-sm">
+                <div className="mt-1 font-mono text-xs font-bold tabular-nums text-emerald-300">
                   {fmt(statsObj.best.score)}/{statsObj.max} · {fmt(statsObj.best.pct)}%
                 </div>
               </div>
 
               {/* Lowest Subject Card */}
-              <div className="flex min-w-0 flex-col justify-between overflow-hidden rounded-xl border border-rose-400/20 bg-rose-400/[0.04] p-4">
-                <span className="text-xs font-bold uppercase tracking-wider text-rose-400">
+              <div className="flex min-w-0 flex-col justify-between overflow-hidden rounded-xl border border-rose-400/15 bg-rose-400/[0.035] p-3">
+                <span className="text-[10px] font-bold uppercase tracking-wider text-rose-400">
                   Lowest
                 </span>
-                <div className="mt-1.5 min-w-0">
-                  <span className="block truncate font-mono text-xl font-bold text-white sm:text-2xl">
+                <div className="mt-0.5 min-w-0">
+                  <span className="block truncate font-mono text-[17px] font-bold text-white sm:text-lg">
                     {statsObj.worst.subject}
                   </span>
-                  <span className="block truncate text-xs font-medium text-white/60">
+                  <span className="block truncate text-[10px] font-medium text-white/55">
                     {statsObj.worst.fullName}
                   </span>
                 </div>
-                <div className="mt-2 font-mono text-xs font-bold tabular-nums text-rose-300 sm:text-sm">
+                <div className="mt-1 font-mono text-xs font-bold tabular-nums text-rose-300">
                   {fmt(statsObj.worst.score)}/{statsObj.max} · {fmt(statsObj.worst.pct)}%
                 </div>
               </div>
@@ -409,33 +409,33 @@ export default function AnalyticsModal({ subjects, marks, onClose }: AnalyticsMo
           {/* ── Tier 2: Individual Test Averages (Multi-Component mode) ── */}
           {isMulti && (
             <div>
-              <p className="mb-2.5 text-xs font-bold uppercase tracking-wider text-white/65">
+              <p className="mb-1.5 text-[10px] font-bold uppercase tracking-wider text-white/55">
                 Individual Test Averages
               </p>
-              <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-[repeat(auto-fit,minmax(125px,1fr))]">
+              <div className="grid grid-cols-2 gap-2 sm:grid-cols-[repeat(auto-fit,minmax(110px,1fr))]">
                 {activeComps.map((c, i) => {
                   const ca = compAvgs[i];
                   return (
                     <div
                       key={c.key}
-                      className="min-w-0 overflow-hidden rounded-xl border border-white/10 bg-white/[0.035] p-3.5 text-center"
-                      style={{ borderTopWidth: 2, borderTopColor: c.color }}
+                      className="min-w-0 overflow-hidden rounded-xl border border-white/[0.07] bg-white/[0.03] px-3 py-2.5 text-center"
+                      style={{ borderTopWidth: 2, borderTopColor: `${c.color}99` }}
                     >
                       <span
-                        className="mb-1.5 block text-xs font-bold uppercase tracking-wider"
+                        className="mb-0.5 block text-[10px] font-bold uppercase tracking-wider"
                         style={{ color: c.color }}
                       >
                         {c.shortLabel} Avg
                       </span>
                       <div className="flex items-baseline justify-center gap-0.5">
-                        <span className="font-mono text-xl font-bold tabular-nums text-white sm:text-2xl">
+                        <span className="font-mono text-lg font-bold tabular-nums text-white sm:text-xl">
                           {fmt(ca?.avg)}
                         </span>
-                        <span className="font-mono text-xs font-bold text-white/55 sm:text-sm">
+                        <span className="font-mono text-xs font-bold text-white/50">
                           /{c.max}
                         </span>
                       </div>
-                      <span className="mt-1 block font-mono text-xs font-bold text-white/70">
+                      <span className="block font-mono text-[11px] font-bold text-white/60">
                         {ca?.pct != null ? `${fmt(ca.pct)}%` : "—"}
                       </span>
                     </div>
@@ -450,38 +450,38 @@ export default function AnalyticsModal({ subjects, marks, onClose }: AnalyticsMo
           {/* ── TABLE VIEW ── */}
           {activeView === "table" && (
             <div>
-              <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-                <p className="text-xs font-bold uppercase tracking-wider text-white/75 sm:text-sm">
+              <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                <p className="text-[11px] font-bold uppercase tracking-wider text-white/65 sm:text-xs">
                   {isOverview
                     ? "Grand Total per Subject"
                     : `Marks — ${activeComps.map((c) => c.shortLabel).join(" · ")}`}
                 </p>
                 {isSingle && singleStats?.notEntered != null && singleStats.notEntered > 0 && (
-                  <span className="rounded-full bg-white/10 px-2.5 py-0.5 font-mono text-xs font-bold text-white/70">
+                  <span className="rounded-full bg-white/10 px-2 py-0.5 font-mono text-[11px] font-bold text-white/70">
                     {singleStats.notEntered} not entered
                   </span>
                 )}
                 {isMulti && multiStats?.partialCount != null && multiStats.partialCount > 0 && (
-                  <span className="rounded-full bg-amber-400/15 px-2.5 py-0.5 font-mono text-xs font-bold text-amber-300">
+                  <span className="rounded-full bg-amber-400/15 px-2 py-0.5 font-mono text-[11px] font-bold text-amber-300">
                     {multiStats.partialCount} partial entry
                   </span>
                 )}
               </div>
 
-              <div className="overflow-hidden overflow-x-auto rounded-xl border border-white/12 bg-white/[0.02]">
-                <table className="w-full font-mono text-sm sm:text-[15px]">
+              <div className="overflow-hidden overflow-x-auto rounded-xl border border-white/[0.08] bg-white/[0.02]">
+                <table className="w-full font-mono text-[13px] sm:text-sm">
                   <thead>
-                    <tr className="border-b border-white/12 bg-white/[0.04]">
-                      <th className="px-3.5 py-3 text-left text-xs font-bold uppercase tracking-wider text-white/75">
+                    <tr className="border-b border-white/[0.08] bg-white/[0.03]">
+                      <th className="px-3 py-2 text-left text-[11px] font-bold uppercase tracking-wider text-white/65">
                         Subject
                       </th>
                       {isOverview ? (
                         <>
-                          <th className="px-3.5 py-3 text-right text-xs font-bold uppercase tracking-wider text-sky-300 whitespace-nowrap">
-                            Total<span className="font-semibold text-white/50 normal-case">/100</span>
+                          <th className="px-3 py-2 text-right text-[11px] font-bold uppercase tracking-wider text-sky-300 whitespace-nowrap">
+                            Total<span className="font-semibold text-white/45 normal-case">/100</span>
                           </th>
-                          <th className="hidden w-28 px-3 py-3 sm:table-cell" />
-                          <th className="px-3.5 py-3 text-right text-xs font-bold uppercase tracking-wider text-white/75 whitespace-nowrap">
+                          <th className="hidden w-24 px-3 py-2 sm:table-cell" />
+                          <th className="px-3 py-2 text-right text-[11px] font-bold uppercase tracking-wider text-white/65 whitespace-nowrap">
                             vs avg
                           </th>
                         </>
@@ -490,29 +490,29 @@ export default function AnalyticsModal({ subjects, marks, onClose }: AnalyticsMo
                           {activeComps.map((c) => (
                             <th
                               key={c.key}
-                              className="px-2.5 py-3 text-right text-xs font-bold uppercase tracking-wider whitespace-nowrap"
+                              className="px-2 py-2 text-right text-[11px] font-bold uppercase tracking-wider whitespace-nowrap"
                               style={{ color: c.color }}
                             >
                               {c.shortLabel}
-                              <span className="font-semibold text-white/50 normal-case">/{c.max}</span>
+                              <span className="font-semibold text-white/45 normal-case">/{c.max}</span>
                             </th>
                           ))}
                           {isSingle ? (
                             <>
-                              <th className="hidden w-24 px-3 py-3 sm:table-cell" />
-                              <th className="px-3.5 py-3 text-right text-xs font-bold uppercase tracking-wider text-white/75 whitespace-nowrap">
+                              <th className="hidden w-20 px-3 py-2 sm:table-cell" />
+                              <th className="px-3 py-2 text-right text-[11px] font-bold uppercase tracking-wider text-white/65 whitespace-nowrap">
                                 vs avg
                               </th>
                             </>
                           ) : (
                             <>
-                              <th className="border-l border-white/10 bg-white/[0.03] px-3.5 py-3 text-right text-xs font-bold uppercase tracking-wider text-sky-300 whitespace-nowrap">
+                              <th className="border-l border-white/[0.07] bg-white/[0.025] px-3 py-2 text-right text-[11px] font-bold uppercase tracking-wider text-sky-300 whitespace-nowrap">
                                 Total
-                                <span className="font-semibold text-white/50 normal-case">
+                                <span className="font-semibold text-white/45 normal-case">
                                   /{selectedMax}
                                 </span>
                               </th>
-                              <th className="px-3.5 py-3 text-right text-xs font-bold uppercase tracking-wider text-white/75 whitespace-nowrap">
+                              <th className="px-3 py-2 text-right text-[11px] font-bold uppercase tracking-wider text-white/65 whitespace-nowrap">
                                 vs avg
                               </th>
                             </>
@@ -538,33 +538,33 @@ export default function AnalyticsModal({ subjects, marks, onClose }: AnalyticsMo
                           return (
                             <tr
                               key={d.subject}
-                              className="border-b border-white/[0.06] transition-colors last:border-0 hover:bg-white/[0.04]"
+                              className="border-b border-white/[0.05] transition-colors last:border-0 hover:bg-white/[0.04]"
                             >
-                              <td className="px-3.5 py-3">
+                              <td className="px-3 py-2">
                                 <div className="flex items-center gap-2" title={d.full_name}>
                                   <span
-                                    className="h-2.5 w-2.5 shrink-0 rounded-full"
+                                    className="h-2 w-2 shrink-0 rounded-full"
                                     style={{ backgroundColor: d.color }}
                                   />
                                   <span className="font-bold text-white">{d.subject}</span>
                                   {isBest && (
-                                    <span className="rounded-full bg-emerald-400/15 px-1.5 py-0.5 text-[10px] font-bold uppercase text-emerald-300">
+                                    <span className="rounded-full bg-emerald-400/15 px-1.5 py-0.5 text-[9px] font-bold uppercase text-emerald-300">
                                       top
                                     </span>
                                   )}
                                   {isWorst && (
-                                    <span className="rounded-full bg-rose-400/15 px-1.5 py-0.5 text-[10px] font-bold uppercase text-rose-300">
+                                    <span className="rounded-full bg-rose-400/15 px-1.5 py-0.5 text-[9px] font-bold uppercase text-rose-300">
                                       low
                                     </span>
                                   )}
                                 </div>
                               </td>
-                              <td className="px-3.5 py-3 text-right font-bold tabular-nums">
+                              <td className="px-3 py-2 text-right font-bold tabular-nums">
                                 <span style={{ color: "#93C5FD" }}>{fmt(d.percentage)}</span>
                                 <span className="text-xs font-semibold text-white/45">/100</span>
                               </td>
-                              <td className="hidden px-3 py-3 sm:table-cell">
-                                <div className="h-2 w-full overflow-hidden rounded-full bg-white/[0.08]">
+                              <td className="hidden px-3 py-2 sm:table-cell">
+                                <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/[0.08]">
                                   <div
                                     className="h-full rounded-full"
                                     style={{
@@ -576,7 +576,7 @@ export default function AnalyticsModal({ subjects, marks, onClose }: AnalyticsMo
                                 </div>
                               </td>
                               <td
-                                className="px-3.5 py-3 text-right font-bold tabular-nums"
+                                className="px-3 py-2 text-right font-bold tabular-nums"
                                 style={{ color: deltaStyle.color }}
                               >
                                 {deltaStyle.text}
@@ -608,22 +608,22 @@ export default function AnalyticsModal({ subjects, marks, onClose }: AnalyticsMo
                           return (
                             <tr
                               key={d.code}
-                              className="border-b border-white/[0.06] transition-colors last:border-0 hover:bg-white/[0.04]"
+                              className="border-b border-white/[0.05] transition-colors last:border-0 hover:bg-white/[0.04]"
                             >
-                              <td className="px-3.5 py-3">
+                              <td className="px-3 py-2">
                                 <div className="flex items-center gap-2" title={d.full_name}>
                                   <span
-                                    className="h-2.5 w-2.5 shrink-0 rounded-full"
+                                    className="h-2 w-2 shrink-0 rounded-full"
                                     style={{ backgroundColor: d.color }}
                                   />
                                   <span className="font-bold text-white">{d.subject}</span>
                                   {isBest && (
-                                    <span className="rounded-full bg-emerald-400/15 px-1.5 py-0.5 text-[10px] font-bold uppercase text-emerald-300">
+                                    <span className="rounded-full bg-emerald-400/15 px-1.5 py-0.5 text-[9px] font-bold uppercase text-emerald-300">
                                       top
                                     </span>
                                   )}
                                   {isWorst && (
-                                    <span className="rounded-full bg-rose-400/15 px-1.5 py-0.5 text-[10px] font-bold uppercase text-rose-300">
+                                    <span className="rounded-full bg-rose-400/15 px-1.5 py-0.5 text-[9px] font-bold uppercase text-rose-300">
                                       low
                                     </span>
                                   )}
@@ -635,7 +635,7 @@ export default function AnalyticsModal({ subjects, marks, onClose }: AnalyticsMo
                                 return (
                                   <td
                                     key={c.key}
-                                    className="px-2.5 py-3 text-right font-bold tabular-nums"
+                                    className="px-2 py-2 text-right font-bold tabular-nums"
                                   >
                                     {val != null ? (
                                       <span style={{ color: c.color }}>{fmt(val)}</span>
@@ -648,8 +648,8 @@ export default function AnalyticsModal({ subjects, marks, onClose }: AnalyticsMo
 
                               {isSingle ? (
                                 <>
-                                  <td className="hidden px-3 py-3 sm:table-cell">
-                                    <div className="h-2 w-full overflow-hidden rounded-full bg-white/[0.08]">
+                                  <td className="hidden px-3 py-2 sm:table-cell">
+                                    <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/[0.08]">
                                       {singlePct != null && (
                                         <div
                                           className="h-full rounded-full"
@@ -663,7 +663,7 @@ export default function AnalyticsModal({ subjects, marks, onClose }: AnalyticsMo
                                     </div>
                                   </td>
                                   <td
-                                    className="px-3.5 py-3 text-right font-bold tabular-nums"
+                                    className="px-3 py-2 text-right font-bold tabular-nums"
                                     style={{ color: deltaStyle.color }}
                                   >
                                     {deltaStyle.text}
@@ -671,24 +671,29 @@ export default function AnalyticsModal({ subjects, marks, onClose }: AnalyticsMo
                                 </>
                               ) : (
                                 <>
-                                  <td className="border-l border-white/10 bg-white/[0.025] px-3.5 py-3 text-right tabular-nums whitespace-nowrap">
+                                  <td className="border-l border-white/[0.07] bg-white/[0.025] px-3 py-2 text-right tabular-nums whitespace-nowrap">
                                     {d.__total != null ? (
-                                      <div className="flex flex-col items-end leading-tight">
-                                        <div>
+                                      <div className="inline-flex items-baseline gap-1.5">
+                                        <span>
                                           <span className="font-bold text-white">
                                             {fmt(d.__total)}
                                           </span>
                                           <span className="text-xs font-semibold text-white/45">
                                             /{selectedMax}
                                           </span>
-                                        </div>
+                                        </span>
                                         <span
-                                          className={`mt-0.5 text-[11px] font-bold ${
-                                            isPartialRow ? "text-amber-300/90" : "text-sky-300/90"
+                                          className={`text-[11px] font-bold ${
+                                            isPartialRow ? "text-amber-300/90" : "text-sky-300/85"
                                           }`}
+                                          title={
+                                            isPartialRow
+                                              ? `${fmt(d.__total)} out of ${d.__enteredMax} entered`
+                                              : undefined
+                                          }
                                         >
                                           {isPartialRow
-                                            ? `${fmt(d.__enteredPct)}% of ${d.__enteredMax}`
+                                            ? `${fmt(d.__enteredPct)}%*`
                                             : `${fmt(d.__pct)}%`}
                                         </span>
                                       </div>
@@ -697,7 +702,7 @@ export default function AnalyticsModal({ subjects, marks, onClose }: AnalyticsMo
                                     )}
                                   </td>
                                   <td
-                                    className="px-3.5 py-3 text-right font-bold tabular-nums whitespace-nowrap"
+                                    className="px-3 py-2 text-right font-bold tabular-nums whitespace-nowrap"
                                     style={{ color: deltaStyle.color }}
                                   >
                                     {deltaStyle.text}
@@ -709,22 +714,22 @@ export default function AnalyticsModal({ subjects, marks, onClose }: AnalyticsMo
                         })}
                   </tbody>
                   <tfoot>
-                    <tr className="border-t-2 border-white/15 bg-white/[0.06]">
-                      <td className="px-3.5 py-3 text-xs font-bold uppercase tracking-wider text-white/85">
+                    <tr className="border-t border-white/10 bg-white/[0.04]">
+                      <td className="px-3 py-2 text-[11px] font-bold uppercase tracking-wider text-white/80">
                         Class Avg
                       </td>
                       {isOverview ? (
                         <>
                           <td
-                            className="px-3.5 py-3 text-right font-bold tabular-nums"
+                            className="px-3 py-2 text-right font-bold tabular-nums"
                             style={{ color: "#93C5FD" }}
                           >
                             {fmt(overviewStats?.avg)}
                             <span className="text-xs font-semibold text-white/50">/100</span>
                           </td>
-                          <td className="hidden px-3 py-3 sm:table-cell">
+                          <td className="hidden px-3 py-2 sm:table-cell">
                             {overviewStats && (
-                              <div className="h-2 w-full overflow-hidden rounded-full bg-white/[0.08]">
+                              <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/[0.08]">
                                 <div
                                   className="h-full rounded-full"
                                   style={{
@@ -736,7 +741,7 @@ export default function AnalyticsModal({ subjects, marks, onClose }: AnalyticsMo
                               </div>
                             )}
                           </td>
-                          <td className="px-3.5 py-3 text-right text-xs font-bold text-white/75 tabular-nums">
+                          <td className="px-3 py-2 text-right text-xs font-bold text-white/75 tabular-nums">
                             {overviewStats ? `${fmt(overviewStats.pct)}%` : "—"}
                           </td>
                         </>
@@ -745,7 +750,7 @@ export default function AnalyticsModal({ subjects, marks, onClose }: AnalyticsMo
                           {activeComps.map((c, i) => (
                             <td
                               key={c.key}
-                              className="px-2.5 py-3 text-right font-bold tabular-nums"
+                              className="px-2 py-2 text-right font-bold tabular-nums"
                               style={{ color: c.color }}
                             >
                               {fmt(compAvgs[i]?.avg)}
@@ -753,9 +758,9 @@ export default function AnalyticsModal({ subjects, marks, onClose }: AnalyticsMo
                           ))}
                           {isSingle ? (
                             <>
-                              <td className="hidden px-3 py-3 sm:table-cell">
+                              <td className="hidden px-3 py-2 sm:table-cell">
                                 {singleStats && (
-                                  <div className="h-2 w-full overflow-hidden rounded-full bg-white/[0.08]">
+                                  <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/[0.08]">
                                     <div
                                       className="h-full rounded-full"
                                       style={{
@@ -767,24 +772,24 @@ export default function AnalyticsModal({ subjects, marks, onClose }: AnalyticsMo
                                   </div>
                                 )}
                               </td>
-                              <td className="px-3.5 py-3 text-right text-xs font-bold text-white/75 tabular-nums">
+                              <td className="px-3 py-2 text-right text-xs font-bold text-white/75 tabular-nums">
                                 {singleStats ? `${fmt(singleStats.pct)}%` : "—"}
                               </td>
                             </>
                           ) : (
                             <>
-                              <td className="border-l border-white/10 bg-white/[0.04] px-3.5 py-3 text-right tabular-nums whitespace-nowrap">
+                              <td className="border-l border-white/[0.07] bg-white/[0.03] px-3 py-2 text-right tabular-nums whitespace-nowrap">
                                 {multiStats ? (
-                                  <div className="flex flex-col items-end leading-tight">
-                                    <div>
+                                  <div className="inline-flex items-baseline gap-1.5">
+                                    <span>
                                       <span className="font-bold text-white">
                                         {fmt(multiStats.avg)}
                                       </span>
                                       <span className="text-xs font-semibold text-white/50">
                                         /{selectedMax}
                                       </span>
-                                    </div>
-                                    <span className="mt-0.5 text-[11px] font-bold text-sky-300">
+                                    </span>
+                                    <span className="text-[11px] font-bold text-sky-300">
                                       {fmt(multiStats.pct)}%
                                     </span>
                                   </div>
@@ -792,7 +797,7 @@ export default function AnalyticsModal({ subjects, marks, onClose }: AnalyticsMo
                                   <span className="font-bold text-white/30">—</span>
                                 )}
                               </td>
-                              <td className="px-3.5 py-3 text-right text-xs font-bold text-white/55">
+                              <td className="px-3 py-2 text-right text-xs font-bold text-white/55">
                                 avg
                               </td>
                             </>
@@ -809,31 +814,31 @@ export default function AnalyticsModal({ subjects, marks, onClose }: AnalyticsMo
           {/* ── BAR VIEW ── */}
           {activeView === "bar" && (
             <div>
-              <p className="mb-3 text-xs font-bold uppercase tracking-wider text-white/75 sm:text-sm">
+              <p className="mb-2.5 text-[11px] font-bold uppercase tracking-wider text-white/65 sm:text-xs">
                 {isOverview
                   ? "Component Breakdown per Subject"
                   : `${isSingle ? singleComp!.label : activeComps.map((c) => c.shortLabel).join(" + ")} per Subject`}
               </p>
               {subjects.length === 0 || !hasAnyChartData ? (
-                <div className="flex h-56 items-center justify-center rounded-xl border border-dashed border-white/15 text-center text-sm font-semibold text-white/60">
+                <div className="flex h-48 items-center justify-center rounded-xl border border-dashed border-white/10 text-center text-xs font-semibold text-white/55">
                   Enter marks on any subject card to visualize bar comparisons.
                 </div>
               ) : (
                 <>
-                  <div className="h-64 w-full sm:h-72">
+                  <div className="h-56 w-full sm:h-60">
                     <ResponsiveContainer width="100%" height="100%">
                       {isOverview ? (
                         <BarChart
                           data={stackedData}
-                          margin={{ top: 20, right: 14, left: -12, bottom: 4 }}
+                          margin={{ top: 18, right: 12, left: -14, bottom: 2 }}
                           barCategoryGap="24%"
                         >
                           <XAxis
                             dataKey="subject"
                             interval={0}
                             tick={{
-                              fill: "rgba(255,255,255,0.85)",
-                              fontSize: 12,
+                              fill: "rgba(255,255,255,0.8)",
+                              fontSize: 11,
                               fontWeight: 700,
                               fontFamily: "var(--font-mono), monospace",
                             }}
@@ -843,8 +848,8 @@ export default function AnalyticsModal({ subjects, marks, onClose }: AnalyticsMo
                           <YAxis
                             domain={[0, 100]}
                             tick={{
-                              fill: "rgba(255,255,255,0.6)",
-                              fontSize: 11,
+                              fill: "rgba(255,255,255,0.55)",
+                              fontSize: 10,
                               fontWeight: 700,
                               fontFamily: "var(--font-mono), monospace",
                             }}
@@ -861,7 +866,7 @@ export default function AnalyticsModal({ subjects, marks, onClose }: AnalyticsMo
                                 value: `AVG ${fmt(overviewStats.avg)}`,
                                 position: "insideTopRight",
                                 fill: "#93C5FD",
-                                fontSize: 11,
+                                fontSize: 10,
                                 fontWeight: 700,
                                 fontFamily: "var(--font-mono), monospace",
                               }}
@@ -870,13 +875,13 @@ export default function AnalyticsModal({ subjects, marks, onClose }: AnalyticsMo
                           <Tooltip
                             contentStyle={{
                               backgroundColor: "rgba(11,17,32,0.96)",
-                              border: "1px solid rgba(255,255,255,0.16)",
-                              borderRadius: 12,
+                              border: "1px solid rgba(255,255,255,0.12)",
+                              borderRadius: 10,
                               fontFamily: "var(--font-mono), monospace",
-                              fontSize: 13,
+                              fontSize: 12,
                               fontWeight: 700,
                             }}
-                            labelStyle={{ color: "#ffffff", marginBottom: 6, fontWeight: 700 }}
+                            labelStyle={{ color: "#ffffff", marginBottom: 4, fontWeight: 700 }}
                             cursor={{ fill: "rgba(255,255,255,0.05)" }}
                           />
                           {STACK_KEYS.map((sk) => (
@@ -888,22 +893,22 @@ export default function AnalyticsModal({ subjects, marks, onClose }: AnalyticsMo
                               fill={sk.color}
                               fillOpacity={0.85}
                               radius={sk.key === "end" ? [4, 4, 0, 0] : undefined}
-                              maxBarSize={42}
+                              maxBarSize={38}
                             />
                           ))}
                         </BarChart>
                       ) : (
                         <BarChart
                           data={multiData}
-                          margin={{ top: 24, right: 14, left: -12, bottom: 4 }}
+                          margin={{ top: 20, right: 12, left: -14, bottom: 2 }}
                           barCategoryGap={isSingle ? "28%" : "24%"}
                         >
                           <XAxis
                             dataKey="subject"
                             interval={0}
                             tick={{
-                              fill: "rgba(255,255,255,0.85)",
-                              fontSize: 12,
+                              fill: "rgba(255,255,255,0.8)",
+                              fontSize: 11,
                               fontWeight: 700,
                               fontFamily: "var(--font-mono), monospace",
                             }}
@@ -913,8 +918,8 @@ export default function AnalyticsModal({ subjects, marks, onClose }: AnalyticsMo
                           <YAxis
                             domain={[0, isSingle ? singleComp!.max : selectedMax]}
                             tick={{
-                              fill: "rgba(255,255,255,0.6)",
-                              fontSize: 11,
+                              fill: "rgba(255,255,255,0.55)",
+                              fontSize: 10,
                               fontWeight: 700,
                               fontFamily: "var(--font-mono), monospace",
                             }}
@@ -931,7 +936,7 @@ export default function AnalyticsModal({ subjects, marks, onClose }: AnalyticsMo
                                 value: `AVG ${fmt(singleStats.avg)}`,
                                 position: "insideTopRight",
                                 fill: singleComp!.color,
-                                fontSize: 11,
+                                fontSize: 10,
                                 fontWeight: 700,
                                 fontFamily: "var(--font-mono), monospace",
                               }}
@@ -947,7 +952,7 @@ export default function AnalyticsModal({ subjects, marks, onClose }: AnalyticsMo
                                 value: `AVG ${fmt(multiStats.avg)}`,
                                 position: "insideTopRight",
                                 fill: "#93C5FD",
-                                fontSize: 11,
+                                fontSize: 10,
                                 fontWeight: 700,
                                 fontFamily: "var(--font-mono), monospace",
                               }}
@@ -961,8 +966,8 @@ export default function AnalyticsModal({ subjects, marks, onClose }: AnalyticsMo
                             <Bar
                               dataKey={singleComp!.key}
                               name={singleComp!.label}
-                              radius={[5, 5, 0, 0]}
-                              maxBarSize={44}
+                              radius={[4, 4, 0, 0]}
+                              maxBarSize={40}
                             >
                               {multiData.map((d) => (
                                 <Cell
@@ -976,7 +981,7 @@ export default function AnalyticsModal({ subjects, marks, onClose }: AnalyticsMo
                                 position="inside"
                                 style={{
                                   fill: "#0a0e1a",
-                                  fontSize: 12,
+                                  fontSize: 11,
                                   fontFamily: "var(--font-mono), monospace",
                                   fontWeight: 700,
                                 }}
@@ -995,14 +1000,14 @@ export default function AnalyticsModal({ subjects, marks, onClose }: AnalyticsMo
                                   fillOpacity={0.88}
                                   stackId="multi"
                                   radius={isTop ? [4, 4, 0, 0] : undefined}
-                                  maxBarSize={42}
+                                  maxBarSize={38}
                                 >
                                   <LabelList
                                     dataKey={c.key}
                                     position="inside"
                                     style={{
                                       fill: "#0a0e1a",
-                                      fontSize: 11,
+                                      fontSize: 10,
                                       fontFamily: "var(--font-mono), monospace",
                                       fontWeight: 700,
                                     }}
@@ -1031,7 +1036,7 @@ export default function AnalyticsModal({ subjects, marks, onClose }: AnalyticsMo
                   </div>
 
                   {/* Legend */}
-                  <div className="mt-3 flex flex-wrap justify-center gap-4">
+                  <div className="mt-2.5 flex flex-wrap justify-center gap-3.5">
                     {(isOverview
                       ? STACK_KEYS
                       : activeComps.map((c) => ({
@@ -1040,12 +1045,12 @@ export default function AnalyticsModal({ subjects, marks, onClose }: AnalyticsMo
                           color: c.color,
                         }))
                     ).map((item) => (
-                      <div key={item.key} className="flex items-center gap-2">
+                      <div key={item.key} className="flex items-center gap-1.5">
                         <span
-                          className="h-3 w-3 rounded-sm"
+                          className="h-2.5 w-2.5 rounded-sm"
                           style={{ backgroundColor: item.color }}
                         />
-                        <span className="font-mono text-xs font-bold text-white/80">
+                        <span className="font-mono text-[11px] font-bold text-white/75">
                           {item.label}
                         </span>
                       </div>
@@ -1059,23 +1064,23 @@ export default function AnalyticsModal({ subjects, marks, onClose }: AnalyticsMo
           {/* ── RADAR VIEW (overview only) ── */}
           {activeView === "radar" && isOverview && (
             <div>
-              <p className="mb-3 text-xs font-bold uppercase tracking-wider text-white/75 sm:text-sm">
+              <p className="mb-2.5 text-[11px] font-bold uppercase tracking-wider text-white/65 sm:text-xs">
                 Radar — Grand Total per Subject
               </p>
               {subjects.length === 0 || !hasAnyChartData ? (
-                <div className="flex h-56 items-center justify-center rounded-xl border border-dashed border-white/15 text-center text-sm font-semibold text-white/60">
+                <div className="flex h-48 items-center justify-center rounded-xl border border-dashed border-white/10 text-center text-xs font-semibold text-white/55">
                   Enter marks on any subject card to visualize the radar chart.
                 </div>
               ) : (
-                <div className="h-64 w-full sm:h-72">
+                <div className="h-56 w-full sm:h-60">
                   <ResponsiveContainer width="100%" height="100%">
                     <RadarChart cx="50%" cy="50%" outerRadius="72%" data={overviewData}>
-                      <PolarGrid stroke="rgba(255,255,255,0.12)" />
+                      <PolarGrid stroke="rgba(255,255,255,0.1)" />
                       <PolarAngleAxis
                         dataKey="subject"
                         tick={{
-                          fill: "rgba(255,255,255,0.85)",
-                          fontSize: 12,
+                          fill: "rgba(255,255,255,0.8)",
+                          fontSize: 11,
                           fontWeight: 700,
                           fontFamily: "var(--font-mono), monospace",
                         }}
@@ -1092,10 +1097,10 @@ export default function AnalyticsModal({ subjects, marks, onClose }: AnalyticsMo
                       <Tooltip
                         contentStyle={{
                           backgroundColor: "rgba(11,17,32,0.96)",
-                          border: "1px solid rgba(255,255,255,0.16)",
-                          borderRadius: 12,
+                          border: "1px solid rgba(255,255,255,0.12)",
+                          borderRadius: 10,
                           fontFamily: "var(--font-mono), monospace",
-                          fontSize: 13,
+                          fontSize: 12,
                           fontWeight: 700,
                         }}
                         itemStyle={{ color: "#93C5FD" }}
