@@ -44,11 +44,15 @@ export async function POST(req: Request) {
     }
 
     const ipHash = getClientIpHash(req);
-    const rl = await checkRateLimit(`init:${ipHash}`, 25, 900);
-    if (!rl.allowed) {
+    const [rl, globalRl] = await Promise.all([
+      checkRateLimit(`init:${ipHash}`, 25, 900, true),
+      checkRateLimit("init_global", 120, 900, true),
+    ]);
+    if (!rl.allowed || !globalRl.allowed) {
+      const retryAfter = Math.max(rl.retryAfterSeconds, globalRl.retryAfterSeconds);
       return NextResponse.json(
         { error: "Too many session requests. Please wait a moment." },
-        { status: 429, headers: { "Retry-After": String(rl.retryAfterSeconds) } }
+        { status: 429, headers: { "Retry-After": String(retryAfter) } }
       );
     }
 
@@ -116,6 +120,18 @@ export async function POST(req: Request) {
           });
           return NextResponse.json(
             { error: "Device already claimed" },
+            { status: 401 }
+          );
+        }
+
+        if (process.env.ALLOW_LEGACY_CLAIM === "false") {
+          await logSecurityEvent({
+            eventType: "legacy_claim_disabled",
+            deviceId: legacyDeviceId,
+            ipHash,
+          });
+          return NextResponse.json(
+            { error: "Legacy device claim is disabled. Please restore via /recover." },
             { status: 401 }
           );
         }

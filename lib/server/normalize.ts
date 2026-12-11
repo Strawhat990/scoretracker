@@ -37,3 +37,10 @@ export function canonicalizeIdentifier(raw: string): string {
 export function canonicalFoldLower(raw: string): string {
   return canonicalizeIdentifier(raw).toLowerCase();
 }
+
+/**
+ * Escapes PostgreSQL LIKE/ILIKE wildcard metacharacters (\, %, _).
+ */
+export function escapeLikeExact(input: string): string {
+  return input.replace(/[\\%_]/g, (ch) => `\\${ch}`);
+}

@@ -671,21 +671,37 @@ describe("hardening and admin security invariants", () => {
     process.env.ADMIN_PASSWORD_HASH = adminEnv.adminPasswordHash;
   });
 
-  it("prefers trusted x-vercel-forwarded-for over spoofable x-forwarded-for", async () => {
-    const { getClientIpHash } = await import("@/lib/server/crypto");
-    const reqA = new Request("https://scoretracker-lyart.vercel.app/api/recover", {
-      headers: {
-        "x-vercel-forwarded-for": "203.0.113.10",
-        "x-forwarded-for": "198.51.100.1",
-      },
-    });
-    const reqB = new Request("https://scoretracker-lyart.vercel.app/api/recover", {
-      headers: {
-        "x-vercel-forwarded-for": "203.0.113.10",
-        "x-forwarded-for": "198.51.100.250",
-      },
-    });
-    expect(getClientIpHash(reqA, TEST_SECRET)).toBe(getClientIpHash(reqB, TEST_SECRET));
+  it("prefers trusted x-vercel-forwarded-for over spoofable x-forwarded-for when VERCEL is set", async () => {
+    const prevVercel = process.env.VERCEL;
+    process.env.VERCEL = "1";
+    try {
+      const { getClientIpHash } = await import("@/lib/server/crypto");
+      const reqA = new Request("https://scoretracker-lyart.vercel.app/api/recover", {
+        headers: {
+          "x-vercel-forwarded-for": "203.0.113.10",
+          "x-forwarded-for": "198.51.100.1",
+        },
+      });
+      const reqB = new Request("https://scoretracker-lyart.vercel.app/api/recover", {
+        headers: {
+          "x-vercel-forwarded-for": "203.0.113.10",
+          "x-forwarded-for": "198.51.100.250",
+        },
+      });
+      expect(getClientIpHash(reqA, TEST_SECRET)).toBe(getClientIpHash(reqB, TEST_SECRET));
+
+      delete process.env.VERCEL;
+      const reqSpoofA = new Request("https://example.com/api/recover", {
+        headers: { "x-vercel-forwarded-for": "203.0.113.10" },
+      });
+      const reqSpoofB = new Request("https://example.com/api/recover", {
+        headers: { "x-vercel-forwarded-for": "203.0.113.99" },
+      });
+      expect(getClientIpHash(reqSpoofA, TEST_SECRET)).toBe(getClientIpHash(reqSpoofB, TEST_SECRET));
+    } finally {
+      if (prevVercel === undefined) delete process.env.VERCEL;
+      else process.env.VERCEL = prevVercel;
+    }
   });
 
   it("blocks cross-site Origin and Sec-Fetch-Site headers via verifySameOrigin", async () => {
@@ -1350,37 +1366,44 @@ describe("hardening and admin security invariants", () => {
     const { authenticateDevice } = await import("@/lib/server/auth");
     const { clearMemoryRateLimits } = await import("@/lib/server/rateLimit");
     clearMemoryRateLimits();
+    const prevVercel = process.env.VERCEL;
+    process.env.VERCEL = "1";
 
-    // Valid header auth must never be blocked across >30 calls
-    for (let i = 0; i < 35; i++) {
-      const ok = await authenticateDevice(
-        new Request("https://scoretracker-lyart.vercel.app/api/dashboard", {
-          headers: {
-            "x-vercel-forwarded-for": "198.51.100.10",
-            "x-device-id": deviceId,
-            "x-device-secret": validSecret,
-          },
-        })
-      );
-      expect(ok?.via).toBe("header");
-    }
-    expect(deviceSelectCount).toBe(35);
+    try {
+      // Valid header auth must never be blocked across >30 calls
+      for (let i = 0; i < 35; i++) {
+        const ok = await authenticateDevice(
+          new Request("https://scoretracker-lyart.vercel.app/api/dashboard", {
+            headers: {
+              "x-vercel-forwarded-for": "198.51.100.10",
+              "x-device-id": deviceId,
+              "x-device-secret": validSecret,
+            },
+          })
+        );
+        expect(ok?.via).toBe("header");
+      }
+      expect(deviceSelectCount).toBe(35);
 
-    // Invalid header probes stop hitting DB after 30 failed attempts from same IP
-    deviceSelectCount = 0;
-    for (let i = 0; i < 35; i++) {
-      const bad = await authenticateDevice(
-        new Request("https://scoretracker-lyart.vercel.app/api/dashboard", {
-          headers: {
-            "x-vercel-forwarded-for": "198.51.100.99",
-            "x-device-id": deviceId,
-            "x-device-secret": "wrong-secret-token-value-123456",
-          },
-        })
-      );
-      expect(bad).toBeNull();
+      // Invalid header probes stop hitting DB after 30 failed attempts from same IP
+      deviceSelectCount = 0;
+      for (let i = 0; i < 35; i++) {
+        const bad = await authenticateDevice(
+          new Request("https://scoretracker-lyart.vercel.app/api/dashboard", {
+            headers: {
+              "x-vercel-forwarded-for": "198.51.100.99",
+              "x-device-id": deviceId,
+              "x-device-secret": "wrong-secret-token-value-123456",
+            },
+          })
+        );
+        expect(bad).toBeNull();
+      }
+      expect(deviceSelectCount).toBe(30);
+    } finally {
+      if (prevVercel === undefined) delete process.env.VERCEL;
+      else process.env.VERCEL = prevVercel;
     }
-    expect(deviceSelectCount).toBe(30);
 
     const robotsMod = await import("@/app/robots");
     const sitemapMod = await import("@/app/sitemap");
@@ -1686,12 +1709,12 @@ describe("20-point security hardening invariants", () => {
     expect(reconciled.extraMap.mentoring).toBe(40);
   });
 
-  it("validates IP headers, ignores untrusted x-forwarded-for/host, and enforces strict token format (#8, #10, #11)", async () => {
+  it("validates IP headers, ignores untrusted x-forwarded-for/User-Agent rotation, and enforces strict token format (#8, #10, #11)", async () => {
     const { getClientIpHash, signSessionToken, verifySessionToken } = await import(
       "@/lib/server/crypto"
     );
 
-    // Non-IP spoofed header is ignored and isolated by User-Agent fallback
+    // Non-IP spoofed header is ignored and User-Agent rotation cannot split fallback bucket
     const spoofed = new Request("https://scoretracker-lyart.vercel.app/api/recover", {
       headers: {
         "x-forwarded-for": "not-an-ip-random-bypass",
@@ -1704,7 +1727,7 @@ describe("20-point security hardening invariants", () => {
         "user-agent": "AgentB",
       },
     });
-    expect(getClientIpHash(spoofed, TEST_SECRET)).not.toBe(
+    expect(getClientIpHash(spoofed, TEST_SECRET)).toBe(
       getClientIpHash(spoofedOtherUa, TEST_SECRET)
     );
 
@@ -1770,5 +1793,224 @@ describe("20-point security hardening invariants", () => {
       const sql = fs.readFileSync(path.join(root, "supabase", "migrations", file), "utf8");
       expect(sql).not.toMatch(/create\s+(or\s+replace\s+)?view\s+/i);
     }
+
+    const baseSchema = fs.readFileSync(path.join(root, "supabase", "schema.sql"), "utf8");
+    expect(baseSchema).not.toMatch(/using\s*\(\s*true\s*\)/i);
+    expect(baseSchema).not.toMatch(/with\s+check\s*\(\s*true\s*\)/i);
+  });
+
+  it("enforces global sync/recovery lockouts, fail-closed admin revocation, legacy claim toggle, sv toggle, and reg_no collision guard", async () => {
+    const deviceId = "11111111-1111-4111-8111-111111111119";
+    const profileId = "22222222-2222-4222-8222-222222222229";
+    const otherProfileId = "33333333-3333-4333-8333-333333333339";
+    const secretHash = sha256Hex("device-secret-token-value-123456");
+
+    // 1. sync/redeem global limit blocks even when IP & device limits allow
+    const rpcSyncSpy = vi.fn(async (_fn: string, args: { p_key: string }) => {
+      if (args.p_key === "sync_redeem_global") {
+        return { data: [{ allowed: false, remaining: 0, retry_after_seconds: 600 }], error: null };
+      }
+      return { data: [{ allowed: true, remaining: 4, retry_after_seconds: 0 }], error: null };
+    });
+    vi.doMock("@/lib/server/supabaseAdmin", () => ({
+      getSupabaseAdmin: () => ({
+        rpc: rpcSyncSpy,
+        from: (table: string) => {
+          if (table === "devices") {
+            return {
+              select: () => ({
+                eq: () => ({
+                  maybeSingle: async () => ({
+                    data: { device_id: deviceId, profile_id: profileId, secret_hash: secretHash, revoked_at: null },
+                    error: null,
+                  }),
+                }),
+              }),
+            };
+          }
+          return {};
+        },
+      }),
+    }));
+    const { POST: syncRedeemPost } = await import("@/app/api/sync/redeem/route");
+    const syncRes = await syncRedeemPost(
+      new Request("https://scoretracker-lyart.vercel.app/api/sync/redeem", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          cookie: `mba_device_session=${encodeURIComponent(signSessionToken(deviceId, TEST_SECRET, secretHash))}`,
+        },
+        body: JSON.stringify({ code: "123456" }),
+      })
+    );
+    expect(syncRes.status).toBe(429);
+
+    // 2. recover daily reg_no lockout triggers 429 even when 30m bucket allows
+    vi.resetModules();
+    vi.doMock("@/lib/server/supabaseAdmin", () => ({
+      getSupabaseAdmin: () => ({
+        rpc: vi.fn(async (_fn: string, args: { p_key: string }) => {
+          if (args.p_key.startsWith("recover_reg_daily:")) {
+            return { data: [{ allowed: false, remaining: 0, retry_after_seconds: 43200 }], error: null };
+          }
+          return { data: [{ allowed: true, remaining: 4, retry_after_seconds: 0 }], error: null };
+        }),
+      }),
+    }));
+    const { POST: recoverPost } = await import("@/app/api/recover/route");
+    const recLockRes = await recoverPost(
+      new Request("https://scoretracker-lyart.vercel.app/api/recover", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ mode: "pin", regNo: "2410506", pin: "4829" }),
+      })
+    );
+    expect(recLockRes.status).toBe(429);
+    expect(recLockRes.headers.get("Retry-After")).toBe("43200");
+
+    // 3. admin revocation fails closed on unexpected DB query errors, falls back only when table missing
+    vi.resetModules();
+    let revErr: { message: string; code?: string } | null = { message: "db down", code: "57P01" };
+    vi.doMock("@/lib/server/supabaseAdmin", () => ({
+      getSupabaseAdmin: () => ({
+        from: () => ({
+          select: () => ({
+            eq: () => ({
+              gt: () => ({
+                maybeSingle: async () => ({ data: null, error: revErr }),
+              }),
+            }),
+          }),
+        }),
+      }),
+    }));
+    const { isAdminTokenRevoked } = await import("@/lib/server/adminAuth");
+    expect(await isAdminTokenRevoked("jti-db-err")).toBe(true);
+    revErr = { message: "relation does not exist", code: "42P01" };
+    expect(await isAdminTokenRevoked("jti-missing-table")).toBe(false);
+
+    // 4. ALLOW_LEGACY_CLAIM=false blocks unclaimed legacy device takeover
+    vi.resetModules();
+    process.env.ALLOW_LEGACY_CLAIM = "false";
+    try {
+      vi.doMock("@/lib/server/supabaseAdmin", () => ({
+        getSupabaseAdmin: () => ({
+          rpc: vi.fn().mockResolvedValue({
+            data: [{ allowed: true, remaining: 24, retry_after_seconds: 0 }],
+            error: null,
+          }),
+          from: (table: string) => {
+            if (table === "devices") {
+              return {
+                select: () => ({
+                  eq: () => ({
+                    maybeSingle: async () => ({
+                      data: { device_id: deviceId, profile_id: profileId, secret_hash: null, revoked_at: null },
+                      error: null,
+                    }),
+                  }),
+                }),
+              };
+            }
+            if (table === "security_events") {
+              return { insert: vi.fn().mockResolvedValue({ error: null }) };
+            }
+            return {};
+          },
+        }),
+      }));
+      const { POST: initPost } = await import("@/app/api/session/init/route");
+      const initRes = await initPost(
+        new Request("https://scoretracker-lyart.vercel.app/api/session/init", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ legacyDeviceId: deviceId }),
+        })
+      );
+      expect(initRes.status).toBe(401);
+    } finally {
+      delete process.env.ALLOW_LEGACY_CLAIM;
+    }
+
+    // 5. REQUIRE_COOKIE_SV=1 rejects legacy cookies without sv prefix
+    vi.resetModules();
+    process.env.REQUIRE_COOKIE_SV = "1";
+    try {
+      vi.doMock("@/lib/server/supabaseAdmin", () => ({
+        getSupabaseAdmin: () => ({
+          from: () => ({
+            select: () => ({
+              eq: () => ({
+                maybeSingle: async () => ({
+                  data: { device_id: deviceId, profile_id: profileId, secret_hash: secretHash, revoked_at: null },
+                  error: null,
+                }),
+              }),
+            }),
+          }),
+        }),
+      }));
+      const { authenticateDevice } = await import("@/lib/server/auth");
+      const legacyToken = signSessionToken(deviceId, TEST_SECRET);
+      const authRes = await authenticateDevice(
+        new Request("https://scoretracker-lyart.vercel.app/api/dashboard", {
+          headers: { cookie: `mba_device_session=${encodeURIComponent(legacyToken)}` },
+        })
+      );
+      expect(authRes).toBeNull();
+    } finally {
+      delete process.env.REQUIRE_COOKIE_SV;
+    }
+
+    // 6. PATCH /api/profile blocks claiming another profile's reg_no (409)
+    vi.resetModules();
+    vi.doMock("@/lib/server/supabaseAdmin", () => ({
+      getSupabaseAdmin: () => ({
+        from: (table: string) => {
+          if (table === "devices") {
+            return {
+              select: () => ({
+                eq: () => ({
+                  maybeSingle: async () => ({
+                    data: { device_id: deviceId, profile_id: profileId, secret_hash: secretHash, revoked_at: null },
+                    error: null,
+                  }),
+                }),
+              }),
+            };
+          }
+          if (table === "profiles") {
+            return {
+              select: () => ({
+                eq: () => ({
+                  maybeSingle: async () => ({ data: { reg_no: null }, error: null }),
+                }),
+                neq: () => ({
+                  ilike: () => ({
+                    limit: async () => ({
+                      data: [{ id: otherProfileId, reg_no: "2410506" }],
+                      error: null,
+                    }),
+                  }),
+                }),
+              }),
+            };
+          }
+          return {};
+        },
+      }),
+    }));
+    const { PATCH: profilePatch } = await import("@/app/api/profile/route");
+    const dupRes = await profilePatch(
+      new Request("https://scoretracker-lyart.vercel.app/api/profile", {
+        method: "PATCH",
+        headers: {
+          "Content-Type": "application/json",
+          cookie: `mba_device_session=${encodeURIComponent(signSessionToken(deviceId, TEST_SECRET, secretHash))}`,
+        },
+        body: JSON.stringify({ reg_no: "2410506" }),
+      })
+    );
+    expect(dupRes.status).toBe(409);
   });
 });

@@ -236,14 +236,15 @@ function parseValidatedIp(raw: string | undefined | null): string | null {
 }
 
 export function getClientIpHash(req: Request, secret?: string): string {
-  const vercelRaw = req.headers.get("x-vercel-forwarded-for");
+  const isVercel = Boolean(process.env.VERCEL);
+  const vercelRaw = isVercel ? req.headers.get("x-vercel-forwarded-for") : null;
   const vercelIp = vercelRaw
     ? parseValidatedIp(vercelRaw.split(",")[0])
     : null;
 
   let resolvedIp = vercelIp;
 
-  const trustProxy = Boolean(process.env.VERCEL) || process.env.TRUST_PROXY_HEADERS === "1";
+  const trustProxy = isVercel || process.env.TRUST_PROXY_HEADERS === "1";
   if (!resolvedIp && trustProxy) {
     resolvedIp = parseValidatedIp(req.headers.get("x-real-ip"));
     if (!resolvedIp) {
@@ -261,7 +262,6 @@ export function getClientIpHash(req: Request, secret?: string): string {
     }
   }
 
-  const bucketKey =
-    resolvedIp ?? `no-ip:${req.headers.get("user-agent")?.slice(0, 128) ?? "local"}`;
+  const bucketKey = resolvedIp ?? "no-ip:local";
   return hmacHex(bucketKey, "ip", secret);
 }

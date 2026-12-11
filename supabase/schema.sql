@@ -106,16 +106,10 @@ create table if not exists extra_marks (
 );
 
 -- ============================================================
--- Row Level Security
--- This app has no real user auth, so access is gated entirely by
--- knowledge of a device_id / profile_id (treated like a bearer
--- token). The anon key is used client-side. Because there's no
--- auth.uid() to key off, RLS here is intentionally permissive for
--- the anon role and the app is responsible for only ever querying
--- by a profile_id it legitimately holds (from local storage).
--- If you need stronger guarantees, put these calls behind a
--- server route (see lib/supabase.ts comments) instead of calling
--- Supabase directly from the browser.
+-- Row Level Security (Zero-Anon BFF Lockdown)
+-- All application reads/writes go through Next.js BFF API routes
+-- using SUPABASE_SERVICE_ROLE_KEY. Direct anon/authenticated
+-- client access is denied across every table.
 -- ============================================================
 
 alter table profiles enable row level security;
@@ -125,7 +119,6 @@ alter table subjects enable row level security;
 alter table marks enable row level security;
 alter table extra_marks enable row level security;
 
--- Drop policies before recreating (CREATE POLICY has no IF NOT EXISTS)
 drop policy if exists "anon full access - profiles" on profiles;
 drop policy if exists "anon full access - devices" on devices;
 drop policy if exists "anon full access - sync_codes" on sync_codes;
@@ -133,83 +126,9 @@ drop policy if exists "anon read - subjects" on subjects;
 drop policy if exists "anon full access - marks" on marks;
 drop policy if exists "anon full access - extra_marks" on extra_marks;
 
-create policy "anon full access - profiles" on profiles
-  for all using (true) with check (true);
-
-create policy "anon full access - devices" on devices
-  for all using (true) with check (true);
-
-create policy "anon full access - sync_codes" on sync_codes
-  for all using (true) with check (true);
-
-create policy "anon read - subjects" on subjects
-  for select using (true);
-
-create policy "anon full access - marks" on marks
-  for all using (true) with check (true);
-
-create policy "anon full access - extra_marks" on extra_marks
-  for all using (true) with check (true);
-
--- ============================================================
--- Helper function: link a device to a profile via a 6-digit code.
--- Called via supabase.rpc('redeem_sync_code', { p_code, p_device_id })
--- Returns the profile_id the device is now linked to, or null if
--- the code is invalid/expired/used.
--- ============================================================
-drop function if exists redeem_sync_code(text, uuid);
-create or replace function redeem_sync_code(p_code text, p_device_id uuid)
-returns uuid
-language plpgsql
-security definer
-as $$
-declare
-  v_profile_id uuid;
-begin
-  select profile_id into v_profile_id
-  from sync_codes
-  where code = p_code
-    and used_at is null
-    and expires_at > now();
-
-  if v_profile_id is null then
-    return null;
-  end if;
-
-  update sync_codes set used_at = now() where code = p_code;
-
-  update devices
-  set profile_id = v_profile_id, last_seen_at = now()
-  where device_id = p_device_id;
-
-  return v_profile_id;
-end;
-$$;
-
--- ============================================================
--- Helper function: generate a fresh, unused 6-digit code for a
--- profile. Called via supabase.rpc('create_sync_code', { p_profile_id })
--- ============================================================
-drop function if exists create_sync_code(uuid);
-create or replace function create_sync_code(p_profile_id uuid)
-returns text
-language plpgsql
-security definer
-as $$
-declare
-  v_code text;
-  v_exists boolean;
-begin
-  loop
-    v_code := lpad(floor(random() * 1000000)::text, 6, '0');
-    select exists(
-      select 1 from sync_codes
-      where code = v_code and expires_at > now() and used_at is null
-    ) into v_exists;
-    exit when not v_exists;
-  end loop;
-
-  insert into sync_codes (code, profile_id) values (v_code, p_profile_id);
-  return v_code;
-end;
-$$;
+revoke all on public.profiles from anon, authenticated;
+revoke all on public.devices from anon, authenticated;
+revoke all on public.sync_codes from anon, authenticated;
+revoke all on public.subjects from anon, authenticated;
+revoke all on public.marks from anon, authenticated;
+revoke all on public.extra_marks from anon, authenticated;

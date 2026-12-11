@@ -23,13 +23,20 @@ export async function POST(req: Request) {
     }
 
     const ipHash = getClientIpHash(req);
-    const [ipRl, devRl] = await Promise.all([
-      checkRateLimit(`sync_redeem_ip:${ipHash}`, 5, 900),
-      checkRateLimit(`sync_redeem_dev:${auth.deviceId}`, 5, 900),
+    const [ipRl, ipHourRl, devRl, globalRl] = await Promise.all([
+      checkRateLimit(`sync_redeem_ip:${ipHash}`, 5, 900, true),
+      checkRateLimit(`sync_redeem_ip_hour:${ipHash}`, 10, 3600, true),
+      checkRateLimit(`sync_redeem_dev:${auth.deviceId}`, 5, 900, true),
+      checkRateLimit("sync_redeem_global", 40, 900, true),
     ]);
 
-    if (!ipRl.allowed || !devRl.allowed) {
-      const retryAfter = Math.max(ipRl.retryAfterSeconds, devRl.retryAfterSeconds);
+    if (!ipRl.allowed || !ipHourRl.allowed || !devRl.allowed || !globalRl.allowed) {
+      const retryAfter = Math.max(
+        ipRl.retryAfterSeconds,
+        ipHourRl.retryAfterSeconds,
+        devRl.retryAfterSeconds,
+        globalRl.retryAfterSeconds
+      );
       return NextResponse.json(
         { error: "Too many invalid attempts. Wait 15 minutes before trying again." },
         { status: 429, headers: { "Retry-After": String(retryAfter) } }

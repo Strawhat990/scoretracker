@@ -12,14 +12,10 @@ import {
   sha256Hex,
   verifySecretScrypt,
 } from "@/lib/server/crypto";
-import { canonicalFoldLower } from "@/lib/server/normalize";
+import { canonicalFoldLower, escapeLikeExact } from "@/lib/server/normalize";
 import { checkRateLimit } from "@/lib/server/rateLimit";
 import { getSupabaseAdmin } from "@/lib/server/supabaseAdmin";
 import { readJsonBody, recoverSchema } from "@/lib/server/validation";
-
-function escapeLikeExact(input: string): string {
-  return input.replace(/[\\%_]/g, (ch) => `\\${ch}`);
-}
 
 export async function POST(req: Request) {
   try {
@@ -27,11 +23,15 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: "Forbidden origin" }, { status: 403 });
     }
     const ipHash = getClientIpHash(req);
-    const rl = await checkRateLimit(`recover:${ipHash}`, 5, 900);
-    if (!rl.allowed) {
+    const [rl, globalRl] = await Promise.all([
+      checkRateLimit(`recover:${ipHash}`, 5, 900, true),
+      checkRateLimit("recover_global", 30, 900, true),
+    ]);
+    if (!rl.allowed || !globalRl.allowed) {
+      const retryAfter = Math.max(rl.retryAfterSeconds, globalRl.retryAfterSeconds);
       return NextResponse.json(
         { error: "Too many recovery attempts. Please wait 15 minutes." },
-        { status: 429, headers: { "Retry-After": String(rl.retryAfterSeconds) } }
+        { status: 429, headers: { "Retry-After": String(retryAfter) } }
       );
     }
 
@@ -66,15 +66,16 @@ export async function POST(req: Request) {
     } else {
       const regNo = parsed.data.regNo.trim();
       const regFolded = canonicalFoldLower(regNo);
-      const regRl = await checkRateLimit(
-        `recover_reg:${hmacHex(regFolded, "reg")}`,
-        5,
-        1800
-      );
-      if (!regRl.allowed) {
+      const regKeyHash = hmacHex(regFolded, "reg");
+      const [regRl, regDailyRl] = await Promise.all([
+        checkRateLimit(`recover_reg:${regKeyHash}`, 5, 1800, true),
+        checkRateLimit(`recover_reg_daily:${regKeyHash}`, 12, 86400, true),
+      ]);
+      if (!regRl.allowed || !regDailyRl.allowed) {
+        const retryAfter = Math.max(regRl.retryAfterSeconds, regDailyRl.retryAfterSeconds);
         return NextResponse.json(
           { error: "Too many attempts for this registration number. Try again later." },
-          { status: 429, headers: { "Retry-After": String(regRl.retryAfterSeconds) } }
+          { status: 429, headers: { "Retry-After": String(retryAfter) } }
         );
       }
 

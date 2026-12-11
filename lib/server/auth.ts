@@ -69,25 +69,28 @@ export async function authenticateDevice(req: Request): Promise<AuthenticatedDev
       .eq("device_id", cookiePayload.deviceId)
       .maybeSingle();
 
-    if (
-      device &&
-      !device.revoked_at &&
-      (!cookiePayload.sv ||
+    if (device && !device.revoked_at) {
+      const requireCookieSv = process.env.REQUIRE_COOKIE_SV === "1";
+      const secretMatches =
         !device.secret_hash ||
-        timingSafeEqualHex(cookiePayload.sv, device.secret_hash.slice(0, 16)))
-    ) {
-      const nowSec = Math.floor(Date.now() / 1000);
-      const needsCookieRefresh =
-        (!cookiePayload.sv && Boolean(device.secret_hash)) ||
-        cookiePayload.exp - nowSec < COOKIE_REFRESH_WINDOW_SECONDS;
-      return {
-        deviceId: device.device_id,
-        profileId: device.profile_id,
-        via: "cookie",
-        lastSeenAt: device.last_seen_at ?? null,
-        secretHash: device.secret_hash ?? null,
-        needsCookieRefresh,
-      };
+        (Boolean(cookiePayload.sv) &&
+          timingSafeEqualHex(cookiePayload.sv as string, device.secret_hash.slice(0, 16)));
+      const svValid = requireCookieSv ? secretMatches : !cookiePayload.sv || secretMatches;
+
+      if (svValid) {
+        const nowSec = Math.floor(Date.now() / 1000);
+        const needsCookieRefresh =
+          (!cookiePayload.sv && Boolean(device.secret_hash)) ||
+          cookiePayload.exp - nowSec < COOKIE_REFRESH_WINDOW_SECONDS;
+        return {
+          deviceId: device.device_id,
+          profileId: device.profile_id,
+          via: "cookie",
+          lastSeenAt: device.last_seen_at ?? null,
+          secretHash: device.secret_hash ?? null,
+          needsCookieRefresh,
+        };
+      }
     }
   }
 

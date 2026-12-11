@@ -220,10 +220,15 @@ npm run electron:build
 
 Create a project at [supabase.com](https://supabase.com) and run the SQL scripts in the SQL Editor in order:
 
-1. [`supabase/schema.sql`](supabase/schema.sql) — base tables + Trimester 1 & 2 subject seeds.
+1. [`supabase/schema.sql`](supabase/schema.sql) — base tables, Trimester 1 & 2 subject seeds, and zero-anon lockdown.
 2. [`supabase/migrations/20261125_stage1_security_hardening_additive.sql`](supabase/migrations/20261125_stage1_security_hardening_additive.sql) — hash columns, check constraints, `rate_limits`, `security_events`.
 3. [`supabase/migrations/20261125_stage2_rls_lockdown.sql`](supabase/migrations/20261125_stage2_rls_lockdown.sql) — revokes direct `anon`/`authenticated` access.
 4. [`supabase/migrations/20261207_performance_and_indexes.sql`](supabase/migrations/20261207_performance_and_indexes.sql) — query indexes, rate-limit auto-pruning, full zero-anon lockdown.
+5. [`supabase/migrations/20261208_security_perf_indexes_upgrade.sql`](supabase/migrations/20261208_security_perf_indexes_upgrade.sql) — concurrent indexes and `find_recovery_pin_candidates` RPC.
+6. [`supabase/migrations/20261211_security_revocation_and_cleanup.sql`](supabase/migrations/20261211_security_revocation_and_cleanup.sql) — server-side `admin_revoked_tokens` table and legacy RPC cleanup.
+7. [`supabase/migrations/20261212_security_lockout_and_hygiene.sql`](supabase/migrations/20261212_security_lockout_and_hygiene.sql) — `rate_limits.expires_at` support for long PIN lockouts and `expires_at` pruning.
+
+> **Backups:** Enable Supabase Pro daily backups / PITR in the Supabase Dashboard, or configure the `SUPABASE_DB_URL` repository secret for [`.github/workflows/supabase-backup.yml`](.github/workflows/supabase-backup.yml) and verify a test restore regularly.
 
 ### 2. Set Environment Variables
 

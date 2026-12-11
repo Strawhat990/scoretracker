@@ -7,6 +7,3 @@ node_modules
 # Electron build outputs
 dist-electron/
 dist-installer/
-
-.vercel
-.env*

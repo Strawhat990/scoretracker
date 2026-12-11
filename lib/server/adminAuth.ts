@@ -205,9 +205,20 @@ export async function isAdminTokenRevoked(jti: string | undefined): Promise<bool
       .gt("expires_at", new Date().toISOString())
       .maybeSingle();
 
-    if (error) return false;
+    if (error) {
+      if (error.code === "42P01" || error.code === "PGRST205") {
+        console.warn("admin_revoked_tokens table missing; run 20261211 migration");
+        return false;
+      }
+      console.error("Admin token revocation check error:", error.message);
+      return true;
+    }
     return Boolean(data?.jti);
-  } catch {
+  } catch (err) {
+    if (process.env.NODE_ENV === "production") {
+      console.error("Admin token revocation check failed:", err);
+      return true;
+    }
     return false;
   }
 }

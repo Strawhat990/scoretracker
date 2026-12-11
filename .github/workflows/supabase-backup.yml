@@ -1,0 +1,57 @@
+name: Scheduled Database Backup
+
+on:
+  schedule:
+    - cron: "0 2 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  pg-dump:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check backup connection secret
+        id: check
+        env:
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+        run: |
+          if [ -z "$SUPABASE_DB_URL" ]; then
+            echo "SUPABASE_DB_URL secret not configured; skipping pg_dump."
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Install PostgreSQL 17 client
+        if: steps.check.outputs.enabled == 'true'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y postgresql-client-17 || sudo apt-get install -y postgresql-client
+
+      - name: Dump and encrypt database backup
+        if: steps.check.outputs.enabled == 'true'
+        env:
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+          BACKUP_PASSPHRASE: ${{ secrets.BACKUP_PASSPHRASE }}
+        run: |
+          STAMP=$(date -u +%Y%m%d-%H%M%SZ)
+          pg_dump --format=custom --no-owner --no-acl "$SUPABASE_DB_URL" -f "backup-${STAMP}.dump"
+          if [ -n "$BACKUP_PASSPHRASE" ]; then
+            openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -salt \
+              -in "backup-${STAMP}.dump" \
+              -out "backup-${STAMP}.dump.enc" \
+              -pass env:BACKUP_PASSPHRASE
+            rm -f "backup-${STAMP}.dump"
+          else
+            echo "::warning::BACKUP_PASSPHRASE not set; storing unencrypted custom dump artifact."
+          fi
+
+      - name: Upload backup artifact
+        if: steps.check.outputs.enabled == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: supabase-db-backup-${{ github.run_id }}
+          path: backup-*
+          retention-days: 30
