@@ -95,7 +95,7 @@ export function parseMarkDraft(raw: string, max: number): ParsedMarkDraft {
   if (cleaned === "") {
     return { accept: true, display: "", numeric: null, clampedHigh: false };
   }
-  if (!/^\d*\.?\d*$/.test(cleaned)) {
+  if (cleaned.length > 32 || !/^(?:\d+(?:\.\d*)?|\.\d*)$/.test(cleaned)) {
     return { accept: false, display: raw, numeric: null, clampedHigh: false };
   }
   if (cleaned === ".") {

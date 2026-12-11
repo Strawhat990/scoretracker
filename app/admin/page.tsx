@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import dynamicImport from "next/dynamic";
-import { getAdminSessionFromCookies } from "@/lib/server/adminAuth";
+import { getAdminSessionFromCookiesAsync } from "@/lib/server/adminAuth";
 
 const AdminDashboard = dynamicImport(() => import("@/components/admin/AdminDashboard"), {
   ssr: false,
@@ -22,8 +22,8 @@ export const metadata: Metadata = {
   },
 };
 
-export default function AdminPage() {
-  const session = getAdminSessionFromCookies();
+export default async function AdminPage() {
+  const session = await getAdminSessionFromCookiesAsync();
 
   if (!session) {
     return <AdminLogin />;

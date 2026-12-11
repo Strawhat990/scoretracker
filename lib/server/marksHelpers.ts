@@ -85,6 +85,20 @@ export async function allocateSyncCode(
     );
   }
 
+  // Expire any prior unused sync codes for this profile to shrink guess window
+  const syncTable = supabase.from("sync_codes") as unknown as {
+    update?: (patch: Record<string, unknown>) => {
+      eq: (col: string, val: string) => {
+        is: (col2: string, val2: null) => PromiseLike<unknown>;
+      };
+    };
+  };
+  if (typeof syncTable?.update === "function") {
+    await Promise.resolve(
+      syncTable.update({ used_at: nowIso }).eq("profile_id", profileId).is("used_at", null)
+    ).catch(() => {});
+  }
+
   for (let attempt = 0; attempt < 5; attempt++) {
     const code = generateSixDigitCode();
     const codeHash = hmacHex(code, "sync_code");

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { clampInput, computeGrade, scaleEndSem } from "@/lib/grading";
+import { clampInput, computeGrade, parseMarkDraft, scaleEndSem } from "@/lib/grading";
 
 describe("grading calculations", () => {
   it("computes internal, end sem, total, and evaluatedMax accurately", () => {
@@ -32,5 +32,18 @@ describe("grading calculations", () => {
     expect(clampInput("99", 15)).toBe(15);
     expect(clampInput("12.5", 15)).toBe(12.5);
     expect(scaleEndSem(45)).toBe(30);
+  });
+
+  it("preserves decimal drafts and rejects oversized ReDoS-like strings in linear time", () => {
+    expect(parseMarkDraft("", 15)).toEqual({ accept: true, display: "", numeric: null, clampedHigh: false });
+    expect(parseMarkDraft(".", 15)).toEqual({ accept: true, display: ".", numeric: null, clampedHigh: false });
+    expect(parseMarkDraft("12.", 15)).toEqual({ accept: true, display: "12.", numeric: 12, clampedHigh: false });
+    expect(parseMarkDraft(".5", 15)).toEqual({ accept: true, display: ".5", numeric: 0.5, clampedHigh: false });
+    expect(parseMarkDraft("14.5", 15)).toEqual({ accept: true, display: "14.5", numeric: 14.5, clampedHigh: false });
+
+    const start = performance.now();
+    const evil = `${"1".repeat(50000)}!`;
+    expect(parseMarkDraft(evil, 15).accept).toBe(false);
+    expect(performance.now() - start).toBeLessThan(20);
   });
 });

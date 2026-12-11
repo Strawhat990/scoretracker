@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { requireAdmin } from "@/lib/server/adminAuth";
+import { requireAdminAsync } from "@/lib/server/adminAuth";
 import { logSecurityEvent } from "@/lib/server/audit";
 import { getClientIpHash } from "@/lib/server/crypto";
 import { allocateSyncCode } from "@/lib/server/marksHelpers";
@@ -17,7 +17,7 @@ export async function POST(
     if (!verifySameOrigin(req)) {
       return NextResponse.json({ error: "Forbidden origin" }, { status: 403 });
     }
-    const admin = requireAdmin(req);
+    const admin = await requireAdminAsync(req);
     if (!admin) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }

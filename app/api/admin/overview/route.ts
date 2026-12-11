@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { requireAdmin } from "@/lib/server/adminAuth";
+import { requireAdminAsync } from "@/lib/server/adminAuth";
 import { checkMemoryRateLimit } from "@/lib/server/rateLimit";
 import { getCachedSubjects } from "@/lib/server/subjectsCache";
 import { getSupabaseAdmin } from "@/lib/server/supabaseAdmin";
@@ -30,7 +30,7 @@ async function fetchAllPaginated<T>(
 
 export async function GET(req: Request) {
   try {
-    const admin = requireAdmin(req);
+    const admin = await requireAdminAsync(req);
     if (!admin) {
       return NextResponse.json(
         { error: "Unauthorized" },

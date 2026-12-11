@@ -102,6 +102,7 @@ import {
   reconcileDashboardData,
   saveExtraMark,
   saveSubjectMarks,
+  safeJsonParse,
   writeDashboardCache,
 } from "@/lib/device";
 import { Subject, Marks, EMPTY_MARKS } from "@/types";
@@ -136,7 +137,9 @@ type SaveState = "idle" | "saving" | "saved" | "offline" | "error" | "auth_error
 function readJsonStorage<T>(key: string, fallback: T): T {
   try {
     const raw = localStorage.getItem(key);
-    return raw ? (JSON.parse(raw) as T) : fallback;
+    if (!raw) return fallback;
+    const parsed = safeJsonParse<T>(raw);
+    return parsed ?? fallback;
   } catch {
     return fallback;
   }

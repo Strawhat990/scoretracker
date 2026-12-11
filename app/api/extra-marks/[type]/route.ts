@@ -3,7 +3,7 @@ import { authenticateDevice } from "@/lib/server/auth";
 import { verifySameOrigin } from "@/lib/server/origin";
 import { checkMemoryRateLimit } from "@/lib/server/rateLimit";
 import { getSupabaseAdmin } from "@/lib/server/supabaseAdmin";
-import { EXTRA_MAX, extraMarkPatchSchema, isExtraKey } from "@/lib/server/validation";
+import { EXTRA_MAX, extraMarkPatchSchema, isExtraKey, readJsonBody } from "@/lib/server/validation";
 
 export async function PUT(
   req: Request,
@@ -23,12 +23,11 @@ export async function PUT(
       return NextResponse.json({ error: "Invalid extra mark type" }, { status: 400 });
     }
 
-    let rawBody: unknown;
-    try {
-      rawBody = await req.json();
-    } catch {
-      return NextResponse.json({ error: "Invalid JSON" }, { status: 400 });
+    const bodyResult = await readJsonBody(req);
+    if (!bodyResult.ok) {
+      return NextResponse.json({ error: bodyResult.error }, { status: bodyResult.status });
     }
+    const rawBody = bodyResult.data;
 
     const parsed = extraMarkPatchSchema.safeParse(rawBody);
     if (!parsed.success) {

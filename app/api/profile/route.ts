@@ -5,7 +5,7 @@ import { getClientIpHash, hashSecretScrypt } from "@/lib/server/crypto";
 import { verifySameOrigin } from "@/lib/server/origin";
 import { checkMemoryRateLimit, checkRateLimit } from "@/lib/server/rateLimit";
 import { getSupabaseAdmin } from "@/lib/server/supabaseAdmin";
-import { profileUpdateSchema } from "@/lib/server/validation";
+import { profileUpdateSchema, readJsonBody } from "@/lib/server/validation";
 
 export async function PATCH(req: Request) {
   try {
@@ -17,12 +17,11 @@ export async function PATCH(req: Request) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
 
-    let rawBody: unknown;
-    try {
-      rawBody = await req.json();
-    } catch {
-      return NextResponse.json({ error: "Invalid JSON" }, { status: 400 });
+    const bodyResult = await readJsonBody(req);
+    if (!bodyResult.ok) {
+      return NextResponse.json({ error: bodyResult.error }, { status: bodyResult.status });
     }
+    const rawBody = bodyResult.data;
 
     const parsed = profileUpdateSchema.safeParse(rawBody);
     if (!parsed.success) {

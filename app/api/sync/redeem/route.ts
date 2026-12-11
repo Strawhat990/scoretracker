@@ -10,7 +10,7 @@ import {
 import { verifySameOrigin } from "@/lib/server/origin";
 import { checkRateLimit } from "@/lib/server/rateLimit";
 import { getSupabaseAdmin } from "@/lib/server/supabaseAdmin";
-import { syncRedeemSchema } from "@/lib/server/validation";
+import { readJsonBody, syncRedeemSchema } from "@/lib/server/validation";
 
 export async function POST(req: Request) {
   try {
@@ -36,12 +36,11 @@ export async function POST(req: Request) {
       );
     }
 
-    let rawBody: unknown;
-    try {
-      rawBody = await req.json();
-    } catch {
-      return NextResponse.json({ error: "Invalid JSON" }, { status: 400 });
+    const bodyResult = await readJsonBody(req, { maxBytes: 8192 });
+    if (!bodyResult.ok) {
+      return NextResponse.json({ error: bodyResult.error }, { status: bodyResult.status });
     }
+    const rawBody = bodyResult.data;
 
     const parsed = syncRedeemSchema.safeParse(rawBody);
     if (!parsed.success) {

@@ -1,17 +1,92 @@
 import { z } from "zod";
 import { MAX } from "@/lib/grading";
+import { canonicalizeIdentifier, normalizeDisplayText } from "./normalize";
 export { EXTRA_MAX, isExtraKey } from "@/lib/extraMarks";
 
 export const uuidSchema = z.string().uuid();
 
-const stripControlChars = (val: string) =>
-  val.replace(/[\u0000-\u001F\u007F]/g, "").trim();
+const FORBIDDEN_JSON_KEYS = new Set(["__proto__", "constructor", "prototype"]);
 
-const cleanOptionalText = (max: number) =>
+function hasForbiddenObjectKeys(value: unknown, depth = 0): boolean {
+  if (depth > 20 || value === null || typeof value !== "object") return false;
+  if (Array.isArray(value)) {
+    return value.some((item) => hasForbiddenObjectKeys(item, depth + 1));
+  }
+  for (const key of Object.getOwnPropertyNames(value)) {
+    if (FORBIDDEN_JSON_KEYS.has(key)) return true;
+    const child = (value as Record<string, unknown>)[key];
+    if (hasForbiddenObjectKeys(child, depth + 1)) return true;
+  }
+  return false;
+}
+
+export type ReadJsonResult =
+  | { ok: true; data: unknown }
+  | { ok: false; status: 400 | 413; error: string };
+
+/**
+ * Reads and parses a bounded JSON request body, rejecting oversized payloads
+ * and prototype-pollution keys (__proto__, constructor, prototype).
+ */
+export async function readJsonBody(
+  req: Request,
+  options: { maxBytes?: number; allowEmpty?: boolean } = {}
+): Promise<ReadJsonResult> {
+  const maxBytes = options.maxBytes ?? 16_384;
+  const contentLen = req.headers.get("content-length");
+  if (contentLen !== null) {
+    const parsedLen = Number(contentLen);
+    if (Number.isFinite(parsedLen) && parsedLen > maxBytes) {
+      return { ok: false, status: 413, error: "Payload too large" };
+    }
+  }
+
+  let text: string;
+  try {
+    text = await req.text();
+  } catch {
+    return { ok: false, status: 400, error: "Invalid JSON" };
+  }
+
+  if (Buffer.byteLength(text, "utf8") > maxBytes) {
+    return { ok: false, status: 413, error: "Payload too large" };
+  }
+
+  if (!text.trim()) {
+    if (options.allowEmpty) {
+      return { ok: true, data: {} };
+    }
+    return { ok: false, status: 400, error: "Invalid JSON" };
+  }
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    return { ok: false, status: 400, error: "Invalid JSON" };
+  }
+
+  if (hasForbiddenObjectKeys(parsed)) {
+    return { ok: false, status: 400, error: "Invalid JSON keys" };
+  }
+
+  return { ok: true, data: parsed };
+}
+
+const cleanOptionalDisplayText = (max: number) =>
   z
     .string()
-    .max(max + 20)
-    .transform(stripControlChars)
+    .max(max + 32)
+    .transform(normalizeDisplayText)
+    .pipe(z.string().max(max))
+    .nullable()
+    .optional();
+
+const cleanOptionalIdentifier = (max: number) =>
+  z
+    .string()
+    .max(max + 32)
+    .transform(canonicalizeIdentifier)
     .pipe(z.string().max(max))
     .nullable()
     .optional();
@@ -49,19 +124,24 @@ export const extraMarkPatchSchema = z
 
 export const profileUpdateSchema = z
   .object({
-    name: cleanOptionalText(100),
-    reg_no: cleanOptionalText(40),
+    name: cleanOptionalDisplayText(100),
+    reg_no: cleanOptionalIdentifier(40),
     recoveryPin: z
       .string()
-      .trim()
-      .regex(/^\d{4,6}$/, "Recovery PIN must be 4 to 6 digits")
+      .max(16)
+      .transform((v) => v.trim())
+      .pipe(z.string().regex(/^\d{4,6}$/, "Recovery PIN must be 4 to 6 digits"))
       .optional(),
   })
   .strict();
 
 export const syncRedeemSchema = z
   .object({
-    code: z.string().trim().regex(/^\d{6}$/, "Code must be 6 digits"),
+    code: z
+      .string()
+      .max(16)
+      .transform((v) => v.trim())
+      .pipe(z.string().regex(/^\d{6}$/, "Code must be 6 digits")),
   })
   .strict();
 
@@ -71,7 +151,8 @@ export const recoverSchema = z.discriminatedUnion("mode", [
       mode: z.literal("key"),
       recoveryKey: z
         .string()
-        .transform(stripControlChars)
+        .max(128)
+        .transform(canonicalizeIdentifier)
         .pipe(z.string().min(10).max(64)),
     })
     .strict(),
@@ -80,28 +161,38 @@ export const recoverSchema = z.discriminatedUnion("mode", [
       mode: z.literal("pin"),
       regNo: z
         .string()
-        .transform(stripControlChars)
+        .max(96)
+        .transform(canonicalizeIdentifier)
         .pipe(z.string().min(2).max(40)),
-      pin: z.string().trim().regex(/^\d{4,6}$/, "PIN must be 4 to 6 digits"),
+      pin: z
+        .string()
+        .max(16)
+        .transform((v) => v.trim())
+        .pipe(z.string().regex(/^\d{4,6}$/, "PIN must be 4 to 6 digits")),
     })
     .strict(),
 ]);
 
 export const adminLoginSchema = z
   .object({
-    username: z.string().trim().min(1).max(64),
+    username: z
+      .string()
+      .max(128)
+      .transform(canonicalizeIdentifier)
+      .pipe(z.string().min(1).max(64)),
     password: z.string().min(1).max(256),
   })
   .strict();
 
 export const adminProfilePatchSchema = z
   .object({
-    name: cleanOptionalText(100),
-    reg_no: cleanOptionalText(40),
+    name: cleanOptionalDisplayText(100),
+    reg_no: cleanOptionalIdentifier(40),
     recoveryPin: z
       .string()
-      .trim()
-      .regex(/^\d{4,6}$/, "Recovery PIN must be 4 to 6 digits")
+      .max(16)
+      .transform((v) => v.trim())
+      .pipe(z.string().regex(/^\d{4,6}$/, "Recovery PIN must be 4 to 6 digits"))
       .optional(),
     clearRecoveryPin: z.boolean().optional(),
     clearRecoveryKey: z.boolean().optional(),

@@ -12,9 +12,10 @@ import {
   sha256Hex,
   verifySecretScrypt,
 } from "@/lib/server/crypto";
+import { canonicalFoldLower } from "@/lib/server/normalize";
 import { checkRateLimit } from "@/lib/server/rateLimit";
 import { getSupabaseAdmin } from "@/lib/server/supabaseAdmin";
-import { recoverSchema } from "@/lib/server/validation";
+import { readJsonBody, recoverSchema } from "@/lib/server/validation";
 
 function escapeLikeExact(input: string): string {
   return input.replace(/[\\%_]/g, (ch) => `\\${ch}`);
@@ -34,12 +35,11 @@ export async function POST(req: Request) {
       );
     }
 
-    let rawBody: unknown;
-    try {
-      rawBody = await req.json();
-    } catch {
-      return NextResponse.json({ error: "Invalid JSON" }, { status: 400 });
+    const bodyResult = await readJsonBody(req, { maxBytes: 8192 });
+    if (!bodyResult.ok) {
+      return NextResponse.json({ error: bodyResult.error }, { status: bodyResult.status });
     }
+    const rawBody = bodyResult.data;
 
     const parsed = recoverSchema.safeParse(rawBody);
     if (!parsed.success) {
@@ -65,8 +65,9 @@ export async function POST(req: Request) {
       }
     } else {
       const regNo = parsed.data.regNo.trim();
+      const regFolded = canonicalFoldLower(regNo);
       const regRl = await checkRateLimit(
-        `recover_reg:${hmacHex(regNo.toLowerCase(), "reg")}`,
+        `recover_reg:${hmacHex(regFolded, "reg")}`,
         5,
         1800
       );
@@ -105,7 +106,10 @@ export async function POST(req: Request) {
       }
 
       const exactRows = candidates.filter(
-        (p) => p.reg_no?.trim().toLowerCase() === regNo.toLowerCase() && Boolean(p.recovery_pin_hash)
+        (p) =>
+          p.reg_no &&
+          canonicalFoldLower(p.reg_no) === regFolded &&
+          Boolean(p.recovery_pin_hash)
       );
 
       if (exactRows.length === 0) {
@@ -115,7 +119,6 @@ export async function POST(req: Request) {
         for (const row of exactRows) {
           if (row.recovery_pin_hash && verifySecretScrypt(parsed.data.pin, row.recovery_pin_hash)) {
             pinMatched.push({ id: row.id, name: row.name });
-            if (pinMatched.length > 1) break;
           }
         }
         if (pinMatched.length > 1) {

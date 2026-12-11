@@ -15,7 +15,7 @@ import {
 } from "@/lib/server/crypto";
 import { checkRateLimit } from "@/lib/server/rateLimit";
 import { getSupabaseAdmin } from "@/lib/server/supabaseAdmin";
-import { sessionInitSchema } from "@/lib/server/validation";
+import { readJsonBody, sessionInitSchema } from "@/lib/server/validation";
 
 export async function POST(req: Request) {
   try {
@@ -52,16 +52,11 @@ export async function POST(req: Request) {
       );
     }
 
-    let rawBody: unknown = {};
-    try {
-      const text = await req.text();
-      if (text.length > 8192) {
-        return NextResponse.json({ error: "Payload too large" }, { status: 413 });
-      }
-      if (text.trim()) rawBody = JSON.parse(text);
-    } catch {
-      return NextResponse.json({ error: "Invalid JSON" }, { status: 400 });
+    const bodyResult = await readJsonBody(req, { maxBytes: 8192, allowEmpty: true });
+    if (!bodyResult.ok) {
+      return NextResponse.json({ error: bodyResult.error }, { status: bodyResult.status });
     }
+    const rawBody = bodyResult.data;
 
     const parsed = sessionInitSchema.safeParse(rawBody);
     if (!parsed.success) {

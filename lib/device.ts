@@ -1,5 +1,21 @@
 import { EMPTY_MARKS, Marks, Subject } from "@/types";
-import { createEmptyExtraMarksMap, ExtraKey } from "@/lib/extraMarks";
+import { createEmptyExtraMarksMap, ExtraKey, isExtraKey } from "@/lib/extraMarks";
+
+const FORBIDDEN_RECORD_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+
+export function isSafeRecordKey(key: string): boolean {
+  return Boolean(key) && !FORBIDDEN_RECORD_KEYS.has(key);
+}
+
+export function safeJsonParse<T = unknown>(raw: string): T | null {
+  try {
+    return JSON.parse(raw, (key, value) =>
+      FORBIDDEN_RECORD_KEYS.has(key) ? undefined : value
+    ) as T;
+  } catch {
+    return null;
+  }
+}
 
 export const DEVICE_ID_KEY = "mba-tracker:device-id";
 export const PROFILE_ID_KEY = "mba-tracker:profile-id";
@@ -48,7 +64,7 @@ export function readDashboardCache(): CachedDashboardSnapshot | null {
   try {
     const raw = localStorage.getItem(DASHBOARD_CACHE_KEY);
     if (!raw) return null;
-    const parsed = JSON.parse(raw) as Partial<CachedDashboardSnapshot>;
+    const parsed = safeJsonParse<Partial<CachedDashboardSnapshot>>(raw);
     if (!parsed?.data || !Array.isArray(parsed.data.subjects) || !parsed.data.profileId) {
       return null;
     }
@@ -84,12 +100,17 @@ export function reconcileDashboardData(
   const subjects = dashboard.subjects.length ? dashboard.subjects : fallbackSubjects;
   const marksMap: Record<string, Partial<Marks>> = {};
   subjects.forEach((s) => {
-    marksMap[s.code] = { ...EMPTY_MARKS };
+    if (isSafeRecordKey(s.code)) {
+      marksMap[s.code] = { ...EMPTY_MARKS };
+    }
   });
   dashboard.marks.forEach((m) => {
-    marksMap[m.subject_code] = { ...EMPTY_MARKS, ...m };
+    if (isSafeRecordKey(m.subject_code)) {
+      marksMap[m.subject_code] = { ...EMPTY_MARKS, ...m };
+    }
   });
   for (const [code, patch] of Object.entries(pendingMarks)) {
+    if (!isSafeRecordKey(code)) continue;
     if (patch && Object.keys(patch).length > 0) {
       marksMap[code] = { ...EMPTY_MARKS, ...marksMap[code], ...patch };
     }
@@ -97,9 +118,12 @@ export function reconcileDashboardData(
 
   const extraMap: Record<string, number | null> = createEmptyExtraMarksMap();
   dashboard.extraMarks.forEach((r) => {
-    extraMap[r.type] = r.marks;
+    if (isSafeRecordKey(r.type) && isExtraKey(r.type)) {
+      extraMap[r.type] = r.marks;
+    }
   });
   for (const [k, v] of Object.entries(pendingExtra)) {
+    if (!isSafeRecordKey(k) || !isExtraKey(k)) continue;
     extraMap[k] = v ?? null;
   }
 

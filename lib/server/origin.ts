@@ -20,11 +20,25 @@ const STATIC_ALLOWED_ORIGINS = new Set(
     .filter(Boolean)
 );
 
+const HOST_HEADER_RE = /^[a-z0-9.-]+(?::\d{1,5})?$/i;
+
 function isAllowedOrigin(origin: string, req: Request): boolean {
   if (STATIC_ALLOWED_ORIGINS.has(origin)) return true;
 
-  const rawHost = req.headers.get("x-forwarded-host")?.split(",")[0]?.trim() || req.headers.get("host")?.trim();
-  if (rawHost) {
+  const trustForwardedHost =
+    Boolean(process.env.VERCEL) || process.env.TRUST_PROXY_HEADERS === "1";
+  const forwardedHost = trustForwardedHost
+    ? req.headers.get("x-forwarded-host")?.split(",")[0]?.trim()
+    : undefined;
+  let reqUrlHost: string | undefined;
+  try {
+    reqUrlHost = new URL(req.url).host;
+  } catch {
+    reqUrlHost = undefined;
+  }
+  const rawHost = forwardedHost || req.headers.get("host")?.trim() || reqUrlHost;
+
+  if (rawHost && HOST_HEADER_RE.test(rawHost)) {
     try {
       const parsed = new URL(origin);
       if (parsed.host === rawHost) {

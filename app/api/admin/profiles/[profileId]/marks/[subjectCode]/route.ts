@@ -1,12 +1,12 @@
 import { NextResponse } from "next/server";
-import { requireAdmin } from "@/lib/server/adminAuth";
+import { requireAdminAsync } from "@/lib/server/adminAuth";
 import { logSecurityEvent } from "@/lib/server/audit";
 import { getClientIpHash } from "@/lib/server/crypto";
 import { saveMarksPatch } from "@/lib/server/marksHelpers";
 import { verifySameOrigin } from "@/lib/server/origin";
 import { isValidSubjectCode } from "@/lib/server/subjectsCache";
 import { getSupabaseAdmin } from "@/lib/server/supabaseAdmin";
-import { adminMarksPatchSchema, uuidSchema } from "@/lib/server/validation";
+import { adminMarksPatchSchema, readJsonBody, uuidSchema } from "@/lib/server/validation";
 
 export const dynamic = "force-dynamic";
 
@@ -18,7 +18,7 @@ export async function PUT(
     if (!verifySameOrigin(req)) {
       return NextResponse.json({ error: "Forbidden origin" }, { status: 403 });
     }
-    const admin = requireAdmin(req);
+    const admin = await requireAdminAsync(req);
     if (!admin) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
@@ -32,12 +32,11 @@ export async function PUT(
       return NextResponse.json({ error: "Invalid subject code" }, { status: 400 });
     }
 
-    let rawBody: unknown;
-    try {
-      rawBody = await req.json();
-    } catch {
-      return NextResponse.json({ error: "Invalid JSON" }, { status: 400 });
+    const bodyResult = await readJsonBody(req);
+    if (!bodyResult.ok) {
+      return NextResponse.json({ error: bodyResult.error }, { status: bodyResult.status });
     }
+    const rawBody = bodyResult.data;
 
     const parsed = adminMarksPatchSchema.safeParse(rawBody);
     if (!parsed.success) {

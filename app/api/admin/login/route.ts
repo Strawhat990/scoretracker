@@ -5,7 +5,7 @@ import { getClientIpHash } from "@/lib/server/crypto";
 import { getAdminEnv } from "@/lib/server/env";
 import { verifySameOrigin } from "@/lib/server/origin";
 import { checkRateLimit } from "@/lib/server/rateLimit";
-import { adminLoginSchema } from "@/lib/server/validation";
+import { adminLoginSchema, readJsonBody } from "@/lib/server/validation";
 
 export const dynamic = "force-dynamic";
 
@@ -43,18 +43,20 @@ export async function POST(req: Request) {
       );
     }
 
-    let rawBody: unknown;
-    try {
-      rawBody = await req.json();
-    } catch {
-      return NextResponse.json({ error: "Invalid JSON" }, { status: 400 });
+    const bodyResult = await readJsonBody(req, { maxBytes: 8192 });
+    if (!bodyResult.ok) {
+      return NextResponse.json(
+        { error: bodyResult.error },
+        { status: bodyResult.status, headers: { "Cache-Control": "no-store" } }
+      );
     }
+    const rawBody = bodyResult.data;
 
     const parsed = adminLoginSchema.safeParse(rawBody);
     if (!parsed.success) {
       return NextResponse.json(
         { error: "Username and password are required" },
-        { status: 400 }
+        { status: 400, headers: { "Cache-Control": "no-store" } }
       );
     }
 

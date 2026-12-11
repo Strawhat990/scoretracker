@@ -1,10 +1,10 @@
 import { NextResponse } from "next/server";
-import { requireAdmin } from "@/lib/server/adminAuth";
+import { requireAdminAsync } from "@/lib/server/adminAuth";
 import { logSecurityEvent } from "@/lib/server/audit";
 import { getClientIpHash, hashSecretScrypt } from "@/lib/server/crypto";
 import { verifySameOrigin } from "@/lib/server/origin";
 import { getSupabaseAdmin } from "@/lib/server/supabaseAdmin";
-import { adminProfilePatchSchema, uuidSchema } from "@/lib/server/validation";
+import { adminProfilePatchSchema, readJsonBody, uuidSchema } from "@/lib/server/validation";
 
 export const dynamic = "force-dynamic";
 
@@ -16,7 +16,7 @@ export async function PATCH(
     if (!verifySameOrigin(req)) {
       return NextResponse.json({ error: "Forbidden origin" }, { status: 403 });
     }
-    const admin = requireAdmin(req);
+    const admin = await requireAdminAsync(req);
     if (!admin) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
@@ -26,12 +26,11 @@ export async function PATCH(
       return NextResponse.json({ error: "Invalid profile ID" }, { status: 400 });
     }
 
-    let rawBody: unknown;
-    try {
-      rawBody = await req.json();
-    } catch {
-      return NextResponse.json({ error: "Invalid JSON" }, { status: 400 });
+    const bodyResult = await readJsonBody(req);
+    if (!bodyResult.ok) {
+      return NextResponse.json({ error: bodyResult.error }, { status: bodyResult.status });
     }
+    const rawBody = bodyResult.data;
 
     const parsed = adminProfilePatchSchema.safeParse(rawBody);
     if (!parsed.success) {
@@ -109,7 +108,7 @@ export async function DELETE(
     if (!verifySameOrigin(req)) {
       return NextResponse.json({ error: "Forbidden origin" }, { status: 403 });
     }
-    const admin = requireAdmin(req);
+    const admin = await requireAdminAsync(req);
     if (!admin) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }

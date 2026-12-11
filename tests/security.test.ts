@@ -1616,3 +1616,159 @@ describe("hardening and admin security invariants", () => {
     }
   });
 });
+
+describe("20-point security hardening invariants", () => {
+  beforeEach(() => {
+    vi.resetModules();
+    process.env.NEXT_PUBLIC_SUPABASE_URL = "https://example.supabase.co";
+    process.env.SUPABASE_SERVICE_ROLE_KEY = "test-service-role-key";
+    process.env.SESSION_SIGNING_SECRET = TEST_SECRET;
+  });
+
+  it("canonicalizes Unicode identifiers and strips zero-width/bidi spoofing (#20)", async () => {
+    const {
+      canonicalFoldLower,
+      canonicalizeIdentifier,
+      normalizeDisplayText,
+    } = await import("@/lib/server/normalize");
+
+    // Turkish dotted İ / dotless ı + fullwidth + zero-width + Trojan Source bidi override
+    expect(canonicalizeIdentifier("\u200BＭＢＡ\u202E123\uFEFF")).toBe("MBA123");
+    expect(canonicalFoldLower("İ\u0131\u212A")).toBe("iik");
+    expect(normalizeDisplayText("  Alex\u200B   Sam\u202E  ")).toBe("Alex Sam");
+
+    const { normalizeRecoveryKey } = await import("@/lib/server/crypto");
+    expect(normalizeRecoveryKey("ｍｂａ-ａａａａ-ｂｂｂｂ-ｃｃｃｃ-ｄｄｄｄ")).toBe(
+      "MBA-AAAA-BBBB-CCCC-DDDD"
+    );
+  });
+
+  it("rejects oversized bodies (#2) and prototype-pollution JSON keys (#16)", async () => {
+    const { readJsonBody, recoverSchema } = await import("@/lib/server/validation");
+
+    const hugeReq = new Request("http://localhost/api/profile", {
+      method: "PATCH",
+      body: JSON.stringify({ name: "a".repeat(20_000) }),
+    });
+    const hugeRes = await readJsonBody(hugeReq, { maxBytes: 16_384 });
+    expect(hugeRes.ok).toBe(false);
+    if (!hugeRes.ok) expect(hugeRes.status).toBe(413);
+
+    const protoReq = new Request("http://localhost/api/marks/MBA231", {
+      method: "PUT",
+      body: '{"cia1": 10, "__proto__": {"polluted": true}}',
+    });
+    const protoRes = await readJsonBody(protoReq);
+    expect(protoRes.ok).toBe(false);
+    if (!protoRes.ok) expect(protoRes.status).toBe(400);
+
+    // Pre-transform max bounds block huge strings before regex stripping (#2, #7)
+    expect(
+      recoverSchema.safeParse({ mode: "key", recoveryKey: "A".repeat(500) }).success
+    ).toBe(false);
+  });
+
+  it("ignores __proto__/constructor/prototype keys in client storage reconciliation (#16)", async () => {
+    const { reconcileDashboardData, safeJsonParse } = await import("@/lib/device");
+    const parsed = safeJsonParse<Record<string, unknown>>(
+      '{"MBA131":{"cia1":12},"__proto__":{"cia1":15},"constructor":{"cia1":15}}'
+    );
+    expect(parsed).not.toBeNull();
+    expect(Object.prototype.hasOwnProperty.call(parsed, "__proto__")).toBe(false);
+
+    const reconciled = reconcileDashboardData(
+      { subjects: [], marks: [], extraMarks: [] },
+      { __proto__: { cia1: 15 } as any, MBA131: { cia1: 12 } },
+      { __proto__: 99 as any, mentoring: 40 }
+    );
+    expect(({} as any).cia1).toBeUndefined();
+    expect(reconciled.marksMap.MBA131?.cia1).toBe(12);
+    expect(reconciled.extraMap.mentoring).toBe(40);
+  });
+
+  it("validates IP headers, ignores untrusted x-forwarded-for/host, and enforces strict token format (#8, #10, #11)", async () => {
+    const { getClientIpHash, signSessionToken, verifySessionToken } = await import(
+      "@/lib/server/crypto"
+    );
+
+    // Non-IP spoofed header is ignored and isolated by User-Agent fallback
+    const spoofed = new Request("https://scoretracker-lyart.vercel.app/api/recover", {
+      headers: {
+        "x-forwarded-for": "not-an-ip-random-bypass",
+        "user-agent": "AgentA",
+      },
+    });
+    const spoofedOtherUa = new Request("https://scoretracker-lyart.vercel.app/api/recover", {
+      headers: {
+        "x-forwarded-for": "not-an-ip-other",
+        "user-agent": "AgentB",
+      },
+    });
+    expect(getClientIpHash(spoofed, TEST_SECRET)).not.toBe(
+      getClientIpHash(spoofedOtherUa, TEST_SECRET)
+    );
+
+    // Extra dots or oversized tokens are rejected
+    const valid = signSessionToken("550e8400-e29b-41d4-a716-446655440000", TEST_SECRET);
+    expect(verifySessionToken(`${valid}.extra`, TEST_SECRET)).toBeNull();
+    expect(verifySessionToken("a".repeat(600), TEST_SECRET)).toBeNull();
+  });
+
+  it("revokes logged-out admin session tokens server-side (#6)", async () => {
+    const adminEnv = {
+      adminUsername: "philip_admin",
+      adminPasswordHash:
+        "scrypt:2048$8$1:00000000000000000000000000000000:0000000000000000000000000000000000000000000000000000000000000000",
+      sessionSecret: TEST_SECRET,
+    };
+
+    const {
+      signAdminSessionToken,
+      verifyAdminSessionToken,
+      requireAdminAsync,
+      revokeAdminToken,
+    } = await import("@/lib/server/adminAuth");
+
+    const token = signAdminSessionToken("philip_admin", adminEnv);
+    const payload = verifyAdminSessionToken(token, adminEnv);
+    expect(payload?.jti).toBeTruthy();
+
+    const req = new Request("https://scoretracker-lyart.vercel.app/api/admin/overview", {
+      headers: { cookie: `mba_admin_session=${encodeURIComponent(token)}` },
+    });
+    expect((await requireAdminAsync(req, adminEnv))?.username).toBe("philip_admin");
+
+    await revokeAdminToken(payload!.jti, payload!.exp);
+    expect(await requireAdminAsync(req, adminEnv)).toBeNull();
+  });
+
+  it("maintains static architectural guardrails against N/A attack classes (#3-#5, #12, #15, #17-#19)", async () => {
+    const fs = await import("fs");
+    const path = await import("path");
+    const root = process.cwd();
+    const pkg = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8"));
+    const deps = Object.keys({ ...pkg.dependencies, ...pkg.devDependencies });
+
+    for (const forbidden of [
+      "jsonwebtoken",
+      "jose",
+      "graphql",
+      "xml2js",
+      "fast-xml-parser",
+      "passport-saml",
+      "samlify",
+      "ws",
+      "socket.io",
+    ]) {
+      expect(deps).not.toContain(forbidden);
+    }
+
+    const migrationFiles = fs
+      .readdirSync(path.join(root, "supabase", "migrations"))
+      .filter((f) => f.endsWith(".sql"));
+    for (const file of migrationFiles) {
+      const sql = fs.readFileSync(path.join(root, "supabase", "migrations", file), "utf8");
+      expect(sql).not.toMatch(/create\s+(or\s+replace\s+)?view\s+/i);
+    }
+  });
+});

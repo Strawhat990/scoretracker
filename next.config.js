@@ -38,6 +38,7 @@ const nextConfig = {
         source: "/api/:path*",
         headers: [
           { key: "Cache-Control", value: "private, no-store, no-cache, must-revalidate" },
+          { key: "Vary", value: "Cookie, Origin" },
           { key: "X-Robots-Tag", value: "noindex, nofollow" },
           { key: "Cross-Origin-Resource-Policy", value: "same-origin" },
         ],
@@ -46,6 +47,7 @@ const nextConfig = {
         source: "/admin",
         headers: [
           { key: "Cache-Control", value: "private, no-store, no-cache, must-revalidate" },
+          { key: "Vary", value: "Cookie" },
           { key: "X-Robots-Tag", value: "noindex, nofollow" },
           { key: "Cross-Origin-Resource-Policy", value: "same-origin" },
         ],
@@ -54,6 +56,7 @@ const nextConfig = {
         source: "/admin/:path*",
         headers: [
           { key: "Cache-Control", value: "private, no-store, no-cache, must-revalidate" },
+          { key: "Vary", value: "Cookie" },
           { key: "X-Robots-Tag", value: "noindex, nofollow" },
           { key: "Cross-Origin-Resource-Policy", value: "same-origin" },
         ],
@@ -61,6 +64,7 @@ const nextConfig = {
       {
         source: "/recover",
         headers: [
+          { key: "Cache-Control", value: "private, no-store, no-cache, must-revalidate" },
           { key: "X-Robots-Tag", value: "noindex, nofollow" },
           { key: "Cross-Origin-Resource-Policy", value: "same-origin" },
         ],

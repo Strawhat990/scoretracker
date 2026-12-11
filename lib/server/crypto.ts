@@ -1,6 +1,8 @@
 import "server-only";
 import crypto from "crypto";
+import net from "net";
 import { getServerEnv } from "./env";
+import { canonicalizeIdentifier } from "./normalize";
 
 const RECOVERY_ALPHABET = "23456789ABCDEFGHJKMNPQRSTUVWXYZ"; // 31 chars
 const ALPHABET_LIMIT = 256 - (256 % RECOVERY_ALPHABET.length); // 248 — unbiased cutoff
@@ -82,7 +84,7 @@ export function generateRecoveryKey(): string {
 }
 
 export function normalizeRecoveryKey(raw: string): string {
-  return raw.trim().toUpperCase();
+  return canonicalizeIdentifier(raw).toUpperCase();
 }
 
 export function hashSecretScrypt(value: string): string {
@@ -197,13 +199,14 @@ export function signSessionToken(
   return `${encoded}.${sig}`;
 }
 
+const SHA256_HEX_RE = /^[0-9a-f]{64}$/i;
+
 export function verifySessionToken(token: string | undefined, secret?: string): SessionPayload | null {
-  if (!token) return null;
-  const dotIdx = token.indexOf(".");
-  if (dotIdx <= 0) return null;
-  const encoded = token.slice(0, dotIdx);
-  const sig = token.slice(dotIdx + 1);
-  if (!encoded || !sig) return null;
+  if (!token || token.length > 512) return null;
+  const parts = token.split(".");
+  if (parts.length !== 2) return null;
+  const [encoded, sig] = parts;
+  if (!encoded || !sig || !SHA256_HEX_RE.test(sig)) return null;
 
   const expectedSig = hmacDigest(encoded, "session", secret);
   if (!timingSafeEqualHexAgainstBuf(sig, expectedSig)) return null;
@@ -225,10 +228,40 @@ export function verifySessionToken(token: string | undefined, secret?: string): 
   }
 }
 
+function parseValidatedIp(raw: string | undefined | null): string | null {
+  if (!raw) return null;
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.length > 64) return null;
+  return net.isIP(trimmed) !== 0 ? trimmed : null;
+}
+
 export function getClientIpHash(req: Request, secret?: string): string {
-  const vercelIp = req.headers.get("x-vercel-forwarded-for")?.split(",")[0]?.trim();
-  const realIp = req.headers.get("x-real-ip")?.trim();
-  const forwarded = req.headers.get("x-forwarded-for")?.split(",")[0]?.trim();
-  const rawIp = vercelIp || realIp || forwarded || "unknown";
-  return hmacHex(rawIp, "ip", secret);
+  const vercelRaw = req.headers.get("x-vercel-forwarded-for");
+  const vercelIp = vercelRaw
+    ? parseValidatedIp(vercelRaw.split(",")[0])
+    : null;
+
+  let resolvedIp = vercelIp;
+
+  const trustProxy = Boolean(process.env.VERCEL) || process.env.TRUST_PROXY_HEADERS === "1";
+  if (!resolvedIp && trustProxy) {
+    resolvedIp = parseValidatedIp(req.headers.get("x-real-ip"));
+    if (!resolvedIp) {
+      const forwarded = req.headers.get("x-forwarded-for");
+      if (forwarded) {
+        const parts = forwarded.split(",");
+        for (let i = parts.length - 1; i >= 0; i--) {
+          const candidate = parseValidatedIp(parts[i]);
+          if (candidate) {
+            resolvedIp = candidate;
+            break;
+          }
+        }
+      }
+    }
+  }
+
+  const bucketKey =
+    resolvedIp ?? `no-ip:${req.headers.get("user-agent")?.slice(0, 128) ?? "local"}`;
+  return hmacHex(bucketKey, "ip", secret);
 }
