@@ -1,4 +1,5 @@
 import "server-only";
+import { createClient } from "@supabase/supabase-js";
 import { Subject } from "@/types";
 import { getSupabaseAdmin } from "./supabaseAdmin";
 
@@ -45,6 +46,44 @@ export async function getCachedSubjects(): Promise<{
   cachedCodes = new Set(rows.map((r) => r.code));
   cachedCodesAt = cachedSubjectsAt;
   return { data: rows, error: null };
+}
+
+/**
+ * Fetches static curriculum subjects for ISR Server Components without
+ * `cache: "no-store"`, preserving static/ISR edge caching on `/`.
+ */
+export async function getStaticSubjects(): Promise<Subject[]> {
+  const now = Date.now();
+  if (cachedSubjects && now - cachedSubjectsAt < CACHE_TTL_MS) {
+    return cachedSubjects;
+  }
+
+  const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
+  const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
+  if (!supabaseUrl || !serviceRoleKey) {
+    return [];
+  }
+
+  try {
+    const client = createClient(supabaseUrl, serviceRoleKey, {
+      auth: { persistSession: false, autoRefreshToken: false },
+      global: {
+        fetch: (input, init) =>
+          fetch(input, { ...init, next: { revalidate: 3600 } } as RequestInit),
+      },
+    });
+    const { data, error } = await client
+      .from("subjects")
+      .select("code, short_name, full_name, sort_order, trimester")
+      .order("sort_order");
+
+    if (error || !Array.isArray(data)) {
+      return [];
+    }
+    return data as Subject[];
+  } catch {
+    return [];
+  }
 }
 
 /**

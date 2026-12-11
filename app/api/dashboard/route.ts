@@ -4,6 +4,7 @@ import {
   authenticateDevice,
   shouldRefreshLastSeen,
 } from "@/lib/server/auth";
+import { getRequestId, logEvent } from "@/lib/server/logger";
 import { checkMemoryRateLimit } from "@/lib/server/rateLimit";
 import { getCachedSubjects } from "@/lib/server/subjectsCache";
 import { getSupabaseAdmin } from "@/lib/server/supabaseAdmin";
@@ -13,6 +14,8 @@ export const fetchCache = "force-no-store";
 export const revalidate = 0;
 
 export async function GET(req: Request) {
+  const startedAt = Date.now();
+  const requestId = getRequestId(req);
   try {
     const auth = await authenticateDevice(req);
     if (!auth) {
@@ -64,7 +67,10 @@ export async function GET(req: Request) {
     ]);
 
     if (subjErr || marksErr || profErr || extraErr) {
-      console.error("Dashboard load error:", {
+      logEvent("error", "dashboard_load_failed", {
+        requestId,
+        route: "/api/dashboard",
+        durationMs: Date.now() - startedAt,
         subjErr: subjErr?.message,
         marksErr: marksErr?.message,
         profErr: profErr?.message,
@@ -100,7 +106,12 @@ export async function GET(req: Request) {
 
     return res;
   } catch (err) {
-    console.error("GET /api/dashboard error:", err);
+    logEvent("error", "dashboard_error", {
+      requestId,
+      route: "/api/dashboard",
+      durationMs: Date.now() - startedAt,
+      err,
+    });
     return NextResponse.json({ error: "Internal server error" }, { status: 500 });
   }
 }

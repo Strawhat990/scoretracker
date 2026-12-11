@@ -2,16 +2,22 @@ import { NextResponse } from "next/server";
 import { authenticateDevice } from "@/lib/server/auth";
 import { logSecurityEvent } from "@/lib/server/audit";
 import { getClientIpHash, hashSecretScrypt } from "@/lib/server/crypto";
+import { getRequestId, logEvent } from "@/lib/server/logger";
 import { canonicalFoldLower, escapeLikeExact } from "@/lib/server/normalize";
-import { verifySameOrigin } from "@/lib/server/origin";
+import { verifyJsonContentType, verifySameOrigin } from "@/lib/server/origin";
 import { checkMemoryRateLimit, checkRateLimit } from "@/lib/server/rateLimit";
 import { getSupabaseAdmin } from "@/lib/server/supabaseAdmin";
 import { profileUpdateSchema, readJsonBody } from "@/lib/server/validation";
 
 export async function PATCH(req: Request) {
+  const requestId = getRequestId(req);
   try {
     if (!verifySameOrigin(req)) {
+      logEvent("warn", "csrf_origin_rejected", { requestId, route: "/api/profile" });
       return NextResponse.json({ error: "Forbidden origin" }, { status: 403 });
+    }
+    if (!verifyJsonContentType(req)) {
+      return NextResponse.json({ error: "Unsupported content type" }, { status: 415 });
     }
     const auth = await authenticateDevice(req);
     if (!auth) {
@@ -109,7 +115,11 @@ export async function PATCH(req: Request) {
       .eq("id", auth.profileId);
 
     if (error) {
-      console.error("Profile update error:", error.message);
+      logEvent("error", "profile_update_failed", {
+        requestId,
+        route: "/api/profile",
+        error: error.message,
+      });
       return NextResponse.json({ error: "Failed to save profile" }, { status: 500 });
     }
 
@@ -127,7 +137,11 @@ export async function PATCH(req: Request) {
       hasRecoveryPin: recoveryPin !== undefined ? true : undefined,
     });
   } catch (err) {
-    console.error("PATCH /api/profile error:", err);
+    logEvent("error", "profile_patch_error", {
+      requestId,
+      route: "/api/profile",
+      err,
+    });
     return NextResponse.json({ error: "Internal server error" }, { status: 500 });
   }
 }

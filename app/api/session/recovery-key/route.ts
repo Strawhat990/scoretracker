@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { authenticateDevice } from "@/lib/server/auth";
 import { logSecurityEvent } from "@/lib/server/audit";
+import { getRequestId, logEvent } from "@/lib/server/logger";
 import { verifySameOrigin } from "@/lib/server/origin";
 import {
   generateRecoveryKey,
@@ -12,8 +13,10 @@ import { checkRateLimit } from "@/lib/server/rateLimit";
 import { getSupabaseAdmin } from "@/lib/server/supabaseAdmin";
 
 export async function POST(req: Request) {
+  const requestId = getRequestId(req);
   try {
     if (!verifySameOrigin(req)) {
+      logEvent("warn", "csrf_origin_rejected", { requestId, route: "/api/session/recovery-key" });
       return NextResponse.json({ error: "Forbidden origin" }, { status: 403 });
     }
     const auth = await authenticateDevice(req);
@@ -55,7 +58,11 @@ export async function POST(req: Request) {
 
     return NextResponse.json({ recoveryKey });
   } catch (err) {
-    console.error("POST /api/session/recovery-key error:", err);
+    logEvent("error", "recovery_key_error", {
+      requestId,
+      route: "/api/session/recovery-key",
+      err,
+    });
     return NextResponse.json({ error: "Internal server error" }, { status: 500 });
   }
 }

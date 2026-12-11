@@ -81,3 +81,34 @@ export function verifySameOrigin(req: Request): boolean {
 
   return true;
 }
+
+/**
+ * Enforces explicit same-origin or allowed Origin/Referer headers on sensitive
+ * admin mutations in production (blocks stripped-header cross-site submissions).
+ */
+export function verifySameOriginStrict(req: Request): boolean {
+  if (!verifySameOrigin(req)) return false;
+  if (process.env.NODE_ENV !== "production") return true;
+
+  const secFetchSite = req.headers.get("sec-fetch-site")?.toLowerCase();
+  if (secFetchSite === "same-origin") return true;
+
+  const origin = req.headers.get("origin")?.trim();
+  const referer = req.headers.get("referer")?.trim();
+  return Boolean(origin || referer);
+}
+
+const DISALLOWED_FORM_MIME_RE =
+  /^(application\/x-www-form-urlencoded|multipart\/form-data|text\/plain)(?:;|$)/i;
+
+/**
+ * Blocks simple-request HTML form MIME types on JSON mutation endpoints so
+ * browsers cannot submit cross-site forms even without preflight.
+ */
+export function verifyJsonContentType(req: Request): boolean {
+  const rawType = req.headers.get("content-type")?.trim();
+  if (!rawType) return true;
+  if (DISALLOWED_FORM_MIME_RE.test(rawType)) return false;
+  const baseType = rawType.split(";")[0]?.trim().toLowerCase() ?? "";
+  return baseType === "application/json" || baseType.endsWith("+json");
+}

@@ -26,12 +26,15 @@ export interface AdminEnv {
   adminUsername: string;
   adminPasswordHash: string;
   sessionSecret: string;
+  adminTotpSecret?: string;
 }
 
 export function getAdminEnv(): AdminEnv | null {
   const adminUsername = process.env.ADMIN_USERNAME?.trim();
   const adminPasswordHash = process.env.ADMIN_PASSWORD_HASH?.trim();
   const sessionSecret = process.env.SESSION_SIGNING_SECRET;
+  const adminTotpSecret = process.env.ADMIN_TOTP_SECRET?.trim() || undefined;
+  const requireTotp = process.env.REQUIRE_ADMIN_TOTP === "1";
 
   if (
     !adminUsername ||
@@ -43,9 +46,14 @@ export function getAdminEnv(): AdminEnv | null {
     return null;
   }
 
+  if (requireTotp && !adminTotpSecret) {
+    return null;
+  }
+
   return {
     adminUsername,
     adminPasswordHash,
     sessionSecret,
+    adminTotpSecret,
   };
 }

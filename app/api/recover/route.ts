@@ -2,7 +2,8 @@ import { NextResponse } from "next/server";
 import crypto from "crypto";
 import { attachSessionCookie, authenticateDevice } from "@/lib/server/auth";
 import { logSecurityEvent } from "@/lib/server/audit";
-import { verifySameOrigin } from "@/lib/server/origin";
+import { getRequestId, logEvent } from "@/lib/server/logger";
+import { verifyJsonContentType, verifySameOrigin } from "@/lib/server/origin";
 import {
   DUMMY_SCRYPT_HASH,
   generateDeviceSecret,
@@ -18,9 +19,14 @@ import { getSupabaseAdmin } from "@/lib/server/supabaseAdmin";
 import { readJsonBody, recoverSchema } from "@/lib/server/validation";
 
 export async function POST(req: Request) {
+  const requestId = getRequestId(req);
   try {
     if (!verifySameOrigin(req)) {
+      logEvent("warn", "csrf_origin_rejected", { requestId, route: "/api/recover" });
       return NextResponse.json({ error: "Forbidden origin" }, { status: 403 });
+    }
+    if (!verifyJsonContentType(req)) {
+      return NextResponse.json({ error: "Unsupported content type" }, { status: 415 });
     }
     const ipHash = getClientIpHash(req);
     const [rl, globalRl] = await Promise.all([
@@ -207,7 +213,11 @@ export async function POST(req: Request) {
     attachSessionCookie(res, targetDeviceId, secretHash);
     return res;
   } catch (err) {
-    console.error("POST /api/recover error:", err);
+    logEvent("error", "recover_error", {
+      requestId,
+      route: "/api/recover",
+      err,
+    });
     return NextResponse.json({ error: "Internal server error" }, { status: 500 });
   }
 }

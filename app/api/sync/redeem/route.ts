@@ -7,15 +7,21 @@ import {
   hmacHex,
   sha256Hex,
 } from "@/lib/server/crypto";
-import { verifySameOrigin } from "@/lib/server/origin";
+import { getRequestId, logEvent } from "@/lib/server/logger";
+import { verifyJsonContentType, verifySameOrigin } from "@/lib/server/origin";
 import { checkRateLimit } from "@/lib/server/rateLimit";
 import { getSupabaseAdmin } from "@/lib/server/supabaseAdmin";
 import { readJsonBody, syncRedeemSchema } from "@/lib/server/validation";
 
 export async function POST(req: Request) {
+  const requestId = getRequestId(req);
   try {
     if (!verifySameOrigin(req)) {
+      logEvent("warn", "csrf_origin_rejected", { requestId, route: "/api/sync/redeem" });
       return NextResponse.json({ error: "Forbidden origin" }, { status: 403 });
+    }
+    if (!verifyJsonContentType(req)) {
+      return NextResponse.json({ error: "Unsupported content type" }, { status: 415 });
     }
     const auth = await authenticateDevice(req);
     if (!auth) {
@@ -122,7 +128,11 @@ export async function POST(req: Request) {
     attachSessionCookie(res, auth.deviceId, secretHash);
     return res;
   } catch (err) {
-    console.error("POST /api/sync/redeem error:", err);
+    logEvent("error", "sync_redeem_error", {
+      requestId,
+      route: "/api/sync/redeem",
+      err,
+    });
     return NextResponse.json({ error: "Internal server error" }, { status: 500 });
   }
 }

@@ -181,6 +181,12 @@ export const adminLoginSchema = z
       .transform(canonicalizeIdentifier)
       .pipe(z.string().min(1).max(64)),
     password: z.string().min(1).max(256),
+    totp: z
+      .string()
+      .max(16)
+      .transform((v) => v.trim())
+      .refine((v) => v === "" || /^\d{6}$/.test(v), "Authenticator code must be 6 digits")
+      .optional(),
   })
   .strict();
 
@@ -206,5 +212,20 @@ export const adminExtraMarkPatchSchema = extraMarkPatchSchema;
 export const adminDevicePatchSchema = z
   .object({
     revoked: z.boolean(),
+  })
+  .strict();
+
+export const webVitalSchema = z
+  .object({
+    name: z.enum(["LCP", "INP", "CLS", "FCP", "TTFB", "FID"]),
+    value: z.number().finite().min(0).max(600_000),
+    rating: z.enum(["good", "needs-improvement", "poor"]).optional(),
+    id: z.string().max(128).optional(),
+    path: z
+      .string()
+      .max(128)
+      .regex(/^\/[a-zA-Z0-9/_-]{0,120}$/)
+      .optional(),
+    navigationType: z.string().max(40).optional(),
   })
   .strict();

@@ -6,12 +6,15 @@ import {
 } from "@/lib/server/adminAuth";
 import { logSecurityEvent } from "@/lib/server/audit";
 import { getClientIpHash } from "@/lib/server/crypto";
-import { verifySameOrigin } from "@/lib/server/origin";
+import { getRequestId, logEvent } from "@/lib/server/logger";
+import { verifySameOriginStrict } from "@/lib/server/origin";
 
 export const dynamic = "force-dynamic";
 
 export async function POST(req: Request) {
-  if (!verifySameOrigin(req)) {
+  const requestId = getRequestId(req);
+  if (!verifySameOriginStrict(req)) {
+    logEvent("warn", "csrf_origin_rejected", { requestId, route: "/api/admin/logout" });
     return NextResponse.json({ error: "Forbidden origin" }, { status: 403 });
   }
 

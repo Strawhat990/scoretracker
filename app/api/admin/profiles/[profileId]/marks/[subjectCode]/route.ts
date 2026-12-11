@@ -3,7 +3,8 @@ import { requireAdminAsync } from "@/lib/server/adminAuth";
 import { logSecurityEvent } from "@/lib/server/audit";
 import { getClientIpHash } from "@/lib/server/crypto";
 import { saveMarksPatch } from "@/lib/server/marksHelpers";
-import { verifySameOrigin } from "@/lib/server/origin";
+import { getRequestId, logEvent } from "@/lib/server/logger";
+import { verifyJsonContentType, verifySameOriginStrict } from "@/lib/server/origin";
 import { isValidSubjectCode } from "@/lib/server/subjectsCache";
 import { getSupabaseAdmin } from "@/lib/server/supabaseAdmin";
 import { adminMarksPatchSchema, readJsonBody, uuidSchema } from "@/lib/server/validation";
@@ -14,9 +15,14 @@ export async function PUT(
   req: Request,
   context: { params: { profileId: string; subjectCode: string } }
 ) {
+  const requestId = getRequestId(req);
   try {
-    if (!verifySameOrigin(req)) {
+    if (!verifySameOriginStrict(req)) {
+      logEvent("warn", "csrf_origin_rejected", { requestId, route: "/api/admin/profiles/[profileId]/marks/[subjectCode]" });
       return NextResponse.json({ error: "Forbidden origin" }, { status: 403 });
+    }
+    if (!verifyJsonContentType(req)) {
+      return NextResponse.json({ error: "Unsupported content type" }, { status: 415 });
     }
     const admin = await requireAdminAsync(req);
     if (!admin) {
@@ -110,7 +116,11 @@ export async function PUT(
       { headers: { "Cache-Control": "no-store" } }
     );
   } catch (err) {
-    console.error("PUT /api/admin/profiles/[profileId]/marks/[subjectCode] error:", err);
+    logEvent("error", "admin_marks_put_error", {
+      requestId,
+      route: "/api/admin/profiles/[profileId]/marks/[subjectCode]",
+      err,
+    });
     return NextResponse.json({ error: "Internal server error" }, { status: 500 });
   }
 }

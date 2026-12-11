@@ -2,7 +2,8 @@ import { NextResponse } from "next/server";
 import { requireAdminAsync } from "@/lib/server/adminAuth";
 import { logSecurityEvent } from "@/lib/server/audit";
 import { getClientIpHash } from "@/lib/server/crypto";
-import { verifySameOrigin } from "@/lib/server/origin";
+import { getRequestId, logEvent } from "@/lib/server/logger";
+import { verifyJsonContentType, verifySameOriginStrict } from "@/lib/server/origin";
 import { getSupabaseAdmin } from "@/lib/server/supabaseAdmin";
 import { adminDevicePatchSchema, readJsonBody, uuidSchema } from "@/lib/server/validation";
 
@@ -12,9 +13,14 @@ export async function PATCH(
   req: Request,
   context: { params: { deviceId: string } }
 ) {
+  const requestId = getRequestId(req);
   try {
-    if (!verifySameOrigin(req)) {
+    if (!verifySameOriginStrict(req)) {
+      logEvent("warn", "csrf_origin_rejected", { requestId, route: "/api/admin/devices/[deviceId]" });
       return NextResponse.json({ error: "Forbidden origin" }, { status: 403 });
+    }
+    if (!verifyJsonContentType(req)) {
+      return NextResponse.json({ error: "Unsupported content type" }, { status: 415 });
     }
     const admin = await requireAdminAsync(req);
     if (!admin) {
@@ -76,7 +82,11 @@ export async function PATCH(
       { headers: { "Cache-Control": "no-store" } }
     );
   } catch (err) {
-    console.error("PATCH /api/admin/devices/[deviceId] error:", err);
+    logEvent("error", "admin_device_patch_error", {
+      requestId,
+      route: "/api/admin/devices/[deviceId]",
+      err,
+    });
     return NextResponse.json({ error: "Internal server error" }, { status: 500 });
   }
 }

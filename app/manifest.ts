@@ -1,0 +1,22 @@
+import type { MetadataRoute } from "next";
+
+export default function manifest(): MetadataRoute.Manifest {
+  return {
+    name: "MBA Grade Tracker",
+    short_name: "Grade Tracker",
+    description:
+      "Track your MBA marks across CIAs, class participation, and end semester exams with live grade calculation and subject-wise analytics.",
+    start_url: "/",
+    display: "standalone",
+    background_color: "#0a0e1a",
+    theme_color: "#0a0e1a",
+    icons: [
+      {
+        src: "/icon.png",
+        sizes: "512x512",
+        type: "image/png",
+        purpose: "any",
+      },
+    ],
+  };
+}

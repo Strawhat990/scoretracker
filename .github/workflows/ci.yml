@@ -1,0 +1,44 @@
+name: CI & Security Checks
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 24 LTS
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: "npm"
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run unit, grading & security tests
+        run: npm test
+
+      - name: Run TypeScript type check
+        run: npx tsc --noEmit
+
+      - name: Build Next.js production bundle
+        run: npm run build
+
+      - name: Compile Electron desktop shell
+        run: npm run electron:compile
+
+      - name: Production dependency vulnerability scan (SCA)
+        continue-on-error: true
+        run: |
+          npm audit --omit=dev --audit-level=high
+          echo "Note: Next.js 14.2.x image-optimizer advisories are mitigated by images.unoptimized=true until Next 16 upgrade." >> "$GITHUB_STEP_SUMMARY"

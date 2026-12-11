@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { Inter, Source_Serif_4, IBM_Plex_Mono } from "next/font/google";
 import SwRegister from "@/components/SwRegister";
+import WebVitalsReporter from "@/components/WebVitalsReporter";
 import { getSiteUrl } from "@/lib/siteUrl";
 import "./globals.css";
 
@@ -58,6 +59,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
     <html lang="en" className={`${inter.variable} ${serif.variable} ${mono.variable}`}>
       <body>
         <SwRegister />
+        <WebVitalsReporter />
         {children}
       </body>
     </html>

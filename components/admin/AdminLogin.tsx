@@ -8,6 +8,7 @@ export default function AdminLogin() {
   const router = useRouter();
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
+  const [totp, setTotp] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -17,10 +18,17 @@ export default function AdminLogin() {
     setError(null);
     setLoading(true);
     try {
+      const payload: { username: string; password: string; totp?: string } = {
+        username,
+        password,
+      };
+      if (totp.trim()) {
+        payload.totp = totp.trim();
+      }
       const res = await fetchWithTimeout("/api/admin/login", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ username, password }),
+        body: JSON.stringify(payload),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
@@ -95,6 +103,26 @@ export default function AdminLogin() {
                 {showPassword ? "Hide" : "Show"}
               </button>
             </div>
+          </label>
+
+          <label className="block">
+            <span className="mb-1.5 block font-mono text-[11px] uppercase tracking-wider text-white/45">
+              Authenticator Code <span className="text-white/30">(if 2FA enabled)</span>
+            </span>
+            <input
+              type="text"
+              inputMode="numeric"
+              autoComplete="one-time-code"
+              maxLength={6}
+              value={totp}
+              onChange={(e) => {
+                setTotp(e.target.value.replace(/\D/g, "").slice(0, 6));
+                setError(null);
+              }}
+              placeholder="6-digit TOTP"
+              className="glass-input px-4 text-left tracking-widest"
+              style={{ textAlign: "left" }}
+            />
           </label>
 
           {error && (

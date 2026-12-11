@@ -3,16 +3,25 @@ import { attachAdminSessionCookie, verifyAdminCredentials } from "@/lib/server/a
 import { logSecurityEvent } from "@/lib/server/audit";
 import { getClientIpHash } from "@/lib/server/crypto";
 import { getAdminEnv } from "@/lib/server/env";
-import { verifySameOrigin } from "@/lib/server/origin";
+import { getRequestId, logEvent } from "@/lib/server/logger";
+import { verifyJsonContentType, verifySameOriginStrict } from "@/lib/server/origin";
 import { checkRateLimit } from "@/lib/server/rateLimit";
+import { verifyTotpCode } from "@/lib/server/totp";
 import { adminLoginSchema, readJsonBody } from "@/lib/server/validation";
 
 export const dynamic = "force-dynamic";
 
 export async function POST(req: Request) {
+  const startedAt = Date.now();
+  const requestId = getRequestId(req);
+
   try {
-    if (!verifySameOrigin(req)) {
+    if (!verifySameOriginStrict(req)) {
+      logEvent("warn", "csrf_origin_rejected", { requestId, route: "/api/admin/login" });
       return NextResponse.json({ error: "Forbidden origin" }, { status: 403 });
+    }
+    if (!verifyJsonContentType(req)) {
+      return NextResponse.json({ error: "Unsupported content type" }, { status: 415 });
     }
 
     const adminEnv = getAdminEnv();
@@ -31,6 +40,12 @@ export async function POST(req: Request) {
 
     if (!ipRl.allowed || !globalRl.allowed) {
       const retryAfter = Math.max(ipRl.retryAfterSeconds, globalRl.retryAfterSeconds);
+      logEvent("warn", "rate_limit_exceeded", {
+        requestId,
+        route: "/api/admin/login",
+        ipTag: ipHash.slice(0, 12),
+        retryAfter,
+      });
       return NextResponse.json(
         { error: "Too many login attempts. Please wait 15 minutes." },
         {
@@ -38,6 +53,7 @@ export async function POST(req: Request) {
           headers: {
             "Retry-After": String(retryAfter),
             "Cache-Control": "no-store",
+            "x-request-id": requestId,
           },
         }
       );
@@ -60,33 +76,64 @@ export async function POST(req: Request) {
       );
     }
 
-    const ok = verifyAdminCredentials(parsed.data.username, parsed.data.password, adminEnv);
-    if (!ok) {
+    const credentialsOk = verifyAdminCredentials(parsed.data.username, parsed.data.password, adminEnv);
+    const totpOk = adminEnv.adminTotpSecret
+      ? verifyTotpCode(adminEnv.adminTotpSecret, parsed.data.totp ?? "")
+      : true;
+
+    if (!credentialsOk || !totpOk) {
       await logSecurityEvent({
         eventType: "admin_login_failed",
         ipHash,
-        metadata: { usernameLength: parsed.data.username.length },
+        metadata: {
+          usernameLength: parsed.data.username.length,
+          totpRequired: Boolean(adminEnv.adminTotpSecret),
+          totpProvided: Boolean(parsed.data.totp),
+        },
+      });
+      logEvent("warn", "admin_login_failed", {
+        requestId,
+        route: "/api/admin/login",
+        ipTag: ipHash.slice(0, 12),
+        durationMs: Date.now() - startedAt,
       });
       return NextResponse.json(
         { error: "Invalid username or password" },
-        { status: 401, headers: { "Cache-Control": "no-store" } }
+        { status: 401, headers: { "Cache-Control": "no-store", "x-request-id": requestId } }
       );
     }
 
     await logSecurityEvent({
       eventType: "admin_login_succeeded",
       ipHash,
-      metadata: { username: adminEnv.adminUsername },
+      metadata: {
+        username: adminEnv.adminUsername,
+        mfaVerified: Boolean(adminEnv.adminTotpSecret),
+      },
+    });
+    logEvent("info", "admin_login_succeeded", {
+      requestId,
+      route: "/api/admin/login",
+      mfaVerified: Boolean(adminEnv.adminTotpSecret),
+      durationMs: Date.now() - startedAt,
     });
 
     const res = NextResponse.json(
       { ok: true, username: adminEnv.adminUsername },
-      { headers: { "Cache-Control": "no-store" } }
+      { headers: { "Cache-Control": "no-store", "x-request-id": requestId } }
     );
     attachAdminSessionCookie(res, adminEnv.adminUsername);
     return res;
   } catch (err) {
-    console.error("POST /api/admin/login error:", err);
-    return NextResponse.json({ error: "Internal server error" }, { status: 500 });
+    logEvent("error", "admin_login_error", {
+      requestId,
+      route: "/api/admin/login",
+      durationMs: Date.now() - startedAt,
+      err,
+    });
+    return NextResponse.json(
+      { error: "Internal server error" },
+      { status: 500, headers: { "x-request-id": requestId } }
+    );
   }
 }

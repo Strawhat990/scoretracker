@@ -2014,3 +2014,281 @@ describe("20-point security hardening invariants", () => {
     expect(dupRes.status).toBe(409);
   });
 });
+
+describe("observability, TOTP 2FA, and strict CSRF hardening", () => {
+  beforeEach(() => {
+    vi.resetModules();
+  });
+
+  it("generates and verifies RFC 6238 TOTP codes with replay protection", async () => {
+    const {
+      clearTotpReplayCache,
+      encodeBase32,
+      generateTotpCode,
+      verifyTotpCode,
+    } = await import("@/lib/server/totp");
+
+    clearTotpReplayCache();
+    const secret = encodeBase32(Buffer.from("12345678901234567890", "utf8"));
+    const now = 1_700_000_000_000;
+    const code = generateTotpCode(secret, now);
+    expect(code).toMatch(/^\d{6}$/);
+
+    // Valid on current step
+    expect(verifyTotpCode(secret, code!, { nowMs: now })).toBe(true);
+    // Replay in same 30s window is blocked
+    expect(verifyTotpCode(secret, code!, { nowMs: now })).toBe(false);
+    // Next 30s window succeeds
+    const nextCode = generateTotpCode(secret, now + 30_000);
+    expect(verifyTotpCode(secret, nextCode!, { nowMs: now + 30_000 })).toBe(true);
+    // Wrong code and short secrets fail
+    expect(verifyTotpCode(secret, "000000", { nowMs: now + 60_000 })).toBe(false);
+    expect(verifyTotpCode("SHORT", "123456")).toBe(false);
+  });
+
+  it("enforces optional/strict ADMIN_TOTP_SECRET on /api/admin/login without breaking legacy admin login", async () => {
+    const { hashSecretScrypt } = await import("@/lib/server/crypto");
+    const { clearTotpReplayCache, encodeBase32, generateTotpCode } = await import(
+      "@/lib/server/totp"
+    );
+
+    const prevUser = process.env.ADMIN_USERNAME;
+    const prevHash = process.env.ADMIN_PASSWORD_HASH;
+    const prevSecret = process.env.SESSION_SIGNING_SECRET;
+    const prevTotp = process.env.ADMIN_TOTP_SECRET;
+    const prevReqTotp = process.env.REQUIRE_ADMIN_TOTP;
+
+    try {
+      clearTotpReplayCache();
+      const totpSecret = encodeBase32(Buffer.from("abcdefghijklmnopqrst", "utf8"));
+      process.env.ADMIN_USERNAME = "philip_admin";
+      process.env.ADMIN_PASSWORD_HASH = hashSecretScrypt("StrongAdminPass!23");
+      process.env.SESSION_SIGNING_SECRET = TEST_SECRET;
+
+      vi.doMock("@/lib/server/supabaseAdmin", () => ({
+        getSupabaseAdmin: () => ({
+          rpc: vi.fn().mockResolvedValue({
+            data: [{ allowed: true, remaining: 4, retry_after_seconds: 0 }],
+            error: null,
+          }),
+          from: () => ({
+            insert: vi.fn().mockResolvedValue({ error: null }),
+          }),
+        }),
+      }));
+
+      const { POST: loginPost } = await import("@/app/api/admin/login/route");
+
+      // 1. REQUIRE_ADMIN_TOTP=1 without ADMIN_TOTP_SECRET fails closed (503)
+      process.env.REQUIRE_ADMIN_TOTP = "1";
+      delete process.env.ADMIN_TOTP_SECRET;
+      const missingTotpEnvRes = await loginPost(
+        new Request("https://scoretracker-lyart.vercel.app/api/admin/login", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            origin: "https://scoretracker-lyart.vercel.app",
+          },
+          body: JSON.stringify({ username: "philip_admin", password: "StrongAdminPass!23" }),
+        })
+      );
+      expect(missingTotpEnvRes.status).toBe(503);
+
+      // 2. When ADMIN_TOTP_SECRET is configured, missing or wrong TOTP returns generic 401
+      process.env.ADMIN_TOTP_SECRET = totpSecret;
+      const noCodeRes = await loginPost(
+        new Request("https://scoretracker-lyart.vercel.app/api/admin/login", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            origin: "https://scoretracker-lyart.vercel.app",
+          },
+          body: JSON.stringify({ username: "philip_admin", password: "StrongAdminPass!23" }),
+        })
+      );
+      expect(noCodeRes.status).toBe(401);
+
+      // 3. Valid TOTP succeeds (200)
+      const validTotp = generateTotpCode(totpSecret)!;
+      const okRes = await loginPost(
+        new Request("https://scoretracker-lyart.vercel.app/api/admin/login", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            origin: "https://scoretracker-lyart.vercel.app",
+          },
+          body: JSON.stringify({
+            username: "philip_admin",
+            password: "StrongAdminPass!23",
+            totp: validTotp,
+          }),
+        })
+      );
+      expect(okRes.status).toBe(200);
+    } finally {
+      process.env.ADMIN_USERNAME = prevUser;
+      process.env.ADMIN_PASSWORD_HASH = prevHash;
+      process.env.SESSION_SIGNING_SECRET = prevSecret;
+      if (prevTotp === undefined) delete process.env.ADMIN_TOTP_SECRET;
+      else process.env.ADMIN_TOTP_SECRET = prevTotp;
+      if (prevReqTotp === undefined) delete process.env.REQUIRE_ADMIN_TOTP;
+      else process.env.REQUIRE_ADMIN_TOTP = prevReqTotp;
+    }
+  });
+
+  it("blocks form-encoded CSRF content types and validates strict admin origins", async () => {
+    const { verifyJsonContentType, verifySameOriginStrict } = await import(
+      "@/lib/server/origin"
+    );
+
+    expect(
+      verifyJsonContentType(
+        new Request("https://scoretracker-lyart.vercel.app/api/profile", {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+        })
+      )
+    ).toBe(true);
+    expect(
+      verifyJsonContentType(
+        new Request("https://scoretracker-lyart.vercel.app/api/sync/create", {
+          method: "POST",
+        })
+      )
+    ).toBe(true);
+    expect(
+      verifyJsonContentType(
+        new Request("https://scoretracker-lyart.vercel.app/api/profile", {
+          method: "PATCH",
+          headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        })
+      )
+    ).toBe(false);
+    expect(
+      verifyJsonContentType(
+        new Request("https://scoretracker-lyart.vercel.app/api/profile", {
+          method: "PATCH",
+          headers: { "Content-Type": "text/plain;charset=UTF-8" },
+        })
+      )
+    ).toBe(false);
+
+    vi.stubEnv("NODE_ENV", "production");
+    try {
+      expect(
+        verifySameOriginStrict(
+          new Request("https://scoretracker-lyart.vercel.app/api/admin/logout", {
+            method: "POST",
+          })
+        )
+      ).toBe(false);
+      expect(
+        verifySameOriginStrict(
+          new Request("https://scoretracker-lyart.vercel.app/api/admin/logout", {
+            method: "POST",
+            headers: { "sec-fetch-site": "same-origin" },
+          })
+        )
+      ).toBe(true);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("serves /api/health, /api/vitals, /api/csp-report and redacts secrets in structured logs", async () => {
+    const prevUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
+    const prevKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
+    const prevSecret = process.env.SESSION_SIGNING_SECRET;
+
+    try {
+      process.env.NEXT_PUBLIC_SUPABASE_URL = "https://example.supabase.co";
+      process.env.SUPABASE_SERVICE_ROLE_KEY = "service-role-key-placeholder";
+      process.env.SESSION_SIGNING_SECRET = TEST_SECRET;
+
+      let dbHealthy = true;
+      vi.doMock("@/lib/server/supabaseAdmin", () => ({
+        getSupabaseAdmin: () => ({
+          from: () => ({
+            select: () => ({
+              limit: async () =>
+                dbHealthy ? { error: null } : { error: { message: "db connection refused" } },
+            }),
+          }),
+        }),
+      }));
+
+      const { clearMemoryRateLimits } = await import("@/lib/server/rateLimit");
+      clearMemoryRateLimits();
+
+      const { GET: healthGet } = await import("@/app/api/health/route");
+      const okHealth = await healthGet(new Request("https://scoretracker-lyart.vercel.app/api/health"));
+      expect(okHealth.status).toBe(200);
+      expect(okHealth.headers.get("cache-control")).toContain("no-store");
+      expect((await okHealth.json()).ok).toBe(true);
+
+      dbHealthy = false;
+      const badHealth = await healthGet(new Request("https://scoretracker-lyart.vercel.app/api/health"));
+      expect(badHealth.status).toBe(503);
+      const badBody = await badHealth.json();
+      expect(badBody.ok).toBe(false);
+      expect(JSON.stringify(badBody)).not.toContain("connection refused");
+
+      const { POST: vitalsPost } = await import("@/app/api/vitals/route");
+      const goodVital = await vitalsPost(
+        new Request("https://scoretracker-lyart.vercel.app/api/vitals", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            origin: "https://scoretracker-lyart.vercel.app",
+          },
+          body: JSON.stringify({ name: "LCP", value: 842.5, rating: "good", path: "/" }),
+        })
+      );
+      expect(goodVital.status).toBe(204);
+
+      const badVital = await vitalsPost(
+        new Request("https://scoretracker-lyart.vercel.app/api/vitals", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            origin: "https://scoretracker-lyart.vercel.app",
+          },
+          body: JSON.stringify({ name: "UNKNOWN", value: -1 }),
+        })
+      );
+      expect(badVital.status).toBe(400);
+
+      const { POST: cspPost } = await import("@/app/api/csp-report/route");
+      const cspRes = await cspPost(
+        new Request("https://scoretracker-lyart.vercel.app/api/csp-report", {
+          method: "POST",
+          headers: { "Content-Type": "application/csp-report" },
+          body: JSON.stringify({
+            "csp-report": {
+              "blocked-uri": "https://evil.example/script.js?token=secret",
+              "violated-directive": "script-src",
+            },
+          }),
+        })
+      );
+      expect(cspRes.status).toBe(204);
+
+      const { logEvent } = await import("@/lib/server/logger");
+      const infoSpy = vi.spyOn(console, "info").mockImplementation(() => {});
+      logEvent("info", "test_redaction", {
+        password: "secret-password",
+        recoveryKey: "MBA-AAAA-BBBB-CCCC-DDDD",
+        route: "/api/test",
+      });
+      const logged = infoSpy.mock.calls[0]?.[0] as string;
+      expect(logged).toContain("[REDACTED]");
+      expect(logged).not.toContain("secret-password");
+      expect(logged).not.toContain("MBA-AAAA-BBBB-CCCC-DDDD");
+      infoSpy.mockRestore();
+    } finally {
+      process.env.NEXT_PUBLIC_SUPABASE_URL = prevUrl;
+      process.env.SUPABASE_SERVICE_ROLE_KEY = prevKey;
+      process.env.SESSION_SIGNING_SECRET = prevSecret;
+    }
+  });
+});

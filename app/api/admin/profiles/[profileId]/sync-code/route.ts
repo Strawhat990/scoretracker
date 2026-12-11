@@ -3,7 +3,8 @@ import { requireAdminAsync } from "@/lib/server/adminAuth";
 import { logSecurityEvent } from "@/lib/server/audit";
 import { getClientIpHash } from "@/lib/server/crypto";
 import { allocateSyncCode } from "@/lib/server/marksHelpers";
-import { verifySameOrigin } from "@/lib/server/origin";
+import { getRequestId, logEvent } from "@/lib/server/logger";
+import { verifySameOriginStrict } from "@/lib/server/origin";
 import { getSupabaseAdmin } from "@/lib/server/supabaseAdmin";
 import { uuidSchema } from "@/lib/server/validation";
 
@@ -13,8 +14,10 @@ export async function POST(
   req: Request,
   context: { params: { profileId: string } }
 ) {
+  const requestId = getRequestId(req);
   try {
-    if (!verifySameOrigin(req)) {
+    if (!verifySameOriginStrict(req)) {
+      logEvent("warn", "csrf_origin_rejected", { requestId, route: "/api/admin/profiles/[profileId]/sync-code" });
       return NextResponse.json({ error: "Forbidden origin" }, { status: 403 });
     }
     const admin = await requireAdminAsync(req);
@@ -60,7 +63,11 @@ export async function POST(
       { headers: { "Cache-Control": "no-store" } }
     );
   } catch (err) {
-    console.error("POST /api/admin/profiles/[profileId]/sync-code error:", err);
+    logEvent("error", "admin_sync_code_error", {
+      requestId,
+      route: "/api/admin/profiles/[profileId]/sync-code",
+      err,
+    });
     return NextResponse.json({ error: "Internal server error" }, { status: 500 });
   }
 }

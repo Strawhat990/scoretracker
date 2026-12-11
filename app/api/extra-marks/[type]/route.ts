@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { authenticateDevice } from "@/lib/server/auth";
-import { verifySameOrigin } from "@/lib/server/origin";
+import { getRequestId, logEvent } from "@/lib/server/logger";
+import { verifyJsonContentType, verifySameOrigin } from "@/lib/server/origin";
 import { checkMemoryRateLimit } from "@/lib/server/rateLimit";
 import { getSupabaseAdmin } from "@/lib/server/supabaseAdmin";
 import { EXTRA_MAX, extraMarkPatchSchema, isExtraKey, readJsonBody } from "@/lib/server/validation";
@@ -9,9 +10,14 @@ export async function PUT(
   req: Request,
   context: { params: { type: string } }
 ) {
+  const requestId = getRequestId(req);
   try {
     if (!verifySameOrigin(req)) {
+      logEvent("warn", "csrf_origin_rejected", { requestId, route: "/api/extra-marks/[type]" });
       return NextResponse.json({ error: "Forbidden origin" }, { status: 403 });
+    }
+    if (!verifyJsonContentType(req)) {
+      return NextResponse.json({ error: "Unsupported content type" }, { status: 415 });
     }
     const auth = await authenticateDevice(req);
     if (!auth) {
@@ -64,13 +70,21 @@ export async function PUT(
     );
 
     if (error) {
-      console.error("Extra marks upsert error:", error.message);
+      logEvent("error", "extra_marks_upsert_failed", {
+        requestId,
+        route: "/api/extra-marks/[type]",
+        error: error.message,
+      });
       return NextResponse.json({ error: "Failed to save marks" }, { status: 500 });
     }
 
     return NextResponse.json({ ok: true, updatedAt: now });
   } catch (err) {
-    console.error("PUT /api/extra-marks/[type] error:", err);
+    logEvent("error", "extra_marks_put_error", {
+      requestId,
+      route: "/api/extra-marks/[type]",
+      err,
+    });
     return NextResponse.json({ error: "Internal server error" }, { status: 500 });
   }
 }

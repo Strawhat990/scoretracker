@@ -1,7 +1,8 @@
 import { NextResponse } from "next/server";
 import { authenticateDevice } from "@/lib/server/auth";
+import { getRequestId, logEvent } from "@/lib/server/logger";
 import { saveMarksPatch } from "@/lib/server/marksHelpers";
-import { verifySameOrigin } from "@/lib/server/origin";
+import { verifyJsonContentType, verifySameOrigin } from "@/lib/server/origin";
 import { checkMemoryRateLimit } from "@/lib/server/rateLimit";
 import { isValidSubjectCode } from "@/lib/server/subjectsCache";
 import { getSupabaseAdmin } from "@/lib/server/supabaseAdmin";
@@ -11,9 +12,14 @@ export async function PUT(
   req: Request,
   context: { params: { subjectCode: string } }
 ) {
+  const requestId = getRequestId(req);
   try {
     if (!verifySameOrigin(req)) {
+      logEvent("warn", "csrf_origin_rejected", { requestId, route: "/api/marks/[subjectCode]" });
       return NextResponse.json({ error: "Forbidden origin" }, { status: 403 });
+    }
+    if (!verifyJsonContentType(req)) {
+      return NextResponse.json({ error: "Unsupported content type" }, { status: 415 });
     }
     const auth = await authenticateDevice(req);
     if (!auth) {
@@ -71,7 +77,11 @@ export async function PUT(
     const { data: existing, error: existingErr } = existingResult;
 
     if (existingErr) {
-      console.error("Marks read error:", existingErr.message);
+      logEvent("error", "marks_read_failed", {
+        requestId,
+        route: "/api/marks/[subjectCode]",
+        error: existingErr.message,
+      });
       return NextResponse.json({ error: "Failed to load existing marks" }, { status: 500 });
     }
 
@@ -85,13 +95,21 @@ export async function PUT(
       now
     );
     if (upsertErr) {
-      console.error("Marks upsert error:", upsertErr.message);
+      logEvent("error", "marks_upsert_failed", {
+        requestId,
+        route: "/api/marks/[subjectCode]",
+        error: upsertErr.message,
+      });
       return NextResponse.json({ error: "Failed to save marks" }, { status: 500 });
     }
 
     return NextResponse.json({ ok: true, updatedAt: now });
   } catch (err) {
-    console.error("PUT /api/marks/[subjectCode] error:", err);
+    logEvent("error", "marks_put_error", {
+      requestId,
+      route: "/api/marks/[subjectCode]",
+      err,
+    });
     return NextResponse.json({ error: "Internal server error" }, { status: 500 });
   }
 }

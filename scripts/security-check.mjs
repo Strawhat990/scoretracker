@@ -1,0 +1,89 @@
+#!/usr/bin/env node
+/**
+ * Live/preview security header, health, and auth-gate smoke verification.
+ * Usage: node scripts/security-check.mjs https://scoretracker-lyart.vercel.app
+ */
+
+const baseUrl = (process.argv[2] || "https://scoretracker-lyart.vercel.app").replace(/\/+$/, "");
+
+function assert(cond, msg) {
+  if (!cond) {
+    throw new Error(msg);
+  }
+}
+
+async function main() {
+  console.log(`Checking security posture for ${baseUrl}...`);
+
+  // 1. Root page security headers
+  const rootRes = await fetch(`${baseUrl}/`, { redirect: "manual" });
+  assert(rootRes.status === 200, `Expected 200 on /, got ${rootRes.status}`);
+  assert(
+    rootRes.headers.get("strict-transport-security")?.includes("max-age="),
+    "Missing HSTS header on /"
+  );
+  assert(rootRes.headers.get("content-security-policy"), "Missing CSP header on /");
+  assert(
+    rootRes.headers.get("x-frame-options")?.toUpperCase() === "DENY",
+    "Expected X-Frame-Options: DENY"
+  );
+  assert(
+    rootRes.headers.get("x-content-type-options")?.toLowerCase() === "nosniff",
+    "Expected X-Content-Type-Options: nosniff"
+  );
+  assert(
+    rootRes.headers.get("referrer-policy") === "strict-origin-when-cross-origin",
+    "Unexpected Referrer-Policy"
+  );
+  assert(!rootRes.headers.get("x-powered-by"), "x-powered-by header must be disabled");
+
+  // 2. Health endpoint
+  const healthRes = await fetch(`${baseUrl}/api/health`);
+  assert(healthRes.status === 200, `Expected 200 on /api/health, got ${healthRes.status}`);
+  const healthJson = await healthRes.json();
+  assert(healthJson?.ok === true, "Health check returned ok !== true");
+  assert(
+    healthRes.headers.get("cache-control")?.includes("no-store"),
+    "Expected no-store on /api/health"
+  );
+
+  // 3. Unauthenticated admin access must fail closed (401)
+  const adminOverviewRes = await fetch(`${baseUrl}/api/admin/overview`);
+  assert(
+    adminOverviewRes.status === 401,
+    `Expected 401 on unauthenticated /api/admin/overview, got ${adminOverviewRes.status}`
+  );
+
+  // 4. Cross-origin mutation must be blocked (403)
+  const csrfRes = await fetch(`${baseUrl}/api/session/init`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Origin: "https://evil.example.com",
+    },
+    body: JSON.stringify({}),
+  });
+  assert(csrfRes.status === 403, `Expected 403 on cross-origin POST, got ${csrfRes.status}`);
+
+  // 5. Form-encoded CSRF attempt must be rejected (415 or 403)
+  const formRes = await fetch(`${baseUrl}/api/recover`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/x-www-form-urlencoded",
+      Origin: baseUrl,
+    },
+    body: "mode=key&recoveryKey=MBA-AAAA-BBBB-CCCC-DDDD",
+  });
+  assert(formRes.status === 415, `Expected 415 on form-encoded POST, got ${formRes.status}`);
+
+  // 6. security.txt present
+  const secTxtRes = await fetch(`${baseUrl}/.well-known/security.txt`);
+  assert(secTxtRes.status === 200, `Expected 200 on security.txt, got ${secTxtRes.status}`);
+
+  console.log("All security smoke checks passed.");
+}
+
+main().catch((err) => {
+  console.error("Security check failed:", err.message);
+  process.exit(1);
+});

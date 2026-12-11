@@ -2,14 +2,17 @@ import { NextResponse } from "next/server";
 import { authenticateDevice } from "@/lib/server/auth";
 import { logSecurityEvent } from "@/lib/server/audit";
 import { getClientIpHash } from "@/lib/server/crypto";
+import { getRequestId, logEvent } from "@/lib/server/logger";
 import { allocateSyncCode } from "@/lib/server/marksHelpers";
 import { verifySameOrigin } from "@/lib/server/origin";
 import { checkRateLimit } from "@/lib/server/rateLimit";
 import { getSupabaseAdmin } from "@/lib/server/supabaseAdmin";
 
 export async function POST(req: Request) {
+  const requestId = getRequestId(req);
   try {
     if (!verifySameOrigin(req)) {
+      logEvent("warn", "csrf_origin_rejected", { requestId, route: "/api/sync/create" });
       return NextResponse.json({ error: "Forbidden origin" }, { status: 403 });
     }
     const auth = await authenticateDevice(req);
@@ -41,7 +44,11 @@ export async function POST(req: Request) {
 
     return NextResponse.json({ code, expiresInSeconds: 600 });
   } catch (err) {
-    console.error("POST /api/sync/create error:", err);
+    logEvent("error", "sync_create_error", {
+      requestId,
+      route: "/api/sync/create",
+      err,
+    });
     return NextResponse.json({ error: "Internal server error" }, { status: 500 });
   }
 }

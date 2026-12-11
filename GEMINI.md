@@ -20,6 +20,8 @@ npm run electron:dev        # Compile and launch Electron shell
 npm run electron:build      # Package desktop installer (dist-installer/)
 npm run electron:build:win  # Package Windows x64 NSIS installer
 node scripts/hash-admin-password.mjs  # Generate ADMIN_PASSWORD_HASH (scrypt)
+node scripts/setup-admin-totp.mjs     # Generate ADMIN_TOTP_SECRET for admin 2FA
+node scripts/security-check.mjs <url> # Smoke-check security headers, /api/health, and CSRF
 ```
 
 ## 3. Architecture & Security Rules
@@ -34,9 +36,9 @@ node scripts/hash-admin-password.mjs  # Generate ADMIN_PASSWORD_HASH (scrypt)
 
 ### Auth, Crypto & API Hardening
 - **Device identity:** Account-less sessions use server-generated UUIDs, `HttpOnly` HMAC-SHA256 cookies (`mba_device_session`), and backup device-secret headers (`lib/server/auth.ts`).
-- **Admin auth:** Protected `/admin` routes use `mba_admin_session` (`lib/server/adminAuth.ts`) and `scrypt` password hashes.
+- **Admin auth:** Protected `/admin` routes use `mba_admin_session` (`lib/server/adminAuth.ts`), `scrypt` password hashes, and optional TOTP 2FA (`lib/server/totp.ts`, `ADMIN_TOTP_SECRET`).
 - **Secrets & tokens:** PINs and admin passwords use low-memory `scrypt` (`N=2048, r=8, p=1`, backward-compatible with `N=16384`). Single-use 6-digit sync codes and recovery keys are stored only as domain-separated HMAC-SHA256 digests (`lib/server/crypto.ts`).
-- **Route guards:** Keep origin/CSRF checks (`lib/server/origin.ts`), Zod input validation (`lib/server/validation.ts`), PostgreSQL fixed-window rate limiting (`lib/server/rateLimit.ts`), and security audit logging (`lib/server/audit.ts`) intact on API routes.
+- **Route guards:** Keep origin/CSRF checks & JSON MIME enforcement (`lib/server/origin.ts`), Zod input validation (`lib/server/validation.ts`), PostgreSQL fixed-window rate limiting (`lib/server/rateLimit.ts`), structured JSON logging (`lib/server/logger.ts`), and security audit logging (`lib/server/audit.ts`) intact on API routes.
 - **Security headers & CSP:** Configured in `next.config.js`. Do not weaken CSP or `no-store` cache headers on `/api/*` and `/admin/*`.
 
 ### Environment Secrets

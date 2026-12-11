@@ -6,7 +6,8 @@ import {
   shouldRefreshLastSeen,
 } from "@/lib/server/auth";
 import { logSecurityEvent } from "@/lib/server/audit";
-import { verifySameOrigin } from "@/lib/server/origin";
+import { getRequestId, logEvent } from "@/lib/server/logger";
+import { verifyJsonContentType, verifySameOrigin } from "@/lib/server/origin";
 import {
   generateDeviceSecret,
   getClientIpHash,
@@ -18,9 +19,14 @@ import { getSupabaseAdmin } from "@/lib/server/supabaseAdmin";
 import { readJsonBody, sessionInitSchema } from "@/lib/server/validation";
 
 export async function POST(req: Request) {
+  const requestId = getRequestId(req);
   try {
     if (!verifySameOrigin(req)) {
+      logEvent("warn", "csrf_origin_rejected", { requestId, route: "/api/session/init" });
       return NextResponse.json({ error: "Forbidden origin" }, { status: 403 });
+    }
+    if (!verifyJsonContentType(req)) {
+      return NextResponse.json({ error: "Unsupported content type" }, { status: 415 });
     }
     const existingAuth = await authenticateDevice(req);
     const supabase = getSupabaseAdmin();
@@ -221,7 +227,11 @@ export async function POST(req: Request) {
     attachSessionCookie(res, newDeviceId, secretHash);
     return res;
   } catch (err) {
-    console.error("POST /api/session/init error:", err);
+    logEvent("error", "session_init_error", {
+      requestId,
+      route: "/api/session/init",
+      err,
+    });
     return NextResponse.json({ error: "Internal server error" }, { status: 500 });
   }
 }

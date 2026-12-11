@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { requireAdminAsync } from "@/lib/server/adminAuth";
+import { getRequestId, logEvent } from "@/lib/server/logger";
 import { checkMemoryRateLimit } from "@/lib/server/rateLimit";
 import { getCachedSubjects } from "@/lib/server/subjectsCache";
 import { getSupabaseAdmin } from "@/lib/server/supabaseAdmin";
@@ -29,6 +30,8 @@ async function fetchAllPaginated<T>(
 }
 
 export async function GET(req: Request) {
+  const startedAt = Date.now();
+  const requestId = getRequestId(req);
   try {
     const admin = await requireAdminAsync(req);
     if (!admin) {
@@ -101,7 +104,11 @@ export async function GET(req: Request) {
     ]);
 
     if (subjErr || eventsErr) {
-      console.error("Admin overview load error:", subjErr?.message ?? eventsErr?.message);
+      logEvent("error", "admin_overview_load_failed", {
+        requestId,
+        route: "/api/admin/overview",
+        error: subjErr?.message ?? eventsErr?.message,
+      });
       return NextResponse.json({ error: "Failed to load admin data" }, { status: 500 });
     }
 
@@ -153,7 +160,12 @@ export async function GET(req: Request) {
       }
     );
   } catch (err) {
-    console.error("GET /api/admin/overview error:", err);
+    logEvent("error", "admin_overview_error", {
+      requestId,
+      route: "/api/admin/overview",
+      durationMs: Date.now() - startedAt,
+      err,
+    });
     return NextResponse.json({ error: "Internal server error" }, { status: 500 });
   }
 }
