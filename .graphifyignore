@@ -1,0 +1,7 @@
+# Exclude agent skill packs and build artifacts from the project knowledge graph
+.agents/
+skills-lock.json
+node_modules/
+.next/
+dist-electron/
+dist-installer/
