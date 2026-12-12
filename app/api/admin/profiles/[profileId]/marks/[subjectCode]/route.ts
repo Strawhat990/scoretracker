@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { requireAdminAsync } from "@/lib/server/adminAuth";
 import { logSecurityEvent } from "@/lib/server/audit";
 import { getClientIpHash } from "@/lib/server/crypto";
-import { saveMarksPatch } from "@/lib/server/marksHelpers";
+import { reconcileMcqPatch, saveMarksPatch } from "@/lib/server/marksHelpers";
 import { getRequestId, logEvent } from "@/lib/server/logger";
 import { verifyJsonContentType, verifySameOriginStrict } from "@/lib/server/origin";
 import { isValidSubjectCode } from "@/lib/server/subjectsCache";
@@ -85,12 +85,17 @@ export async function PUT(
       return NextResponse.json({ error: "Unknown subject" }, { status: 404 });
     }
 
+    const reconciled = reconcileMcqPatch(subjectCode, patch, existing);
+    if (!reconciled.ok) {
+      return NextResponse.json({ error: reconciled.error }, { status: 400 });
+    }
+
     const now = new Date().toISOString();
     const { error: upsertErr } = await saveMarksPatch(
       supabase,
       profileId,
       subjectCode,
-      patch,
+      reconciled.patch,
       existing,
       now
     );
@@ -107,7 +112,7 @@ export async function PUT(
       metadata: {
         admin: admin.username,
         subjectCode,
-        fields: Object.keys(patch),
+        fields: Object.keys(reconciled.patch),
       },
     });
 

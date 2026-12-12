@@ -4,6 +4,7 @@ import { logSecurityEvent } from "@/lib/server/audit";
 import { getClientIpHash, hashSecretScrypt } from "@/lib/server/crypto";
 import { getRequestId, logEvent } from "@/lib/server/logger";
 import { verifyJsonContentType, verifySameOriginStrict } from "@/lib/server/origin";
+import { checkRegNoCollision } from "@/lib/server/profileHelpers";
 import { getSupabaseAdmin } from "@/lib/server/supabaseAdmin";
 import { adminProfilePatchSchema, readJsonBody, uuidSchema } from "@/lib/server/validation";
 
@@ -49,7 +50,7 @@ export async function PATCH(
     const supabase = getSupabaseAdmin();
     const { data: existing, error: lookupErr } = await supabase
       .from("profiles")
-      .select("id")
+      .select("id, reg_no")
       .eq("id", profileId)
       .maybeSingle();
 
@@ -62,6 +63,24 @@ export async function PATCH(
     }
 
     const { name, reg_no, recoveryPin, clearRecoveryPin, clearRecoveryKey } = parsed.data;
+    if (reg_no) {
+      const collisionCheck = await checkRegNoCollision(
+        supabase,
+        profileId,
+        reg_no,
+        existing.reg_no ?? null
+      );
+      if (!collisionCheck.ok) {
+        console.error("Admin profile reg_no check error:", collisionCheck.error);
+        return NextResponse.json({ error: "Failed to verify registration number" }, { status: 500 });
+      }
+      if (collisionCheck.collision) {
+        return NextResponse.json(
+          { error: "That registration number is already linked to another profile." },
+          { status: 409 }
+        );
+      }
+    }
     const now = new Date().toISOString();
     const updatePayload: Record<string, unknown> = { updated_at: now };
 

@@ -9,7 +9,12 @@ import {
   isExtraKey,
 } from "@/lib/extraMarks";
 import { fetchWithTimeout, formatUserError } from "@/lib/device";
-import { MAX, computeGrade } from "@/lib/grading";
+import {
+  MAX,
+  computeGrade,
+  computeMcqClassParticipation,
+  isMcqSubject,
+} from "@/lib/grading";
 import { getSubjectColor } from "@/lib/subjectColors";
 import { Marks, Subject } from "@/types";
 import MarkInput from "@/components/MarkInput";
@@ -239,16 +244,7 @@ export default function AdminProfileDrawer({
   function updateMcqField(code: string, mcqKey: keyof Marks, val: number | null) {
     setDraftMarks((prev) => {
       const cur = { ...(prev[code] ?? {}), [mcqKey]: val };
-      let total = 0;
-      let any = false;
-      for (let i = 1; i <= 5; i++) {
-        const score = cur[`mcq${i}` as keyof Marks] as number | null | undefined;
-        if (score != null) {
-          total += score / 5;
-          any = true;
-        }
-      }
-      cur.class_participation = any ? Number(total.toFixed(1)) : null;
+      cur.class_participation = computeMcqClassParticipation(cur);
       return { ...prev, [code]: cur };
     });
     setDirtySubjects((prev) => new Set(prev).add(code));
@@ -264,15 +260,19 @@ export default function AdminProfileDrawer({
       return next;
     });
     try {
-      const payload = {
+      const payload: Partial<Marks> = {
         cia1: m.cia1 ?? null,
         cia2: m.cia2 ?? null,
         class_participation: m.class_participation ?? null,
-        mcq1: m.mcq1 ?? null,
-        mcq2: m.mcq2 ?? null,
-        mcq3: m.mcq3 ?? null,
-        mcq4: m.mcq4 ?? null,
-        mcq5: m.mcq5 ?? null,
+        ...(isMcqSubject(code)
+          ? {
+              mcq1: m.mcq1 ?? null,
+              mcq2: m.mcq2 ?? null,
+              mcq3: m.mcq3 ?? null,
+              mcq4: m.mcq4 ?? null,
+              mcq5: m.mcq5 ?? null,
+            }
+          : {}),
         cia3: m.cia3 ?? null,
         end_sem: m.end_sem != null ? Math.min(m.end_sem, MAX.end_sem_scaled) : null,
       };
@@ -618,7 +618,7 @@ export default function AdminProfileDrawer({
                 const m = draftMarks[s.code] ?? {};
                 const grade = computeGrade(m);
                 const color = getSubjectColor(s.code);
-                const hasMcqs = s.code === "MBA134" || s.code === "MBA236";
+                const hasMcqs = isMcqSubject(s.code);
                 const isDirty = dirtySubjects.has(s.code);
                 const notice = subjectNotice[s.code];
 

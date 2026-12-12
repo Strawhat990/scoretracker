@@ -111,7 +111,11 @@ import {
   ExtraKey,
   getExtraItemsForTrimester,
 } from "@/lib/extraMarks";
-import { computeGrade, hasEnteredMarks } from "@/lib/grading";
+import {
+  computeGrade,
+  computeMcqClassParticipation,
+  hasEnteredMarks,
+} from "@/lib/grading";
 import { getSubjectColor } from "@/lib/subjectColors";
 import SubjectCard from "@/components/SubjectCard";
 import ExtraMarkCard from "@/components/ExtraMarkCard";
@@ -191,6 +195,7 @@ export default function DashboardClient({
     [trimester]
   );
 
+  const marksRef = useRef<MarksMap>({});
   const pendingMarksRef = useRef<PendingMarksDrafts>({});
   const pendingExtraRef = useRef<PendingExtraDrafts>({});
   const saveTimers = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
@@ -354,13 +359,14 @@ export default function DashboardClient({
         didSucceed = true;
       } catch (err) {
         if (err instanceof ApiError) {
-          if (err.status === 401 && !keepalive) {
-            const recovered = await attemptReauth();
-            if (recovered) {
+          if (err.status === 401) {
+            if (!keepalive && (await attemptReauth())) {
               shouldFollowUp = true;
             } else {
               failedKeysRef.current[key] = "auth_error";
             }
+          } else if (err.status === 403) {
+            failedKeysRef.current[key] = "auth_error";
           } else if (err.status === 429) {
             failedKeysRef.current[key] = "error";
             if (!keepalive) {
@@ -369,12 +375,8 @@ export default function DashboardClient({
             }
           } else if (err.status >= 400 && err.status < 500) {
             onQuarantine();
-            if (err.status === 403) {
-              failedKeysRef.current[key] = "auth_error";
-            } else {
-              delete failedKeysRef.current[key];
-              setSyncNotice(err.message || errorFallback);
-            }
+            delete failedKeysRef.current[key];
+            setSyncNotice(err.message || errorFallback);
           } else {
             failedKeysRef.current[key] = "error";
             if (!keepalive) {
@@ -482,14 +484,16 @@ export default function DashboardClient({
   );
 
   const flushAllPending = useCallback(
-    (keepalive = false) => {
+    async (keepalive = false) => {
       Object.values(saveTimers.current).forEach(clearTimeout);
+      const tasks: Promise<void>[] = [];
       for (const code of Object.keys(pendingMarksRef.current)) {
-        void flushSubject(code, keepalive);
+        tasks.push(flushSubject(code, keepalive));
       }
       for (const key of Object.keys(pendingExtraRef.current) as ExtraKey[]) {
-        void flushExtra(key, keepalive);
+        tasks.push(flushExtra(key, keepalive));
       }
+      await Promise.all(tasks);
     },
     [flushExtra, flushSubject]
   );
@@ -513,6 +517,7 @@ export default function DashboardClient({
       );
 
       setAllSubjects(resolvedSubjects);
+      marksRef.current = marksMap;
       setMarks(marksMap);
       setExtraMarks(extraMap);
 
@@ -660,8 +665,12 @@ export default function DashboardClient({
       if (e.key === TRIMESTER_KEY && e.newValue) {
         const parsed = Number(e.newValue);
         if (Number.isInteger(parsed) && parsed >= 1) setTrimester(parsed);
-      } else if (e.key === DEVICE_ID_KEY || e.key === PROFILE_ID_KEY) {
-        if (e.oldValue !== e.newValue) {
+      } else if (e.key === null || e.key === DEVICE_ID_KEY || e.key === PROFILE_ID_KEY) {
+        if (e.key === null || e.oldValue !== e.newValue) {
+          cancelPendingSyncState();
+          if (e.key === null || e.newValue === null) {
+            dashboardSnapshotRef.current = null;
+          }
           void syncFromServer();
         }
       } else if (
@@ -692,7 +701,14 @@ export default function DashboardClient({
       window.removeEventListener("offline", onOffline);
       window.removeEventListener("storage", onStorage);
     };
-  }, [applyDashboardSnapshot, flushAllPending, hasPendingDrafts, recomputeSaveState, syncFromServer]);
+  }, [
+    applyDashboardSnapshot,
+    cancelPendingSyncState,
+    flushAllPending,
+    hasPendingDrafts,
+    recomputeSaveState,
+    syncFromServer,
+  ]);
 
   useEffect(() => {
     if (!trimesterOpen) return;
@@ -724,10 +740,12 @@ export default function DashboardClient({
         profileId ?? (typeof window !== "undefined" ? localStorage.getItem(PROFILE_ID_KEY) : null);
       if (!effectiveProfileId) return;
 
-      setMarks((prev) => ({
-        ...prev,
-        [subjectCode]: { ...prev[subjectCode], ...patch },
-      }));
+      const nextMarksMap: MarksMap = {
+        ...marksRef.current,
+        [subjectCode]: { ...(marksRef.current[subjectCode] ?? {}), ...patch },
+      };
+      marksRef.current = nextMarksMap;
+      setMarks(nextMarksMap);
 
       pendingMarksRef.current = {
         ...pendingMarksRef.current,
@@ -744,6 +762,18 @@ export default function DashboardClient({
     [profileId, flushSubject, scheduleDraftFlush]
   );
 
+  const handleMcqChange = useCallback(
+    (subjectCode: string, mcqField: keyof Marks, value: number | null) => {
+      const nextSubject = { ...(marksRef.current[subjectCode] ?? {}), [mcqField]: value };
+      const cpVal = computeMcqClassParticipation(nextSubject);
+      handleBatchChange(subjectCode, {
+        [mcqField]: value,
+        class_participation: cpVal,
+      });
+    },
+    [handleBatchChange]
+  );
+
   const handleChange = useCallback(
     (subjectCode: string, field: keyof Marks, value: number | null) => {
       handleBatchChange(subjectCode, { [field]: value });
@@ -754,12 +784,12 @@ export default function DashboardClient({
   const handleExtraChange = useCallback(
     (val: number | null, key?: string) => {
       if (!key) return;
-      const extraKey = key as ExtraKey;
-      setExtraMarks((prev) => ({ ...prev, [extraKey]: val }));
       const effectiveProfileId =
         profileId ??
         (typeof window !== "undefined" ? localStorage.getItem(PROFILE_ID_KEY) : null);
       if (!effectiveProfileId) return;
+      const extraKey = key as ExtraKey;
+      setExtraMarks((prev) => ({ ...prev, [extraKey]: val }));
       pendingExtraRef.current = {
         ...pendingExtraRef.current,
         [extraKey]: val,
@@ -911,7 +941,7 @@ export default function DashboardClient({
             Retry
           </button>
           <a
-            href="/recover"
+            href="/recover?force=true"
             className="btn-press inline-flex h-9 items-center justify-center rounded-full border border-sky-400/30 bg-sky-500/15 px-4 text-xs font-medium text-sky-300 transition-colors hover:bg-sky-500/25"
           >
             Recover Account
@@ -1128,7 +1158,7 @@ export default function DashboardClient({
           <div className="flex shrink-0 items-center gap-2">
             {saveState === "auth_error" ? (
               <a
-                href="/recover"
+                href="/recover?force=true"
                 className="inline-flex h-8 items-center justify-center rounded-full border border-sky-400/35 bg-sky-500/20 px-3 font-mono text-[11px] font-semibold text-sky-200 hover:bg-sky-500/30"
               >
                 Recover
@@ -1204,6 +1234,7 @@ export default function DashboardClient({
               marks={marks[s.code] ?? STABLE_EMPTY_MARKS}
               onChange={handleChange}
               onBatchChange={handleBatchChange}
+              onMcqChange={handleMcqChange}
               open={openSubjects.includes(s.code)}
               onToggle={toggleSubjectOpen}
               index={i}

@@ -2292,3 +2292,259 @@ describe("observability, TOTP 2FA, and strict CSRF hardening", () => {
     }
   });
 });
+
+describe("flow and logic regression invariants", () => {
+  beforeEach(() => {
+    vi.resetModules();
+    process.env.NEXT_PUBLIC_SUPABASE_URL = "https://example.supabase.co";
+    process.env.SUPABASE_SERVICE_ROLE_KEY = "test-service-role-key";
+    process.env.SESSION_SIGNING_SECRET = TEST_SECRET;
+  });
+
+  it("does not burn TOTP replay cache when password verification fails", async () => {
+    const { clearTotpReplayCache, encodeBase32, generateTotpCode } = await import(
+      "@/lib/server/totp"
+    );
+    const prevUser = process.env.ADMIN_USERNAME;
+    const prevHash = process.env.ADMIN_PASSWORD_HASH;
+    const prevTotp = process.env.ADMIN_TOTP_SECRET;
+
+    try {
+      clearTotpReplayCache();
+      const totpSecret = encodeBase32(Buffer.from("abcdefghijklmnopqrst", "utf8"));
+      process.env.ADMIN_USERNAME = "philip_admin";
+      process.env.ADMIN_PASSWORD_HASH = hashSecretScrypt("CorrectPass!99");
+      process.env.ADMIN_TOTP_SECRET = totpSecret;
+
+      vi.doMock("@/lib/server/supabaseAdmin", () => ({
+        getSupabaseAdmin: () => ({
+          rpc: vi.fn().mockResolvedValue({
+            data: [{ allowed: true, remaining: 4, retry_after_seconds: 0 }],
+            error: null,
+          }),
+          from: () => ({
+            insert: vi.fn().mockResolvedValue({ error: null }),
+          }),
+        }),
+      }));
+
+      const { POST: loginPost } = await import("@/app/api/admin/login/route");
+      const validTotp = generateTotpCode(totpSecret)!;
+
+      const badPassRes = await loginPost(
+        new Request("https://scoretracker-lyart.vercel.app/api/admin/login", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            origin: "https://scoretracker-lyart.vercel.app",
+          },
+          body: JSON.stringify({
+            username: "philip_admin",
+            password: "WrongPassword!",
+            totp: validTotp,
+          }),
+        })
+      );
+      expect(badPassRes.status).toBe(401);
+
+      const goodRetryRes = await loginPost(
+        new Request("https://scoretracker-lyart.vercel.app/api/admin/login", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            origin: "https://scoretracker-lyart.vercel.app",
+          },
+          body: JSON.stringify({
+            username: "philip_admin",
+            password: "CorrectPass!99",
+            totp: validTotp,
+          }),
+        })
+      );
+      expect(goodRetryRes.status).toBe(200);
+    } finally {
+      process.env.ADMIN_USERNAME = prevUser;
+      process.env.ADMIN_PASSWORD_HASH = prevHash;
+      if (prevTotp === undefined) delete process.env.ADMIN_TOTP_SECRET;
+      else process.env.ADMIN_TOTP_SECRET = prevTotp;
+    }
+  });
+
+  it("blocks duplicate reg_no assignment in PATCH /api/admin/profiles/[profileId]", async () => {
+    const { signAdminSessionToken } = await import("@/lib/server/adminAuth");
+    const prevUser = process.env.ADMIN_USERNAME;
+    const prevHash = process.env.ADMIN_PASSWORD_HASH;
+
+    try {
+      process.env.ADMIN_USERNAME = "philip_admin";
+      process.env.ADMIN_PASSWORD_HASH = hashSecretScrypt("CorrectPass!99");
+
+      const targetProfileId = "22222222-2222-4222-8222-222222222221";
+      const otherProfileId = "33333333-3333-4333-8333-333333333332";
+
+      vi.doMock("@/lib/server/supabaseAdmin", () => ({
+        getSupabaseAdmin: () => ({
+          from: (table: string) => {
+            if (table === "admin_revoked_tokens") {
+              return {
+                select: () => ({
+                  eq: () => ({
+                    gt: () => ({
+                      maybeSingle: async () => ({ data: null, error: null }),
+                    }),
+                  }),
+                }),
+              };
+            }
+            if (table === "profiles") {
+              return {
+                select: () => ({
+                  eq: () => ({
+                    maybeSingle: async () => ({
+                      data: { id: targetProfileId, reg_no: null },
+                      error: null,
+                    }),
+                  }),
+                  neq: () => ({
+                    ilike: () => ({
+                      limit: async () => ({
+                        data: [{ id: otherProfileId, reg_no: "2410506" }],
+                        error: null,
+                      }),
+                    }),
+                  }),
+                }),
+              };
+            }
+            return {};
+          },
+        }),
+      }));
+
+      const { PATCH: adminProfilePatch } = await import(
+        "@/app/api/admin/profiles/[profileId]/route"
+      );
+      const adminCookie = signAdminSessionToken("philip_admin");
+      const res = await adminProfilePatch(
+        new Request(
+          `https://scoretracker-lyart.vercel.app/api/admin/profiles/${targetProfileId}`,
+          {
+            method: "PATCH",
+            headers: {
+              "Content-Type": "application/json",
+              origin: "https://scoretracker-lyart.vercel.app",
+              cookie: `mba_admin_session=${encodeURIComponent(adminCookie)}`,
+            },
+            body: JSON.stringify({ reg_no: "2410506" }),
+          }
+        ),
+        { params: { profileId: targetProfileId } }
+      );
+      expect(res.status).toBe(409);
+    } finally {
+      process.env.ADMIN_USERNAME = prevUser;
+      process.env.ADMIN_PASSWORD_HASH = prevHash;
+    }
+  });
+
+  it("reconciles server-side 5-MCQ class_participation on MBA134 and rejects MCQ values on MBA131", async () => {
+    const deviceId = "11111111-1111-4111-8111-111111111115";
+    const profileId = "22222222-2222-4222-8222-222222222225";
+    const updatePayloads: any[] = [];
+
+    vi.doMock("@/lib/server/supabaseAdmin", () => ({
+      getSupabaseAdmin: () => ({
+        from: (table: string) => {
+          if (table === "devices") {
+            return {
+              select: () => ({
+                eq: () => ({
+                  maybeSingle: async () => ({
+                    data: { device_id: deviceId, profile_id: profileId, revoked_at: null },
+                    error: null,
+                  }),
+                }),
+              }),
+            };
+          }
+          if (table === "subjects") {
+            return {
+              select: async () => ({
+                data: [{ code: "MBA131" }, { code: "MBA134" }],
+                error: null,
+              }),
+            };
+          }
+          if (table === "marks") {
+            return {
+              select: () => ({
+                eq: () => ({
+                  eq: () => ({
+                    maybeSingle: async () => ({
+                      data: {
+                        cia1: 12,
+                        cia2: null,
+                        class_participation: 3,
+                        mcq1: 15,
+                        mcq2: null,
+                        mcq3: null,
+                        mcq4: null,
+                        mcq5: null,
+                        cia3: null,
+                        end_sem: null,
+                      },
+                      error: null,
+                    }),
+                  }),
+                }),
+              }),
+              update: (payload: any) => {
+                updatePayloads.push(payload);
+                return {
+                  eq: () => ({
+                    eq: async () => ({ error: null }),
+                  }),
+                };
+              },
+            };
+          }
+          return {};
+        },
+      }),
+    }));
+
+    const { PUT } = await import("@/app/api/marks/[subjectCode]/route");
+    const token = signSessionToken(deviceId, TEST_SECRET);
+
+    const okMcqRes = await PUT(
+      new Request("https://scoretracker-lyart.vercel.app/api/marks/MBA134", {
+        method: "PUT",
+        headers: {
+          "Content-Type": "application/json",
+          origin: "https://scoretracker-lyart.vercel.app",
+          cookie: `mba_device_session=${encodeURIComponent(token)}`,
+        },
+        body: JSON.stringify({ mcq2: 10 }),
+      }),
+      { params: { subjectCode: "MBA134" } }
+    );
+    expect(okMcqRes.status).toBe(200);
+    expect(updatePayloads).toHaveLength(1);
+    expect(updatePayloads[0].mcq2).toBe(10);
+    expect(updatePayloads[0].class_participation).toBe(5);
+
+    const badNonMcqRes = await PUT(
+      new Request("https://scoretracker-lyart.vercel.app/api/marks/MBA131", {
+        method: "PUT",
+        headers: {
+          "Content-Type": "application/json",
+          origin: "https://scoretracker-lyart.vercel.app",
+          cookie: `mba_device_session=${encodeURIComponent(token)}`,
+        },
+        body: JSON.stringify({ mcq1: 10 }),
+      }),
+      { params: { subjectCode: "MBA131" } }
+    );
+    expect(badNonMcqRes.status).toBe(400);
+  });
+});

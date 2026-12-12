@@ -6,6 +6,7 @@ import {
   DEVICE_ID_KEY,
   RECOVERY_DONE_KEY,
   formatUserError,
+  isAuthRejectionError,
   loadDashboard,
   recoverAccount,
 } from "@/lib/device";
@@ -49,25 +50,28 @@ export default function RecoverPage() {
         return;
       }
 
-      if (localStorage.getItem(RECOVERY_DONE_KEY) === "true") {
-        router.replace("/");
+      // Fast-redirect home only when this device actually has a valid active session
+      const hasLocalDevice = Boolean(localStorage.getItem(DEVICE_ID_KEY));
+      if (!hasLocalDevice) {
+        localStorage.removeItem(RECOVERY_DONE_KEY);
+        if (!cancelled) setStep("form");
         return;
       }
 
-      // If this device already has saved marks (including legacy devices awaiting silent claim), fast-redirect home
-      const hasLocalDevice = Boolean(localStorage.getItem(DEVICE_ID_KEY));
-      if (hasLocalDevice) {
-        try {
-          const data = await loadDashboard();
-          if (cancelled) return;
-          if (Array.isArray(data.marks) && data.marks.length > 0) {
-            localStorage.setItem(RECOVERY_DONE_KEY, "true");
-            router.replace("/");
-            return;
-          }
-        } catch {
-          // Stay on recovery form if check fails
+      const wasRecovered = localStorage.getItem(RECOVERY_DONE_KEY) === "true";
+      try {
+        const data = await loadDashboard();
+        if (cancelled) return;
+        if (wasRecovered || (Array.isArray(data.marks) && data.marks.length > 0)) {
+          localStorage.setItem(RECOVERY_DONE_KEY, "true");
+          router.replace("/");
+          return;
         }
+      } catch (err: unknown) {
+        if (isAuthRejectionError(err)) {
+          localStorage.removeItem(RECOVERY_DONE_KEY);
+        }
+        // Stay on recovery form if session check fails
       }
 
       if (!cancelled) setStep("form");

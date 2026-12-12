@@ -3,8 +3,8 @@ import { authenticateDevice } from "@/lib/server/auth";
 import { logSecurityEvent } from "@/lib/server/audit";
 import { getClientIpHash, hashSecretScrypt } from "@/lib/server/crypto";
 import { getRequestId, logEvent } from "@/lib/server/logger";
-import { canonicalFoldLower, escapeLikeExact } from "@/lib/server/normalize";
 import { verifyJsonContentType, verifySameOrigin } from "@/lib/server/origin";
+import { checkRegNoCollision } from "@/lib/server/profileHelpers";
 import { checkMemoryRateLimit, checkRateLimit } from "@/lib/server/rateLimit";
 import { getSupabaseAdmin } from "@/lib/server/supabaseAdmin";
 import { profileUpdateSchema, readJsonBody } from "@/lib/server/validation";
@@ -74,34 +74,12 @@ export async function PATCH(req: Request) {
     const supabase = getSupabaseAdmin();
 
     if (reg_no) {
-      const targetFolded = canonicalFoldLower(reg_no);
-      const [{ data: currentProfile, error: curErr }, { data: otherMatches, error: dupErr }] =
-        await Promise.all([
-          supabase
-            .from("profiles")
-            .select("reg_no")
-            .eq("id", auth.profileId)
-            .maybeSingle(),
-          supabase
-            .from("profiles")
-            .select("id, reg_no")
-            .neq("id", auth.profileId)
-            .ilike("reg_no", escapeLikeExact(reg_no))
-            .limit(10),
-        ]);
-
-      if (curErr || dupErr) {
-        console.error("Profile reg_no check error:", curErr?.message ?? dupErr?.message);
+      const collisionCheck = await checkRegNoCollision(supabase, auth.profileId, reg_no);
+      if (!collisionCheck.ok) {
+        console.error("Profile reg_no check error:", collisionCheck.error);
         return NextResponse.json({ error: "Failed to verify registration number" }, { status: 500 });
       }
-
-      const currentFolded = currentProfile?.reg_no
-        ? canonicalFoldLower(currentProfile.reg_no)
-        : null;
-      const hasOtherOwner = (otherMatches ?? []).some(
-        (row) => row.reg_no && canonicalFoldLower(row.reg_no) === targetFolded
-      );
-      if (hasOtherOwner && currentFolded !== targetFolded) {
+      if (collisionCheck.collision) {
         return NextResponse.json(
           { error: "That registration number is already linked to another profile." },
           { status: 409 }

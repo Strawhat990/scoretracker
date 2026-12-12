@@ -11,6 +11,34 @@ export const MAX = {
   grand_total: 100,
 } as const;
 
+export const MCQ_SUBJECT_CODES = new Set<string>(["MBA134", "MBA236"]);
+export const MCQ_FIELDS = ["mcq1", "mcq2", "mcq3", "mcq4", "mcq5"] as const;
+
+export function isMcqSubject(subjectCode: string): boolean {
+  return MCQ_SUBJECT_CODES.has(subjectCode);
+}
+
+export function hasMcqPatchFields(patch: Partial<Marks>): boolean {
+  return MCQ_FIELDS.some((field) => field in patch);
+}
+
+/**
+ * Computes averaged Class Participation (/15) from the 5 MCQ inputs (/15 each).
+ * Returns null when all 5 MCQ fields are unset.
+ */
+export function computeMcqClassParticipation(marks: Partial<Marks>): number | null {
+  let total = 0;
+  let anyAnswered = false;
+  for (const field of MCQ_FIELDS) {
+    const score = marks[field];
+    if (score != null) {
+      total += score / 5;
+      anyAnswered = true;
+    }
+  }
+  return anyAnswered ? Number(total.toFixed(1)) : null;
+}
+
 export interface GradeBreakdown {
   internalTotal: number; // sum of the 4 internal components, out of 70
   endSemScaled: number; // end_sem input out of 30
@@ -35,12 +63,10 @@ export function computeGrade(marks: Partial<Marks>): GradeBreakdown {
   if (marks.cia1 != null) evaluatedMax += MAX.cia1;
   if (marks.cia2 != null) evaluatedMax += MAX.cia2;
   if (marks.class_participation != null) {
-    const mcqCount =
-      (marks.mcq1 != null ? 1 : 0) +
-      (marks.mcq2 != null ? 1 : 0) +
-      (marks.mcq3 != null ? 1 : 0) +
-      (marks.mcq4 != null ? 1 : 0) +
-      (marks.mcq5 != null ? 1 : 0);
+    let mcqCount = 0;
+    for (const field of MCQ_FIELDS) {
+      if (marks[field] != null) mcqCount++;
+    }
     evaluatedMax +=
       mcqCount > 0 ? (mcqCount / 5) * MAX.class_participation : MAX.class_participation;
   }

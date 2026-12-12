@@ -2,7 +2,12 @@
 
 import { memo, useEffect, useRef, useState, CSSProperties } from "react";
 import { Subject, Marks } from "@/types";
-import { MAX, computeGrade } from "@/lib/grading";
+import {
+  MAX,
+  computeGrade,
+  computeMcqClassParticipation,
+  isMcqSubject,
+} from "@/lib/grading";
 import { getSubjectColor } from "@/lib/subjectColors";
 import MarkInput from "./MarkInput";
 import ProgressSeal from "./ProgressSeal";
@@ -12,6 +17,7 @@ interface SubjectCardProps {
   marks: Partial<Marks>;
   onChange: (subjectCode: string, field: keyof Marks, value: number | null) => void;
   onBatchChange?: (subjectCode: string, patch: Partial<Marks>) => void;
+  onMcqChange?: (subjectCode: string, mcqField: keyof Marks, value: number | null) => void;
   open?: boolean;
   onToggle?: (code?: string) => void;
   defaultOpen?: boolean;
@@ -34,6 +40,7 @@ function SubjectCard({
   marks,
   onChange,
   onBatchChange,
+  onMcqChange,
   open: controlledOpen,
   onToggle,
   defaultOpen,
@@ -134,7 +141,7 @@ function SubjectCard({
 
           <div className="grid grid-cols-2 gap-x-3 gap-y-3 sm:grid-cols-4">
             {FIELDS.map((f) => {
-              if (f.key === "class_participation" && (subject.code === "MBA134" || subject.code === "MBA236")) {
+              if (f.key === "class_participation" && isMcqSubject(subject.code)) {
                 return (
                   <div key={f.key} className="col-span-2 sm:col-span-4 rounded-xl border border-white/5 bg-white/[0.02] p-3">
                     <div className="mb-3 flex items-center justify-between gap-2">
@@ -160,17 +167,12 @@ function SubjectCard({
                               max={15}
                               step={0.5}
                               onChange={(val) => {
-                                const currentMarks = { ...marks, [mcqKey]: val };
-                                let total = 0;
-                                let anyAnswered = false;
-                                for (let i = 1; i <= 5; i++) {
-                                  const m = currentMarks[`mcq${i}` as keyof Marks] as number | null;
-                                  if (m != null) {
-                                    total += m / 5;
-                                    anyAnswered = true;
-                                  }
+                                if (onMcqChange) {
+                                  onMcqChange(subject.code, mcqKey, val);
+                                  return;
                                 }
-                                const cpVal = anyAnswered ? Number(total.toFixed(1)) : null;
+                                const currentMarks = { ...marks, [mcqKey]: val };
+                                const cpVal = computeMcqClassParticipation(currentMarks);
                                 if (onBatchChange) {
                                   onBatchChange(subject.code, {
                                     [mcqKey]: val,

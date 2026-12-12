@@ -1,6 +1,13 @@
 import "server-only";
 import crypto from "crypto";
 import { SupabaseClient } from "@supabase/supabase-js";
+import {
+  MCQ_FIELDS,
+  computeMcqClassParticipation,
+  hasMcqPatchFields,
+  isMcqSubject,
+} from "@/lib/grading";
+import { Marks } from "@/types";
 import { generateSixDigitCode, hmacHex } from "./crypto";
 
 const MARK_FIELDS = [
@@ -18,6 +25,44 @@ const MARK_FIELDS = [
 
 type MarkField = (typeof MARK_FIELDS)[number];
 type MarkValues = Partial<Record<MarkField, number | null>>;
+
+/**
+ * Validates and reconciles 5-MCQ Class Participation updates against the
+ * merged DB row so `class_participation` cannot drift from `mcq1..5`.
+ */
+export function reconcileMcqPatch(
+  subjectCode: string,
+  patch: MarkValues,
+  existing: MarkValues | null | undefined
+): { ok: true; patch: MarkValues } | { ok: false; error: string } {
+  if (!hasMcqPatchFields(patch)) {
+    return { ok: true, patch };
+  }
+  if (!isMcqSubject(subjectCode)) {
+    const cleaned: MarkValues = { ...patch };
+    for (const field of MCQ_FIELDS) {
+      if (cleaned[field] != null) {
+        return { ok: false, error: "MCQ fields are only supported for MCQ subjects" };
+      }
+      delete cleaned[field];
+    }
+    if (Object.keys(cleaned).length === 0) {
+      return { ok: false, error: "MCQ fields are only supported for MCQ subjects" };
+    }
+    return { ok: true, patch: cleaned };
+  }
+  const merged: Partial<Marks> = {
+    ...(existing ?? {}),
+    ...patch,
+  };
+  return {
+    ok: true,
+    patch: {
+      ...patch,
+      class_participation: computeMcqClassParticipation(merged),
+    },
+  };
+}
 
 /**
  * Merges a partial mark patch over an existing DB row without wiping untouched columns.

@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { authenticateDevice } from "@/lib/server/auth";
 import { getRequestId, logEvent } from "@/lib/server/logger";
-import { saveMarksPatch } from "@/lib/server/marksHelpers";
+import { reconcileMcqPatch, saveMarksPatch } from "@/lib/server/marksHelpers";
 import { verifyJsonContentType, verifySameOrigin } from "@/lib/server/origin";
 import { checkMemoryRateLimit } from "@/lib/server/rateLimit";
 import { isValidSubjectCode } from "@/lib/server/subjectsCache";
@@ -85,12 +85,17 @@ export async function PUT(
       return NextResponse.json({ error: "Failed to load existing marks" }, { status: 500 });
     }
 
+    const reconciled = reconcileMcqPatch(subjectCode, patch, existing);
+    if (!reconciled.ok) {
+      return NextResponse.json({ error: reconciled.error }, { status: 400 });
+    }
+
     const now = new Date().toISOString();
     const { error: upsertErr } = await saveMarksPatch(
       supabase,
       auth.profileId,
       subjectCode,
-      patch,
+      reconciled.patch,
       existing,
       now
     );

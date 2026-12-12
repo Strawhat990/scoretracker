@@ -5,6 +5,7 @@ import { Subject, Marks } from "@/types";
 import {
   COMPS,
   CompKey,
+  MultiSubjectRow,
   STACK_KEYS,
   SummaryStats,
   computeComponentAnalytics,
@@ -76,17 +77,20 @@ const MultiBarTooltip = ({
       <p style={{ color: "#ffffff", marginBottom: 6, fontWeight: 700, fontSize: 12 }}>
         {label}
       </p>
-      {payload.map((p: any) => (
-        <div
-          key={p.dataKey}
-          style={{ display: "flex", justifyContent: "space-between", gap: 12, marginBottom: 3 }}
-        >
-          <span style={{ color: p.fill, fontWeight: 700 }}>{p.name}</span>
-          <span style={{ color: "#fff", fontWeight: 700 }}>
-            {p.value != null ? fmt(p.value) : "—"}
-          </span>
-        </div>
-      ))}
+      {payload.map((p: any) => {
+        const rawVal = row?.__orig ? row.__orig[p.dataKey as CompKey] : p.value;
+        return (
+          <div
+            key={p.dataKey}
+            style={{ display: "flex", justifyContent: "space-between", gap: 12, marginBottom: 3 }}
+          >
+            <span style={{ color: p.fill, fontWeight: 700 }}>{p.name}</span>
+            <span style={{ color: "#fff", fontWeight: 700 }}>
+              {rawVal != null ? fmt(rawVal) : "—"}
+            </span>
+          </div>
+        );
+      })}
       {total != null && (
         <div
           style={{
@@ -167,6 +171,21 @@ export default function AnalyticsModal({ subjects, marks, onClose }: AnalyticsMo
     () => computeComponentAnalytics(subjects, marks, activeComps),
     [subjects, marks, activeComps]
   );
+
+  // Coerce null components to 0 in multi-component bar stacking so top TotalLabel
+  // anchors accurately on partial subjects while tooltips keep __orig nulls.
+  const barMultiData = useMemo(() => {
+    if (!isMulti) return multiData;
+    return multiData.map((row) => {
+      const stacked: MultiSubjectRow & { __orig?: MultiSubjectRow } = { ...row, __orig: row };
+      for (const c of activeComps) {
+        if (stacked[c.key] == null) {
+          stacked[c.key] = 0;
+        }
+      }
+      return stacked;
+    });
+  }, [multiData, activeComps, isMulti]);
 
   const headerSub = isOverview
     ? "Grand total across all components · out of 100 marks"
@@ -902,7 +921,7 @@ export default function AnalyticsModal({ subjects, marks, onClose }: AnalyticsMo
                         </BarChart>
                       ) : (
                         <BarChart
-                          data={multiData}
+                          data={barMultiData}
                           margin={{ top: 20, right: 12, left: -14, bottom: 2 }}
                           barCategoryGap={isSingle ? "28%" : "24%"}
                         >

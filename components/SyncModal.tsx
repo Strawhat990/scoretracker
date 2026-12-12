@@ -13,7 +13,7 @@ interface SyncModalProps {
   hasSession?: boolean;
   isOffline?: boolean;
   hasPendingEdits?: boolean;
-  onFlushPending?: () => void;
+  onFlushPending?: () => Promise<void> | void;
   onLinked?: () => void;
   onClose: () => void;
   onSynced: () => void; // called after a successful redeem, to reload data
@@ -46,6 +46,7 @@ export default function SyncModal({
   const [countdown, setCountdown] = useState(0);
   const [entered, setEntered] = useState("");
   const [confirmOverwrite, setConfirmOverwrite] = useState(false);
+  const [flushingEdits, setFlushingEdits] = useState(false);
   const [status, setStatus] = useState<"idle" | "loading" | "error" | "success">("idle");
   const [errorMsg, setErrorMsg] = useState("");
 
@@ -120,7 +121,9 @@ export default function SyncModal({
 
   async function handleRedeem(e?: React.FormEvent) {
     e?.preventDefault();
-    if (entered.length !== 6 || status === "loading" || status === "success") return;
+    if (entered.length !== 6 || status === "loading" || status === "success" || flushingEdits) {
+      return;
+    }
     if (hasPendingEdits && !confirmOverwrite) {
       setConfirmOverwrite(true);
       return;
@@ -370,13 +373,24 @@ export default function SyncModal({
                   {onFlushPending && !offlineNow && (
                     <button
                       type="button"
-                      onClick={() => {
-                        onFlushPending();
-                        setConfirmOverwrite(false);
+                      disabled={flushingEdits}
+                      onClick={async () => {
+                        if (flushingEdits) return;
+                        setFlushingEdits(true);
+                        setErrorMsg("");
+                        try {
+                          await onFlushPending();
+                          setConfirmOverwrite(false);
+                        } catch {
+                          setErrorMsg("Could not finish syncing local edits. Try again.");
+                          setStatus("error");
+                        } finally {
+                          setFlushingEdits(false);
+                        }
                       }}
-                      className="inline-flex h-7 items-center justify-center rounded-lg border border-sky-400/30 bg-sky-500/20 px-2.5 font-mono text-[11px] text-sky-200 hover:bg-sky-500/30"
+                      className="inline-flex h-7 items-center justify-center rounded-lg border border-sky-400/30 bg-sky-500/20 px-2.5 font-mono text-[11px] text-sky-200 hover:bg-sky-500/30 disabled:opacity-50"
                     >
-                      Sync local edits first
+                      {flushingEdits ? "Syncing edits…" : "Sync local edits first"}
                     </button>
                   )}
                   <button
@@ -392,7 +406,12 @@ export default function SyncModal({
 
             <button
               type="submit"
-              disabled={entered.length !== 6 || status === "loading" || status === "success"}
+              disabled={
+                entered.length !== 6 ||
+                status === "loading" ||
+                status === "success" ||
+                flushingEdits
+              }
               className="btn-press inline-flex h-10 w-full items-center justify-center rounded-[10px] text-sm font-medium transition-opacity hover:opacity-90 disabled:opacity-40"
               style={{ background: ACCENT, color: "#0A0E1A", boxShadow: `0 0 16px ${GLOW}` }}
             >

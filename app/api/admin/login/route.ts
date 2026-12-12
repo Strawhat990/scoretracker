@@ -78,7 +78,9 @@ export async function POST(req: Request) {
 
     const credentialsOk = verifyAdminCredentials(parsed.data.username, parsed.data.password, adminEnv);
     const totpOk = adminEnv.adminTotpSecret
-      ? verifyTotpCode(adminEnv.adminTotpSecret, parsed.data.totp ?? "")
+      ? verifyTotpCode(adminEnv.adminTotpSecret, parsed.data.totp ?? "", {
+          enforceReplay: credentialsOk,
+        })
       : true;
 
     if (!credentialsOk || !totpOk) {
