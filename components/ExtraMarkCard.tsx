@@ -1,6 +1,7 @@
 "use client";
 
 import { CSSProperties, memo } from "react";
+import SpotlightCard from "@/components/reactbits/SpotlightCard";
 import MarkInput from "./MarkInput";
 
 interface ExtraMarkCardProps {
@@ -28,7 +29,15 @@ function ExtraMarkCard({
   const cardStyle = { "--accent": accent, "--glow": glow } as CSSProperties;
 
   return (
-    <div className="glass-card rounded-card" style={cardStyle}>
+    <SpotlightCard
+      className="glass-card rounded-card p-0"
+      style={cardStyle}
+      spotlightColor={accent}
+      intensity={0.25}
+      spotlightSize={240}
+      borderGlow={0.5}
+      theme="dark"
+    >
       <div className="flex w-full items-center gap-2.5 px-3.5 py-3.5 sm:gap-4 sm:px-5 sm:py-4">
         {/* Mini percentage circle */}
         <div className="relative flex h-10 w-10 shrink-0 items-center justify-center">
@@ -71,7 +80,7 @@ function ExtraMarkCard({
           <span className="font-mono text-xs text-white/45 sm:text-sm">/{maxMarks}</span>
         </div>
       </div>
-    </div>
+    </SpotlightCard>
   );
 }
 

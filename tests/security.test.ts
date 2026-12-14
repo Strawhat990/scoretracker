@@ -2548,3 +2548,999 @@ describe("flow and logic regression invariants", () => {
     expect(badNonMcqRes.status).toBe(400);
   });
 });
+
+describe("wave 3 custom subjects, dynamic marks, and support security invariants", () => {
+  const ADMIN_PASS = "CorrectHorseBatteryStaple99!";
+
+  beforeEach(() => {
+    vi.resetModules();
+    process.env.NEXT_PUBLIC_SUPABASE_URL = "https://example.supabase.co";
+    process.env.SUPABASE_SERVICE_ROLE_KEY = "test-service-role-key";
+    process.env.SESSION_SIGNING_SECRET = TEST_SECRET;
+    process.env.ADMIN_USERNAME = "philip_admin";
+    process.env.ADMIN_PASSWORD_HASH = hashSecretScrypt(ADMIN_PASS);
+  });
+
+  it("validates and reconciles dynamic marks patches (bounds, unknown/prototype keys, sub-items)", async () => {
+    const { validateDynamicMarksPatch } = await import("@/lib/server/validation");
+    const { reconcileDynamicMarksPatch } = await import("@/lib/server/marksHelpers");
+
+    const customSplit = [
+      {
+        key: "cia1",
+        label: "CIA 1",
+        shortLabel: "CIA1",
+        group: "internal" as const,
+        maxRaw: 20,
+        weight: 20,
+      },
+      {
+        key: "lab_work",
+        label: "Lab Work",
+        shortLabel: "LAB",
+        group: "internal" as const,
+        maxRaw: 30,
+        weight: 30,
+        subItems: { count: 3, maxEach: 10, mode: "sum" as const, keyPrefix: "lab" },
+      },
+      {
+        key: "end_sem",
+        label: "End Sem",
+        shortLabel: "END",
+        group: "end" as const,
+        maxRaw: 50,
+        weight: 50,
+      },
+    ];
+
+    // Valid top-level + nested custom_marks + null clear
+    const valid = validateDynamicMarksPatch(
+      { cia1: 18, custom_marks: { lab1: 8, lab2: 9, lab3: null } },
+      customSplit
+    );
+    expect(valid).toEqual({
+      ok: true,
+      patch: { cia1: 18, lab1: 8, lab2: 9, lab3: null },
+    });
+
+    // Rejects out-of-range, unknown keys, legacy key nested inside custom_marks, duplicate keys
+    expect(validateDynamicMarksPatch({ cia1: 21 }, customSplit).ok).toBe(false);
+    expect(validateDynamicMarksPatch({ custom_marks: { lab1: 11 } }, customSplit).ok).toBe(false);
+    expect(validateDynamicMarksPatch({ custom_marks: { lab1: -1 } }, customSplit).ok).toBe(false);
+    expect(validateDynamicMarksPatch({ forged_field: 10 }, customSplit).ok).toBe(false);
+    expect(validateDynamicMarksPatch({ custom_marks: { unknown_sub: 5 } }, customSplit).ok).toBe(false);
+    expect(validateDynamicMarksPatch({ custom_marks: { cia1: 10 } }, customSplit).ok).toBe(false);
+    expect(validateDynamicMarksPatch({ lab1: 5, custom_marks: { lab1: 6 } }, customSplit).ok).toBe(false);
+
+    // Rejects prototype pollution keys (parsed via JSON.parse so __proto__ is own property)
+    const protoPayload = JSON.parse('{"__proto__":{"polluted":true},"cia1":10}');
+    expect(validateDynamicMarksPatch(protoPayload, customSplit)).toEqual({
+      ok: false,
+      error: "Invalid JSON keys",
+    });
+    const ctorPayload = JSON.parse('{"custom_marks":{"constructor":5}}');
+    expect(validateDynamicMarksPatch(ctorPayload, customSplit)).toEqual({
+      ok: false,
+      error: "Invalid JSON keys",
+    });
+
+    // Reconciles sub-item rollup against existing custom_marks
+    const reconciled = reconcileDynamicMarksPatch(
+      customSplit,
+      { lab2: 9 },
+      { custom_marks: { lab1: 8, lab3: 7 } }
+    );
+    expect(reconciled).toEqual({
+      ok: true,
+      patch: { lab2: 9, lab_work: 24 },
+    });
+
+    // Clearing last sub-item sets rollup to null
+    const cleared = reconcileDynamicMarksPatch(
+      customSplit,
+      { lab1: null },
+      { custom_marks: { lab1: 8 } }
+    );
+    expect(cleared).toEqual({
+      ok: true,
+      patch: { lab1: null, lab_work: null },
+    });
+
+    // Rejects prototype / unknown keys in reconcileDynamicMarksPatch
+    expect(reconcileDynamicMarksPatch(customSplit, JSON.parse('{"prototype":1}'), null).ok).toBe(
+      false
+    );
+    expect(reconcileDynamicMarksPatch(customSplit, { rogue: 1 }, null).ok).toBe(false);
+  });
+
+  it("enforces session IDOR isolation, validation, and 42P01 503 handling on /api/subjects CRUD", async () => {
+    const deviceA = "11111111-1111-4111-8111-111111111121";
+    const profileA = "22222222-2222-4222-8222-222222222221";
+    const deviceB = "33333333-3333-4333-8333-333333333322";
+    const profileB = "44444444-4444-4444-8444-444444444422";
+
+    let migrationMissing = false;
+    const rowsByProfile = new Map<string, any[]>([
+      [
+        profileA,
+        [
+          {
+            profile_id: profileA,
+            code: "MBA131",
+            short_name: "A/C",
+            full_name: "Financial Accounting",
+            trimester: 1,
+            sort_order: 1,
+            color_hex: "#60A5FA",
+            split_up: null,
+            is_archived: false,
+          },
+        ],
+      ],
+      [
+        profileB,
+        [
+          {
+            profile_id: profileB,
+            code: "MBAB99",
+            short_name: "ONLYB",
+            full_name: "Profile B Only",
+            trimester: 1,
+            sort_order: 1,
+            color_hex: "#60A5FA",
+            split_up: null,
+            is_archived: false,
+          },
+        ],
+      ],
+    ]);
+    const deletedMarksFilter: any[] = [];
+    const renameCalls: any[] = [];
+
+    const mockSupabase = {
+      rpc: vi.fn(async (fn: string, params: Record<string, any>) => {
+        if (migrationMissing) {
+          return { data: null, error: { code: "42P01", message: 'relation "profile_subjects" does not exist' } };
+        }
+        if (fn === "ensure_profile_subjects") {
+          return { data: rowsByProfile.get(params.p_profile_id) ?? [], error: null };
+        }
+        if (fn === "rename_profile_subject") {
+          renameCalls.push(params);
+          const list = rowsByProfile.get(params.p_profile_id) ?? [];
+          const target = list.find((r) => r.code === params.p_old_code);
+          if (target) {
+            target.code = params.p_new_code;
+            target.short_name = params.p_short_name;
+            target.full_name = params.p_full_name;
+            target.trimester = params.p_trimester;
+            target.color_hex = params.p_color_hex;
+            target.split_up = params.p_split_up;
+          }
+          return { data: null, error: null };
+        }
+        return { data: null, error: null };
+      }),
+      from: vi.fn((table: string) => {
+        if (table === "devices") {
+          return {
+            select: () => ({
+              eq: (_col: string, val: string) => ({
+                maybeSingle: async () => {
+                  if (val === deviceA) {
+                    return { data: { device_id: deviceA, profile_id: profileA, revoked_at: null }, error: null };
+                  }
+                  if (val === deviceB) {
+                    return { data: { device_id: deviceB, profile_id: profileB, revoked_at: null }, error: null };
+                  }
+                  return { data: null, error: null };
+                },
+              }),
+            }),
+          };
+        }
+        if (table === "profile_subjects") {
+          return {
+            select: () => ({
+              eq: (_col: string, pid: string) => ({
+                order: () => ({
+                  order: async () => ({ data: rowsByProfile.get(pid) ?? [], error: null }),
+                }),
+              }),
+            }),
+            insert: (row: any) => ({
+              select: () => ({
+                single: async () => {
+                  const list = rowsByProfile.get(row.profile_id) ?? [];
+                  list.push(row);
+                  rowsByProfile.set(row.profile_id, list);
+                  return { data: row, error: null };
+                },
+              }),
+            }),
+            update: (patch: Record<string, any>) => ({
+              eq: (_c1: string, pid: string) => ({
+                eq: async (_c2: string, code: string) => {
+                  const list = rowsByProfile.get(pid) ?? [];
+                  const target = list.find((r) => r.code === code);
+                  if (target) Object.assign(target, patch);
+                  return { error: null };
+                },
+              }),
+            }),
+            delete: () => ({
+              eq: (_c1: string, pid: string) => ({
+                eq: async (_c2: string, code: string) => {
+                  const list = rowsByProfile.get(pid) ?? [];
+                  rowsByProfile.set(
+                    pid,
+                    list.filter((r) => r.code !== code)
+                  );
+                  return { error: null };
+                },
+              }),
+            }),
+          };
+        }
+        if (table === "marks") {
+          return {
+            delete: () => ({
+              eq: (_c1: string, pid: string) => ({
+                eq: async (_c2: string, code: string) => {
+                  deletedMarksFilter.push({ pid, code });
+                  return { error: null };
+                },
+              }),
+            }),
+          };
+        }
+        return {};
+      }),
+    };
+
+    vi.doMock("@/lib/server/supabaseAdmin", () => ({
+      getSupabaseAdmin: () => mockSupabase,
+    }));
+
+    const { clearMemoryRateLimits } = await import("@/lib/server/rateLimit");
+    clearMemoryRateLimits();
+
+    const { POST } = await import("@/app/api/subjects/route");
+    const { PATCH, DELETE } = await import("@/app/api/subjects/[subjectCode]/route");
+
+    const tokenA = signSessionToken(deviceA, TEST_SECRET);
+    const validSplit = [
+      { key: "cia1", label: "CIA 1", shortLabel: "CIA1", group: "internal", maxRaw: 40, weight: 40 },
+      { key: "end_sem", label: "End Sem", shortLabel: "END", group: "end", maxRaw: 60, weight: 60 },
+    ];
+
+    // 1. Unauthenticated POST/PATCH/DELETE rejected (401)
+    expect(
+      (
+        await POST(
+          new Request("http://localhost/api/subjects", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              code: "MBA901",
+              short_name: "NEW",
+              full_name: "New Subject",
+              trimester: 1,
+              split_up: validSplit,
+            }),
+          })
+        )
+      ).status
+    ).toBe(401);
+
+    // 2. Validation rejects malformed payload and strict-mode rejects injected profile_id
+    const badCreate = await POST(
+      new Request("http://localhost/api/subjects", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          cookie: `mba_device_session=${encodeURIComponent(tokenA)}`,
+        },
+        body: JSON.stringify({
+          code: "MBA901",
+          short_name: "NEW",
+          full_name: "New Subject",
+          trimester: 1,
+          split_up: validSplit,
+          profile_id: profileB,
+        }),
+      })
+    );
+    expect(badCreate.status).toBe(400);
+
+    // 3. Valid POST creates subject strictly on server-derived profileA
+    const createRes = await POST(
+      new Request("http://localhost/api/subjects", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          cookie: `mba_device_session=${encodeURIComponent(tokenA)}`,
+        },
+        body: JSON.stringify({
+          code: "MBA901",
+          short_name: "NEW",
+          full_name: "New Subject",
+          trimester: 2,
+          color_hex: "#2dd4bf",
+          split_up: validSplit,
+        }),
+      })
+    );
+    expect(createRes.status).toBe(201);
+    const createJson = await createRes.json();
+    expect(createJson.subject.code).toBe("MBA901");
+    expect(createJson.subject.color_hex).toBe("#2DD4BF");
+    expect(rowsByProfile.get(profileA)!.some((r) => r.code === "MBA901")).toBe(true);
+    expect(rowsByProfile.get(profileB)!.some((r) => r.code === "MBA901")).toBe(false);
+
+    // 4. IDOR check: profileA cannot PATCH or DELETE profileB's subject MBAB99 (404)
+    const idorPatch = await PATCH(
+      new Request("http://localhost/api/subjects/MBAB99", {
+        method: "PATCH",
+        headers: {
+          "Content-Type": "application/json",
+          cookie: `mba_device_session=${encodeURIComponent(tokenA)}`,
+        },
+        body: JSON.stringify({ short_name: "HACK" }),
+      }),
+      { params: { subjectCode: "MBAB99" } }
+    );
+    expect(idorPatch.status).toBe(404);
+
+    const idorDelete = await DELETE(
+      new Request("http://localhost/api/subjects/MBAB99", {
+        method: "DELETE",
+        headers: { cookie: `mba_device_session=${encodeURIComponent(tokenA)}` },
+      }),
+      { params: { subjectCode: "MBAB99" } }
+    );
+    expect(idorDelete.status).toBe(404);
+    expect(rowsByProfile.get(profileB)).toHaveLength(1);
+
+    // 5. PATCH validation rejects empty payload (400), rename uses RPC scoped to profileA
+    const emptyPatch = await PATCH(
+      new Request("http://localhost/api/subjects/MBA901", {
+        method: "PATCH",
+        headers: {
+          "Content-Type": "application/json",
+          cookie: `mba_device_session=${encodeURIComponent(tokenA)}`,
+        },
+        body: JSON.stringify({}),
+      }),
+      { params: { subjectCode: "MBA901" } }
+    );
+    expect(emptyPatch.status).toBe(400);
+
+    const renameRes = await PATCH(
+      new Request("http://localhost/api/subjects/MBA901", {
+        method: "PATCH",
+        headers: {
+          "Content-Type": "application/json",
+          cookie: `mba_device_session=${encodeURIComponent(tokenA)}`,
+        },
+        body: JSON.stringify({ code: "MBA902", short_name: "REN" }),
+      }),
+      { params: { subjectCode: "MBA901" } }
+    );
+    expect(renameRes.status).toBe(200);
+    const renameJson = await renameRes.json();
+    expect(renameJson.renamedFrom).toBe("MBA901");
+    expect(renameJson.renamedTo).toBe("MBA902");
+    expect(renameCalls[0].p_profile_id).toBe(profileA);
+
+    // 6. DELETE archives by default and purges marks when purgeMarks=1
+    const archiveRes = await DELETE(
+      new Request("http://localhost/api/subjects/MBA902", {
+        method: "DELETE",
+        headers: { cookie: `mba_device_session=${encodeURIComponent(tokenA)}` },
+      }),
+      { params: { subjectCode: "MBA902" } }
+    );
+    expect(archiveRes.status).toBe(200);
+    expect((await archiveRes.json()).archived).toBe(true);
+
+    const purgeRes = await DELETE(
+      new Request("http://localhost/api/subjects/MBA902?purgeMarks=1", {
+        method: "DELETE",
+        headers: { cookie: `mba_device_session=${encodeURIComponent(tokenA)}` },
+      }),
+      { params: { subjectCode: "MBA902" } }
+    );
+    expect(purgeRes.status).toBe(200);
+    expect((await purgeRes.json()).deleted).toBe(true);
+    expect(deletedMarksFilter).toEqual([{ pid: profileA, code: "MBA902" }]);
+
+    // 7. Missing migration 42P01 returns 503 cleanly on POST, PATCH, and DELETE
+    migrationMissing = true;
+    const post503 = await POST(
+      new Request("http://localhost/api/subjects", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          cookie: `mba_device_session=${encodeURIComponent(tokenA)}`,
+        },
+        body: JSON.stringify({
+          code: "MBA903",
+          short_name: "M503",
+          full_name: "Migration Check",
+          trimester: 1,
+          split_up: validSplit,
+        }),
+      })
+    );
+    expect(post503.status).toBe(503);
+
+    const patch503 = await PATCH(
+      new Request("http://localhost/api/subjects/MBA131", {
+        method: "PATCH",
+        headers: {
+          "Content-Type": "application/json",
+          cookie: `mba_device_session=${encodeURIComponent(tokenA)}`,
+        },
+        body: JSON.stringify({ short_name: "X" }),
+      }),
+      { params: { subjectCode: "MBA131" } }
+    );
+    expect(patch503.status).toBe(503);
+
+    const delete503 = await DELETE(
+      new Request("http://localhost/api/subjects/MBA131", {
+        method: "DELETE",
+        headers: { cookie: `mba_device_session=${encodeURIComponent(tokenA)}` },
+      }),
+      { params: { subjectCode: "MBA131" } }
+    );
+    expect(delete503.status).toBe(503);
+  });
+
+  it("falls back gracefully in resolveProfileSubject on 42P01/PGRST205 and saves custom_marks via PUT /api/marks/[subjectCode]", async () => {
+    const deviceId = "55555555-5555-4555-8555-555555555523";
+    const profileId = "66666666-6666-4666-8666-666666666623";
+
+    // Part A: resolveProfileSubject zero-downtime fallback on 42P01 and PGRST205
+    let psErrorCode: "42P01" | "PGRST205" = "42P01";
+    const fallbackSupabase = {
+      from: (table: string) => {
+        if (table === "profile_subjects") {
+          return {
+            select: () => ({
+              eq: () => ({
+                eq: () => ({
+                  maybeSingle: async () => ({
+                    data: null,
+                    error: {
+                      code: psErrorCode,
+                      message: 'relation "public.profile_subjects" does not exist',
+                    },
+                  }),
+                }),
+              }),
+            }),
+          };
+        }
+        if (table === "subjects") {
+          return {
+            select: async () => ({ data: [{ code: "MBA131" }], error: null }),
+          };
+        }
+        return {};
+      },
+    };
+
+    vi.doMock("@/lib/server/supabaseAdmin", () => ({
+      getSupabaseAdmin: () => fallbackSupabase,
+    }));
+
+    const { clearSubjectsCache } = await import("@/lib/server/subjectsCache");
+    const { resolveProfileSubject } = await import("@/lib/server/marksHelpers");
+    clearSubjectsCache();
+
+    const resolved42P01 = await resolveProfileSubject(fallbackSupabase as any, profileId, "MBA131");
+    expect(resolved42P01).not.toBeNull();
+    expect(resolved42P01!.isCustomized).toBe(false);
+    expect(resolved42P01!.splitUp).toHaveLength(5);
+
+    psErrorCode = "PGRST205";
+    clearSubjectsCache();
+    const resolvedPgrst = await resolveProfileSubject(fallbackSupabase as any, profileId, "MBA131");
+    expect(resolvedPgrst).not.toBeNull();
+    expect(resolvedPgrst!.isCustomized).toBe(false);
+
+    // Part B: PUT /api/marks/[subjectCode] with custom split-up & custom_marks
+    vi.resetModules();
+    const customSplit = [
+      { key: "cia1", label: "CIA 1", shortLabel: "CIA1", group: "internal", maxRaw: 20, weight: 20 },
+      {
+        key: "lab_work",
+        label: "Lab Work",
+        shortLabel: "LAB",
+        group: "internal",
+        maxRaw: 30,
+        weight: 30,
+        subItems: { count: 2, maxEach: 15, mode: "sum", keyPrefix: "lab" },
+      },
+      { key: "end_sem", label: "End Sem", shortLabel: "END", group: "end", maxRaw: 50, weight: 50 },
+    ];
+    const updatePayloads: any[] = [];
+
+    const customMarksSupabase = {
+      from: (table: string) => {
+        if (table === "devices") {
+          return {
+            select: () => ({
+              eq: () => ({
+                maybeSingle: async () => ({
+                  data: { device_id: deviceId, profile_id: profileId, revoked_at: null },
+                  error: null,
+                }),
+              }),
+            }),
+          };
+        }
+        if (table === "profile_subjects") {
+          return {
+            select: () => ({
+              eq: () => ({
+                eq: () => ({
+                  maybeSingle: async () => ({
+                    data: {
+                      code: "CUST101",
+                      short_name: "CUST",
+                      full_name: "Custom Course",
+                      trimester: 3,
+                      sort_order: 1,
+                      color_hex: "#38BDF8",
+                      split_up: customSplit,
+                      is_archived: false,
+                    },
+                    error: null,
+                  }),
+                }),
+              }),
+            }),
+          };
+        }
+        if (table === "marks") {
+          return {
+            select: () => ({
+              eq: () => ({
+                eq: () => ({
+                  maybeSingle: async () => ({
+                    data: {
+                      cia1: 15,
+                      cia2: null,
+                      class_participation: null,
+                      mcq1: null,
+                      mcq2: null,
+                      mcq3: null,
+                      mcq4: null,
+                      mcq5: null,
+                      cia3: null,
+                      end_sem: null,
+                      custom_marks: { lab1: 12 },
+                    },
+                    error: null,
+                  }),
+                }),
+              }),
+            }),
+            update: (payload: any) => {
+              updatePayloads.push(payload);
+              return {
+                eq: () => ({
+                  eq: async () => ({ error: null }),
+                }),
+              };
+            },
+          };
+        }
+        return {};
+      },
+    };
+
+    vi.doMock("@/lib/server/supabaseAdmin", () => ({
+      getSupabaseAdmin: () => customMarksSupabase,
+    }));
+
+    const { clearMemoryRateLimits } = await import("@/lib/server/rateLimit");
+    clearMemoryRateLimits();
+    const { PUT } = await import("@/app/api/marks/[subjectCode]/route");
+    const token = signSessionToken(deviceId, TEST_SECRET);
+
+    // Accepts custom maxRaw (45 <= 50) & custom_marks sub-item rollup (lab1=12 + lab2=14 => lab_work=26)
+    const okRes = await PUT(
+      new Request("http://localhost/api/marks/CUST101", {
+        method: "PUT",
+        headers: {
+          "Content-Type": "application/json",
+          cookie: `mba_device_session=${encodeURIComponent(token)}`,
+        },
+        body: JSON.stringify({ end_sem: 45, custom_marks: { lab2: 14 } }),
+      }),
+      { params: { subjectCode: "CUST101" } }
+    );
+    expect(okRes.status).toBe(200);
+    const okJson = await okRes.json();
+    expect(updatePayloads).toHaveLength(1);
+    expect(updatePayloads[0].end_sem).toBe(45);
+    expect(updatePayloads[0].custom_marks).toEqual({
+      lab1: 12,
+      lab2: 14,
+      lab_work: 26,
+    });
+    expect(okJson.marks.custom_marks).toEqual({
+      lab1: 12,
+      lab2: 14,
+      lab_work: 26,
+    });
+
+    // Rejects out-of-bounds sub-item (> maxEach 15)
+    const badRes = await PUT(
+      new Request("http://localhost/api/marks/CUST101", {
+        method: "PUT",
+        headers: {
+          "Content-Type": "application/json",
+          cookie: `mba_device_session=${encodeURIComponent(token)}`,
+        },
+        body: JSON.stringify({ custom_marks: { lab2: 16 } }),
+      }),
+      { params: { subjectCode: "CUST101" } }
+    );
+    expect(badRes.status).toBe(400);
+  });
+
+  it("enforces validation, rate limit, unauthenticated access, and optional profile_id on POST /api/support", async () => {
+    const deviceId = "77777777-7777-4777-8777-777777777724";
+    const profileId = "88888888-8888-4888-8888-888888888824";
+    const insertedTickets: any[] = [];
+    let dbRlAllowed = true;
+    let dbRlRetryAfter = 0;
+
+    const mockSupabase = {
+      rpc: vi.fn(async () => ({
+        data: [{ allowed: dbRlAllowed, remaining: dbRlAllowed ? 10 : 0, retry_after_seconds: dbRlRetryAfter }],
+        error: null,
+      })),
+      from: vi.fn((table: string) => {
+        if (table === "devices") {
+          return {
+            select: () => ({
+              eq: () => ({
+                maybeSingle: async () => ({
+                  data: { device_id: deviceId, profile_id: profileId, revoked_at: null },
+                  error: null,
+                }),
+              }),
+            }),
+          };
+        }
+        if (table === "support_queries") {
+          return {
+            insert: (row: any) => {
+              insertedTickets.push(row);
+              return {
+                select: () => ({
+                  single: async () => ({
+                    data: {
+                      id: `99999999-9999-4999-8999-99999999990${insertedTickets.length}`,
+                      created_at: "2026-12-14T12:00:00Z",
+                    },
+                    error: null,
+                  }),
+                }),
+              };
+            },
+          };
+        }
+        return {};
+      }),
+    };
+
+    vi.doMock("@/lib/server/supabaseAdmin", () => ({
+      getSupabaseAdmin: () => mockSupabase,
+    }));
+
+    const { clearMemoryRateLimits } = await import("@/lib/server/rateLimit");
+    clearMemoryRateLimits();
+    const { POST } = await import("@/app/api/support/route");
+
+    // 1. Validation rejects invalid email and unknown keys
+    const badEmailRes = await POST(
+      new Request("http://localhost/api/support", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          sender_email: "not-an-email",
+          category: "bug",
+          subject: "Help",
+          message: "Details here",
+        }),
+      })
+    );
+    expect(badEmailRes.status).toBe(400);
+
+    // 2. Unauthenticated request is allowed and stores null profile_id/device_id
+    const unauthRes = await POST(
+      new Request("http://localhost/api/support", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          sender_name: "Guest User",
+          sender_email: "Guest@Example.COM",
+          category: "sync_recovery",
+          subject: "Lost recovery key",
+          message: "Need help recovering my profile.",
+        }),
+      })
+    );
+    expect(unauthRes.status).toBe(201);
+    expect(insertedTickets[0]).toMatchObject({
+      profile_id: null,
+      device_id: null,
+      sender_email: "guest@example.com",
+      category: "sync_recovery",
+      status: "open",
+    });
+
+    // 3. Authenticated request attaches server-resolved profile_id and device_id
+    const token = signSessionToken(deviceId, TEST_SECRET);
+    const authRes = await POST(
+      new Request("http://localhost/api/support", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          cookie: `mba_device_session=${encodeURIComponent(token)}`,
+        },
+        body: JSON.stringify({
+          sender_email: "student@example.com",
+          reg_no: "2410506",
+          category: "grading",
+          subject: "Custom split-up question",
+          message: "Weights look slightly off.",
+        }),
+      })
+    );
+    expect(authRes.status).toBe(201);
+    expect(insertedTickets[1]).toMatchObject({
+      profile_id: profileId,
+      device_id: deviceId,
+      reg_no: "2410506",
+      category: "grading",
+    });
+
+    // 4. Rate limit returns 429 with Retry-After
+    dbRlAllowed = false;
+    dbRlRetryAfter = 300;
+    const rlRes = await POST(
+      new Request("http://localhost/api/support", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          sender_email: "student@example.com",
+          category: "other",
+          subject: "Rate limit test",
+          message: "Testing 429.",
+        }),
+      })
+    );
+    expect(rlRes.status).toBe(429);
+    expect(rlRes.headers.get("Retry-After")).toBe("300");
+  });
+
+  it("enforces admin auth, strict origin, and Zod validation on PATCH & DELETE /api/admin/support/[id]", async () => {
+    const ticketId = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
+    const auditLogs: any[] = [];
+    let currentTicket: Record<string, any> | null = {
+      id: ticketId,
+      profile_id: "22222222-2222-4222-8222-222222222221",
+      device_id: null,
+      sender_name: "Alice",
+      sender_email: "alice@example.com",
+      reg_no: "2410001",
+      category: "bug",
+      subject: "Crash on load",
+      message: "Blank screen",
+      status: "open",
+      admin_notes: null,
+      resolved_at: null,
+      created_at: "2026-12-14T10:00:00Z",
+      updated_at: "2026-12-14T10:00:00Z",
+    };
+
+    const mockSupabase = {
+      from: vi.fn((table: string) => {
+        if (table === "admin_revoked_tokens") {
+          return {
+            select: () => ({
+              eq: () => ({
+                gt: () => ({
+                  maybeSingle: async () => ({ data: null, error: null }),
+                }),
+              }),
+            }),
+          };
+        }
+        if (table === "support_queries") {
+          return {
+            update: (patch: Record<string, any>) => ({
+              eq: (_col: string, id: string) => ({
+                select: () => ({
+                  maybeSingle: async () => {
+                    if (!currentTicket || currentTicket.id !== id) {
+                      return { data: null, error: null };
+                    }
+                    currentTicket = { ...currentTicket, ...patch };
+                    return { data: currentTicket, error: null };
+                  },
+                }),
+              }),
+            }),
+            delete: () => ({
+              eq: (_col: string, id: string) => ({
+                select: () => ({
+                  maybeSingle: async () => {
+                    if (!currentTicket || currentTicket.id !== id) {
+                      return { data: null, error: null };
+                    }
+                    const deleted = {
+                      id: currentTicket.id,
+                      profile_id: currentTicket.profile_id,
+                      category: currentTicket.category,
+                    };
+                    currentTicket = null;
+                    return { data: deleted, error: null };
+                  },
+                }),
+              }),
+            }),
+          };
+        }
+        if (table === "security_events") {
+          return {
+            insert: vi.fn(async (evt: any) => {
+              auditLogs.push(evt);
+              return { error: null };
+            }),
+          };
+        }
+        return {};
+      }),
+    };
+
+    vi.doMock("@/lib/server/supabaseAdmin", () => ({
+      getSupabaseAdmin: () => mockSupabase,
+    }));
+
+    const { signAdminSessionToken } = await import("@/lib/server/adminAuth");
+    const adminToken = signAdminSessionToken("philip_admin");
+    const studentToken = signSessionToken("11111111-1111-4111-8111-111111111111", TEST_SECRET);
+
+    const { PATCH, DELETE } = await import("@/app/api/admin/support/[id]/route");
+
+    // 1. Rejects unauthenticated and student device cookies (401)
+    const unauthPatch = await PATCH(
+      new Request(`https://scoretracker-lyart.vercel.app/api/admin/support/${ticketId}`, {
+        method: "PATCH",
+        headers: {
+          "Content-Type": "application/json",
+          origin: "https://scoretracker-lyart.vercel.app",
+          cookie: `mba_device_session=${encodeURIComponent(studentToken)}`,
+        },
+        body: JSON.stringify({ status: "resolved" }),
+      }),
+      { params: { id: ticketId } }
+    );
+    expect(unauthPatch.status).toBe(401);
+
+    const unauthDelete = await DELETE(
+      new Request(`https://scoretracker-lyart.vercel.app/api/admin/support/${ticketId}`, {
+        method: "DELETE",
+        headers: { origin: "https://scoretracker-lyart.vercel.app" },
+      }),
+      { params: { id: ticketId } }
+    );
+    expect(unauthDelete.status).toBe(401);
+
+    // 2. Strict origin blocks missing Origin/Referer and cross-site Origin in production
+    const prevNodeEnv = process.env.NODE_ENV;
+    (process.env as Record<string, string | undefined>).NODE_ENV = "production";
+    try {
+      const strippedOriginPatch = await PATCH(
+        new Request(`https://scoretracker-lyart.vercel.app/api/admin/support/${ticketId}`, {
+          method: "PATCH",
+          headers: {
+            "Content-Type": "application/json",
+            cookie: `mba_admin_session=${encodeURIComponent(adminToken)}`,
+          },
+          body: JSON.stringify({ status: "in_progress" }),
+        }),
+        { params: { id: ticketId } }
+      );
+      expect(strippedOriginPatch.status).toBe(403);
+
+      const crossOriginDelete = await DELETE(
+        new Request(`https://scoretracker-lyart.vercel.app/api/admin/support/${ticketId}`, {
+          method: "DELETE",
+          headers: {
+            origin: "https://evil.example.com",
+            cookie: `mba_admin_session=${encodeURIComponent(adminToken)}`,
+          },
+        }),
+        { params: { id: ticketId } }
+      );
+      expect(crossOriginDelete.status).toBe(403);
+
+      // 3. Zod validation rejects invalid UUID and invalid/empty PATCH body (400)
+      const badUuidRes = await PATCH(
+        new Request("https://scoretracker-lyart.vercel.app/api/admin/support/not-a-uuid", {
+          method: "PATCH",
+          headers: {
+            "Content-Type": "application/json",
+            origin: "https://scoretracker-lyart.vercel.app",
+            cookie: `mba_admin_session=${encodeURIComponent(adminToken)}`,
+          },
+          body: JSON.stringify({ status: "resolved" }),
+        }),
+        { params: { id: "not-a-uuid" } }
+      );
+      expect(badUuidRes.status).toBe(400);
+
+      const emptyPatchRes = await PATCH(
+        new Request(`https://scoretracker-lyart.vercel.app/api/admin/support/${ticketId}`, {
+          method: "PATCH",
+          headers: {
+            "Content-Type": "application/json",
+            origin: "https://scoretracker-lyart.vercel.app",
+            cookie: `mba_admin_session=${encodeURIComponent(adminToken)}`,
+          },
+          body: JSON.stringify({}),
+        }),
+        { params: { id: ticketId } }
+      );
+      expect(emptyPatchRes.status).toBe(400);
+
+      // 4. Valid same-origin PATCH & DELETE succeed and log audit events
+      const okPatch = await PATCH(
+        new Request(`https://scoretracker-lyart.vercel.app/api/admin/support/${ticketId}`, {
+          method: "PATCH",
+          headers: {
+            "Content-Type": "application/json",
+            origin: "https://scoretracker-lyart.vercel.app",
+            cookie: `mba_admin_session=${encodeURIComponent(adminToken)}`,
+          },
+          body: JSON.stringify({ status: "resolved", admin_notes: "Fixed in v2" }),
+        }),
+        { params: { id: ticketId } }
+      );
+      expect(okPatch.status).toBe(200);
+      const patchJson = await okPatch.json();
+      expect(patchJson.query.status).toBe("resolved");
+      expect(patchJson.query.admin_notes).toBe("Fixed in v2");
+      expect(typeof patchJson.query.resolved_at).toBe("string");
+
+      const okDelete = await DELETE(
+        new Request(`https://scoretracker-lyart.vercel.app/api/admin/support/${ticketId}`, {
+          method: "DELETE",
+          headers: {
+            origin: "https://scoretracker-lyart.vercel.app",
+            cookie: `mba_admin_session=${encodeURIComponent(adminToken)}`,
+          },
+        }),
+        { params: { id: ticketId } }
+      );
+      expect(okDelete.status).toBe(200);
+      expect(await okDelete.json()).toEqual({ ok: true, id: ticketId });
+      expect(auditLogs.map((e) => e.event_type)).toEqual([
+        "admin_support_updated",
+        "admin_support_deleted",
+      ]);
+    } finally {
+      (process.env as Record<string, string | undefined>).NODE_ENV = prevNodeEnv;
+    }
+  });
+});

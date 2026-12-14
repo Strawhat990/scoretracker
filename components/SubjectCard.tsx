@@ -1,14 +1,19 @@
 "use client";
 
 import { memo, useEffect, useRef, useState, CSSProperties } from "react";
-import { Subject, Marks } from "@/types";
+import { Subject, SubjectComponent, Marks } from "@/types";
 import {
-  MAX,
+  LEGACY_MARK_KEYS,
+  MCQ_FIELDS,
   computeGrade,
-  computeMcqClassParticipation,
-  isMcqSubject,
+  computeSubItemsScore,
+  getComponentRawValue,
+  getComponentScaledValue,
+  getDefaultSplitUp,
+  getSubItemKeys,
 } from "@/lib/grading";
 import { getSubjectColor } from "@/lib/subjectColors";
+import SpotlightCard from "@/components/reactbits/SpotlightCard";
 import MarkInput from "./MarkInput";
 import ProgressSeal from "./ProgressSeal";
 
@@ -24,16 +29,22 @@ interface SubjectCardProps {
   index?: number;
 }
 
-const FIELDS: {
-  key: keyof Pick<Marks, "cia1" | "cia2" | "class_participation" | "cia3">;
-  label: string;
-  max: number;
-}[] = [
-  { key: "cia1", label: "CIA 1", max: MAX.cia1 },
-  { key: "cia2", label: "CIA 2 (Mid Sem)", max: MAX.cia2 },
-  { key: "class_participation", label: "Class Participation", max: MAX.class_participation },
-  { key: "cia3", label: "CIA 3", max: MAX.cia3 },
-];
+function isLegacyMarkKey(key: string): key is keyof Marks {
+  return LEGACY_MARK_KEYS.has(key) || (MCQ_FIELDS as readonly string[]).includes(key);
+}
+
+function readMarkValue(marks: Partial<Marks>, key: string): number | null {
+  if (isLegacyMarkKey(key)) {
+    const val = marks[key];
+    return typeof val === "number" && Number.isFinite(val) ? val : null;
+  }
+  const customVal = marks.custom_marks?.[key];
+  return typeof customVal === "number" && Number.isFinite(customVal) ? customVal : null;
+}
+
+function formatNum(value: number): string {
+  return Number.isInteger(value) ? String(value) : Number(value.toFixed(1)).toString();
+}
 
 function SubjectCard({
   subject,
@@ -61,8 +72,15 @@ function SubjectCard({
     else el.setAttribute("inert", "");
   }, [open]);
 
-  const grade = computeGrade(marks);
-  const color = getSubjectColor(subject.code);
+  const splitUp =
+    Array.isArray(subject.split_up) && subject.split_up.length > 0
+      ? subject.split_up
+      : getDefaultSplitUp(subject.code);
+  const internalComps = splitUp.filter((c) => c.group === "internal");
+  const endComps = splitUp.filter((c) => c.group === "end");
+
+  const grade = computeGrade(marks, splitUp);
+  const color = getSubjectColor(subject.code, subject.color_hex);
 
   // Stagger delay: first 4 cards get individual delays, rest arrive with card 4
   const staggerDelay = Math.min(index, 3) * 50;
@@ -73,8 +91,178 @@ function SubjectCard({
     "--delay": `${staggerDelay}ms`,
   } as CSSProperties;
 
+  const handleComponentChange = (comp: SubjectComponent, val: number | null) => {
+    if (isLegacyMarkKey(comp.key)) {
+      onChange(subject.code, comp.key, val);
+      return;
+    }
+    onBatchChange?.(subject.code, {
+      custom_marks: { [comp.key]: val },
+    });
+  };
+
+  const handleSubItemChange = (
+    comp: SubjectComponent,
+    subKeys: string[],
+    subKey: string,
+    val: number | null
+  ) => {
+    const sub = comp.subItems;
+    if (!sub) return;
+
+    if (
+      !onBatchChange &&
+      onMcqChange &&
+      comp.key === "class_participation" &&
+      (MCQ_FIELDS as readonly string[]).includes(subKey)
+    ) {
+      onMcqChange(subject.code, subKey as keyof Marks, val);
+      return;
+    }
+
+    const subValues: Record<string, number | null> = {};
+    for (const key of subKeys) {
+      subValues[key] = key === subKey ? val : readMarkValue(marks, key);
+    }
+    const rolledUpRaw = computeSubItemsScore(
+      subValues,
+      { ...sub, keys: subKeys },
+      comp.maxRaw
+    );
+
+    const patch: Partial<Marks> = {};
+    const customPatch: Record<string, number | null> = {};
+
+    if (isLegacyMarkKey(subKey)) {
+      (patch as Record<string, number | null>)[subKey] = val;
+    } else {
+      customPatch[subKey] = val;
+    }
+
+    if (isLegacyMarkKey(comp.key)) {
+      (patch as Record<string, number | null>)[comp.key] = rolledUpRaw;
+    } else {
+      customPatch[comp.key] = rolledUpRaw;
+    }
+
+    if (Object.keys(customPatch).length > 0) {
+      patch.custom_marks = customPatch;
+    }
+
+    if (onBatchChange) {
+      onBatchChange(subject.code, patch);
+    } else {
+      for (const [k, v] of Object.entries(patch)) {
+        if (k !== "custom_marks") {
+          onChange(subject.code, k as keyof Marks, v as number | null);
+        }
+      }
+    }
+  };
+
+  const renderComponent = (comp: SubjectComponent, singleEndLayout = false) => {
+    const hasSubItems = Boolean(comp.subItems && comp.subItems.count > 0);
+    if (hasSubItems && comp.subItems) {
+      const sub = comp.subItems;
+      const subKeys = getSubItemKeys(comp);
+      const isDefaultMcq =
+        comp.key === "class_participation" &&
+        sub.count === 5 &&
+        (!sub.keyPrefix || sub.keyPrefix === "mcq");
+      const rawParent = getComponentRawValue(marks, comp);
+      const scaledParent = getComponentScaledValue(marks, comp);
+      const subColsClass =
+        sub.count <= 4 ? "grid-cols-2 gap-2 sm:grid-cols-4" : "grid-cols-3 gap-2 sm:grid-cols-5";
+
+      return (
+        <div
+          key={comp.key}
+          className="col-span-2 sm:col-span-4 rounded-xl border border-white/5 bg-white/[0.02] p-3"
+        >
+          <div className="mb-3 flex items-center justify-between gap-2">
+            <span className="text-[11px] font-semibold uppercase tracking-wide text-white/80">
+              {comp.label}{" "}
+              <span className="text-white/50">
+                {isDefaultMcq ? "(5 MCQs)" : `(${sub.count} × ${formatNum(sub.maxEach)})`}
+              </span>
+            </span>
+            <span className="shrink-0 font-mono text-[11px] text-white/80">
+              {(rawParent ?? 0).toFixed(1)} / {formatNum(comp.maxRaw)}
+              {comp.weight !== comp.maxRaw && (
+                <span className="ml-1 text-white/45">
+                  (→{(scaledParent ?? 0).toFixed(1)}/{formatNum(comp.weight)})
+                </span>
+              )}
+            </span>
+          </div>
+          <div className={`grid ${subColsClass}`}>
+            {subKeys.map((subKey, idx) => {
+              const itemLabel = `${sub.labelPrefix ?? "#"}${idx + 1}`;
+              return (
+                <label key={subKey} className="flex flex-col justify-between text-center">
+                  <span className="mb-1 block text-[10px] font-medium text-white/70">
+                    {itemLabel}{" "}
+                    <span className="text-white/50">/{formatNum(sub.maxEach)}</span>
+                  </span>
+                  <MarkInput
+                    ariaLabel={`${subject.code} ${comp.label} ${itemLabel}`}
+                    className="glass-input text-center px-1.5"
+                    value={readMarkValue(marks, subKey)}
+                    max={sub.maxEach}
+                    step={0.5}
+                    onChange={(val) => handleSubItemChange(comp, subKeys, subKey, val)}
+                  />
+                </label>
+              );
+            })}
+          </div>
+        </div>
+      );
+    }
+
+    const rawVal = readMarkValue(marks, comp.key);
+    const scaledVal = comp.weight !== comp.maxRaw ? getComponentScaledValue(marks, comp) : null;
+
+    return (
+      <label
+        key={comp.key}
+        className={
+          singleEndLayout
+            ? "block flex-1 max-w-[160px]"
+            : "flex flex-col justify-between"
+        }
+      >
+        <span className="mb-1 block text-[11px] font-medium text-white/70">
+          {comp.label}
+          <span className="ml-1 text-white/50">/{formatNum(comp.maxRaw)}</span>
+          {comp.weight !== comp.maxRaw && (
+            <span className="ml-1 font-mono text-[10px] text-white/40">
+              →{scaledVal != null ? `${scaledVal.toFixed(1)}/` : ""}
+              {formatNum(comp.weight)}
+            </span>
+          )}
+        </span>
+        <MarkInput
+          ariaLabel={`${subject.code} ${comp.label}`}
+          value={rawVal}
+          max={comp.maxRaw}
+          step={0.5}
+          onChange={(val) => handleComponentChange(comp, val)}
+        />
+      </label>
+    );
+  };
+
   return (
-    <div className={`glass-card rounded-card card-enter ${open ? "is-open" : ""}`} style={cardStyle}>
+    <SpotlightCard
+      className={`glass-card rounded-card card-enter p-0 ${open ? "is-open" : ""}`}
+      style={cardStyle}
+      spotlightColor={color.accent}
+      intensity={0.28}
+      spotlightSize={260}
+      borderGlow={0.55}
+      theme="dark"
+    >
       {/* Header row — always visible, tap to expand */}
       <button
         type="button"
@@ -100,13 +288,15 @@ function SubjectCard({
           <div className="flex flex-col items-end">
             <span className="font-mono text-base font-semibold leading-tight text-white sm:text-lg">
               {grade.grandTotal.toFixed(1)}
-              <span className="text-xs font-normal text-white/70 sm:text-sm">/100</span>
+              <span className="text-xs font-normal text-white/70 sm:text-sm">
+                /{formatNum(grade.totalMax)}
+              </span>
             </span>
-            {grade.evaluatedMax > 0 && grade.evaluatedMax < MAX.grand_total && (
+            {grade.evaluatedMax > 0 && grade.evaluatedMax < grade.totalMax && (
               <span className="mt-0.5 whitespace-nowrap text-[10px] font-medium leading-tight text-white/55">
                 <span className="hidden sm:inline">So far: </span>
                 <span className="font-mono text-white/75">
-                  {grade.grandTotal.toFixed(1)}/{grade.evaluatedMax}
+                  {grade.grandTotal.toFixed(1)}/{formatNum(grade.evaluatedMax)}
                 </span>{" "}
                 ({((grade.grandTotal / grade.evaluatedMax) * 100).toFixed(1)}%)
               </span>
@@ -127,147 +317,87 @@ function SubjectCard({
       {/* Animated accordion — grid-template-rows trick avoids layout thrash */}
       <div ref={accordionBodyRef} aria-hidden={!open} className={`accordion-grid ${open ? "is-open" : ""}`}>
         <div>
-        <div className="accordion-content border-t border-white/[0.07] px-3.5 pb-5 pt-1 sm:px-5">
-          {/* Internals */}
-          <div className="mb-1 mt-3 flex items-center justify-between">
-            <span className="text-xs font-semibold uppercase tracking-wide text-white/70">
-              Internals
-            </span>
-            <span className="font-mono text-xs text-white/70">
-              {grade.internalTotal.toFixed(1)} / {MAX.internal_total}
-            </span>
-          </div>
-          <div className="ledger-rule mb-3" />
+          <div className="accordion-content border-t border-white/[0.07] px-3.5 pb-5 pt-1 sm:px-5">
+            {/* Internals */}
+            {internalComps.length > 0 && (
+              <>
+                <div className="mb-1 mt-3 flex items-center justify-between">
+                  <span className="text-xs font-semibold uppercase tracking-wide text-white/70">
+                    Internals
+                  </span>
+                  <span className="font-mono text-xs text-white/70">
+                    {grade.internalTotal.toFixed(1)} / {formatNum(grade.internalMax)}
+                  </span>
+                </div>
+                <div className="ledger-rule mb-3" />
 
-          <div className="grid grid-cols-2 gap-x-3 gap-y-3 sm:grid-cols-4">
-            {FIELDS.map((f) => {
-              if (f.key === "class_participation" && isMcqSubject(subject.code)) {
-                return (
-                  <div key={f.key} className="col-span-2 sm:col-span-4 rounded-xl border border-white/5 bg-white/[0.02] p-3">
-                    <div className="mb-3 flex items-center justify-between gap-2">
-                      <span className="text-[11px] font-semibold tracking-wide text-white/80 uppercase">
-                        Class Participation (5 MCQs)
-                      </span>
-                      <span className="shrink-0 font-mono text-[11px] text-white/80">
-                        {marks.class_participation?.toFixed(1) || "0.0"} / 15
-                      </span>
-                    </div>
-                    <div className="grid grid-cols-3 gap-2 sm:grid-cols-5">
-                      {[1, 2, 3, 4, 5].map((num) => {
-                        const mcqKey = `mcq${num}` as keyof Marks;
-                        return (
-                          <label key={mcqKey} className="flex flex-col justify-between text-center">
-                            <span className="mb-1 block text-[10px] font-medium text-white/70">
-                              Q{num} <span className="text-white/50">/15</span>
-                            </span>
-                            <MarkInput
-                              ariaLabel={`${subject.code} MCQ Q${num}`}
-                              className="glass-input text-center px-1.5"
-                              value={marks[mcqKey] as number | null | undefined}
-                              max={15}
-                              step={0.5}
-                              onChange={(val) => {
-                                if (onMcqChange) {
-                                  onMcqChange(subject.code, mcqKey, val);
-                                  return;
-                                }
-                                const currentMarks = { ...marks, [mcqKey]: val };
-                                const cpVal = computeMcqClassParticipation(currentMarks);
-                                if (onBatchChange) {
-                                  onBatchChange(subject.code, {
-                                    [mcqKey]: val,
-                                    class_participation: cpVal,
-                                  });
-                                } else {
-                                  onChange(subject.code, mcqKey, val);
-                                  onChange(subject.code, "class_participation", cpVal);
-                                }
-                              }}
-                            />
-                          </label>
-                        );
-                      })}
-                    </div>
+                <div className="grid grid-cols-2 gap-x-3 gap-y-3 sm:grid-cols-4">
+                  {internalComps.map((comp) => renderComponent(comp))}
+                </div>
+              </>
+            )}
+
+            {/* End Exam */}
+            {endComps.length > 0 && (
+              <>
+                <div className={`mb-1 ${internalComps.length > 0 ? "mt-5" : "mt-3"} flex items-center justify-between`}>
+                  <span className="text-xs font-semibold uppercase tracking-wide text-white/70">
+                    End Exam
+                  </span>
+                  <span className="font-mono text-xs text-white/70">
+                    {grade.endSemScaled.toFixed(1)} / {formatNum(grade.endMax)}
+                  </span>
+                </div>
+                <div className="ledger-rule mb-3" />
+
+                {endComps.length === 1 && !endComps[0].subItems?.count ? (
+                  <div className="flex items-end gap-3">
+                    {renderComponent(endComps[0], true)}
                   </div>
-                );
-              }
-              const currentMax = f.max;
-
-              return (
-                <label key={f.key} className="flex flex-col justify-between">
-                  <span className="mb-1 block text-[11px] font-medium text-white/70">
-                    {f.label}
-                    <span className="ml-1 text-white/50">/{currentMax}</span>
-                  </span>
-                  <MarkInput
-                    ariaLabel={`${subject.code} ${f.label}`}
-                    value={marks[f.key]}
-                    max={currentMax}
-                    step={0.5}
-                    onChange={(val) => onChange(subject.code, f.key, val)}
-                  />
-                </label>
-              );
-            })}
-          </div>
-
-          {/* End Exam */}
-          <div className="mb-1 mt-5 flex items-center justify-between">
-            <span className="text-xs font-semibold uppercase tracking-wide text-white/70">
-              End Exam
-            </span>
-            <span className="font-mono text-xs text-white/70">
-              {grade.endSemScaled.toFixed(1)} / {MAX.end_sem_scaled}
-            </span>
-          </div>
-          <div className="ledger-rule mb-3" />
-
-          <div className="flex items-end gap-3">
-            <label className="block flex-1 max-w-[140px]">
-              <span className="mb-1 block text-[11px] font-medium text-white/70">
-                End Sem <span className="text-white/50">/{MAX.end_sem_scaled}</span>
-              </span>
-              <MarkInput
-                ariaLabel={`${subject.code} End Sem`}
-                value={marks.end_sem}
-                max={MAX.end_sem_scaled}
-                step={0.5}
-                onChange={(val) => onChange(subject.code, "end_sem", val)}
-              />
-            </label>
-          </div>
-
-          {/* Grand total bar */}
-          <div className="mt-5">
-            <div className="mb-2 flex items-end justify-between">
-              <div className="flex flex-col">
-                <span className="text-xs font-semibold uppercase tracking-wide text-white/70">
-                  Grand Total
-                </span>
-                {grade.evaluatedMax > 0 && grade.evaluatedMax < MAX.grand_total && (
-                  <span className="mt-1 text-[11px] font-medium text-white/50">
-                    Score so far: <span className="font-mono text-white/80">{grade.grandTotal.toFixed(1)} / {grade.evaluatedMax}</span> ({((grade.grandTotal / grade.evaluatedMax) * 100).toFixed(1)}%)
-                  </span>
+                ) : (
+                  <div className="grid grid-cols-2 gap-x-3 gap-y-3 sm:grid-cols-4">
+                    {endComps.map((comp) => renderComponent(comp))}
+                  </div>
                 )}
+              </>
+            )}
+
+            {/* Grand total bar */}
+            <div className="mt-5">
+              <div className="mb-2 flex items-end justify-between">
+                <div className="flex flex-col">
+                  <span className="text-xs font-semibold uppercase tracking-wide text-white/70">
+                    Grand Total
+                  </span>
+                  {grade.evaluatedMax > 0 && grade.evaluatedMax < grade.totalMax && (
+                    <span className="mt-1 text-[11px] font-medium text-white/50">
+                      Score so far:{" "}
+                      <span className="font-mono text-white/80">
+                        {grade.grandTotal.toFixed(1)} / {formatNum(grade.evaluatedMax)}
+                      </span>{" "}
+                      ({((grade.grandTotal / grade.evaluatedMax) * 100).toFixed(1)}%)
+                    </span>
+                  )}
+                </div>
+                <span className="font-mono text-xs font-semibold text-white">
+                  {grade.grandTotal.toFixed(1)} / {formatNum(grade.totalMax)}
+                </span>
               </div>
-              <span className="font-mono text-xs font-semibold text-white">
-                {grade.grandTotal.toFixed(1)} / {MAX.grand_total}
-              </span>
-            </div>
-            <div className="h-2 w-full overflow-hidden rounded-full bg-white/[0.08]">
-              <div className="h-full rounded-full progress-bar"
-                style={{
-                  width: `${Math.min(grade.percentage, 100)}%`,
-                  background: color.accent,
-                  boxShadow: `0 0 8px ${color.glow}`,
-                }}
-              />
+              <div className="h-2 w-full overflow-hidden rounded-full bg-white/[0.08]">
+                <div
+                  className="h-full rounded-full progress-bar"
+                  style={{
+                    width: `${Math.min(grade.percentage, 100)}%`,
+                    background: color.accent,
+                    boxShadow: `0 0 8px ${color.glow}`,
+                  }}
+                />
+              </div>
             </div>
           </div>
-        </div>
         </div>
       </div>{/* end accordion-grid */}
-    </div>
+    </SpotlightCard>
   );
 }
 

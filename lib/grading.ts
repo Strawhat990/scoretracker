@@ -1,4 +1,4 @@
-import { Marks } from "@/types";
+import { Marks, SubjectComponent, SubjectSubItemsConfig } from "@/types";
 
 export const MAX = {
   cia1: 15,
@@ -13,6 +13,13 @@ export const MAX = {
 
 export const MCQ_SUBJECT_CODES = new Set<string>(["MBA134", "MBA236"]);
 export const MCQ_FIELDS = ["mcq1", "mcq2", "mcq3", "mcq4", "mcq5"] as const;
+export const LEGACY_MARK_KEYS = new Set<string>([
+  "cia1",
+  "cia2",
+  "class_participation",
+  "cia3",
+  "end_sem",
+]);
 
 export function isMcqSubject(subjectCode: string): boolean {
   return MCQ_SUBJECT_CODES.has(subjectCode);
@@ -20,6 +27,120 @@ export function isMcqSubject(subjectCode: string): boolean {
 
 export function hasMcqPatchFields(patch: Partial<Marks>): boolean {
   return MCQ_FIELDS.some((field) => field in patch);
+}
+
+export function getDefaultSplitUp(subjectCode: string): SubjectComponent[] {
+  const isMcq = isMcqSubject(subjectCode);
+  return [
+    {
+      key: "cia1",
+      label: "CIA 1",
+      shortLabel: "CIA1",
+      group: "internal",
+      maxRaw: MAX.cia1,
+      weight: MAX.cia1,
+      color: "#A78BFA",
+    },
+    {
+      key: "cia2",
+      label: "CIA 2 (Mid Sem)",
+      shortLabel: "CIA2",
+      group: "internal",
+      maxRaw: MAX.cia2,
+      weight: MAX.cia2,
+      color: "#34D399",
+    },
+    {
+      key: "class_participation",
+      label: "Class Participation",
+      shortLabel: "CP",
+      group: "internal",
+      maxRaw: MAX.class_participation,
+      weight: MAX.class_participation,
+      color: "#FBBF24",
+      ...(isMcq
+        ? {
+            subItems: {
+              count: 5,
+              maxEach: 15,
+              mode: "avg" as const,
+              labelPrefix: "Q",
+              keyPrefix: "mcq",
+            },
+          }
+        : {}),
+    },
+    {
+      key: "cia3",
+      label: "CIA 3",
+      shortLabel: "CIA3",
+      group: "internal",
+      maxRaw: MAX.cia3,
+      weight: MAX.cia3,
+      color: "#F87171",
+    },
+    {
+      key: "end_sem",
+      label: "End Sem",
+      shortLabel: "END",
+      group: "end",
+      maxRaw: MAX.end_sem_raw,
+      weight: MAX.end_sem_scaled,
+      color: "#FB923C",
+    },
+  ];
+}
+
+export function getSubItemKeys(comp: SubjectComponent): string[] {
+  const sub = comp.subItems;
+  if (!sub || sub.count <= 0) return [];
+  if (Array.isArray(sub.keys) && sub.keys.length > 0) {
+    return sub.keys.slice(0, sub.count);
+  }
+  if (
+    comp.key === "class_participation" &&
+    sub.count === 5 &&
+    (!sub.keyPrefix || sub.keyPrefix === "mcq")
+  ) {
+    return [...MCQ_FIELDS];
+  }
+  const prefix = sub.keyPrefix ?? `${comp.key}_sub`;
+  return Array.from({ length: sub.count }, (_, i) => `${prefix}${i + 1}`);
+}
+
+/**
+ * Computes averaged or summed component score scaled to `weight` from sub-items.
+ * Returns null when no sub-item has a numeric value or bounds are invalid.
+ */
+export function computeSubItemsScore(
+  values: Record<string, number | null | undefined>,
+  subItems: SubjectSubItemsConfig,
+  weight: number
+): number | null {
+  const { count, maxEach } = subItems;
+  if (count <= 0 || maxEach <= 0 || weight <= 0) return null;
+
+  const targetKeys =
+    Array.isArray(subItems.keys) && subItems.keys.length > 0
+      ? subItems.keys.slice(0, count)
+      : Object.keys(values).slice(0, count);
+
+  let totalRaw = 0;
+  let anyAnswered = false;
+
+  for (const key of targetKeys) {
+    const score = values[key];
+    if (typeof score === "number" && Number.isFinite(score)) {
+      const clamped = Math.max(0, Math.min(score, maxEach));
+      totalRaw += clamped;
+      anyAnswered = true;
+    }
+  }
+
+  if (!anyAnswered) return null;
+  const capacity = count * maxEach;
+  const scaled = (totalRaw / capacity) * weight;
+  return Number(scaled.toFixed(1));
 }
 
 /**
@@ -40,11 +161,14 @@ export function computeMcqClassParticipation(marks: Partial<Marks>): number | nu
 }
 
 export interface GradeBreakdown {
-  internalTotal: number; // sum of the 4 internal components, out of 70
-  endSemScaled: number; // end_sem input out of 30
-  grandTotal: number; // internalTotal + endSemScaled, out of 100
-  percentage: number; // grandTotal as a % (0-100)
-  evaluatedMax: number; // sum of maximum possible marks for fields entered
+  internalTotal: number; // sum of internal weighted components
+  endSemScaled: number; // sum of end-sem weighted components
+  grandTotal: number; // internalTotal + endSemScaled
+  percentage: number; // grandTotal as a % of totalMax (0-100)
+  evaluatedMax: number; // sum of maximum possible weighted marks for fields entered
+  totalMax: number; // sum of all component weights (100 by default)
+  internalMax: number; // sum of internal component weights (70 by default)
+  endMax: number; // sum of end component weights (30 by default)
 }
 
 /** Clamps an End Sem mark to [0, 30]. */
@@ -53,48 +177,203 @@ export function scaleEndSem(raw: number | null): number {
   return Math.max(0, Math.min(raw, MAX.end_sem_raw));
 }
 
-export function computeGrade(marks: Partial<Marks>): GradeBreakdown {
-  const cia1 = marks.cia1 ?? 0;
-  const cia2 = marks.cia2 ?? 0;
-  const cp = marks.class_participation ?? 0;
-  const cia3 = marks.cia3 ?? 0;
-
-  let evaluatedMax = 0;
-  if (marks.cia1 != null) evaluatedMax += MAX.cia1;
-  if (marks.cia2 != null) evaluatedMax += MAX.cia2;
-  if (marks.class_participation != null) {
-    let mcqCount = 0;
-    for (const field of MCQ_FIELDS) {
-      if (marks[field] != null) mcqCount++;
+function readRawFieldValue(marks: Partial<Marks>, key: string): number | null {
+  if (LEGACY_MARK_KEYS.has(key) || (MCQ_FIELDS as readonly string[]).includes(key)) {
+    const legacyVal = (marks as Record<string, unknown>)[key];
+    if (typeof legacyVal === "number" && Number.isFinite(legacyVal)) {
+      return legacyVal;
     }
-    evaluatedMax +=
-      mcqCount > 0 ? (mcqCount / 5) * MAX.class_participation : MAX.class_participation;
+    if (legacyVal === null) return null;
   }
-  if (marks.cia3 != null) evaluatedMax += MAX.cia3;
-  if (marks.end_sem != null) evaluatedMax += MAX.end_sem_scaled;
+  const customVal = marks.custom_marks?.[key];
+  if (typeof customVal === "number" && Number.isFinite(customVal)) {
+    return customVal;
+  }
+  return null;
+}
 
-  const internalTotal = cia1 + cia2 + cp + cia3;
-  const endSemScaled = scaleEndSem(marks.end_sem ?? null);
+function inspectComponentState(
+  marks: Partial<Marks>,
+  comp: SubjectComponent
+): { raw: number | null; evaluatedWeight: number } {
+  const parentRaw = readRawFieldValue(marks, comp.key);
+
+  if (comp.subItems && comp.subItems.count > 0) {
+    const subKeys = getSubItemKeys(comp);
+    const subValues: Record<string, number | null> = {};
+    let subEnteredCount = 0;
+
+    for (const sk of subKeys) {
+      const val = readRawFieldValue(marks, sk);
+      subValues[sk] = val;
+      if (val != null) subEnteredCount++;
+    }
+
+    if (subEnteredCount > 0) {
+      const computed = computeSubItemsScore(
+        subValues,
+        { ...comp.subItems, keys: subKeys },
+        comp.maxRaw
+      );
+      const raw =
+        comp.key === "class_participation" && parentRaw != null ? parentRaw : computed;
+      return {
+        raw,
+        evaluatedWeight: (subEnteredCount / comp.subItems.count) * comp.weight,
+      };
+    }
+  }
+
+  return {
+    raw: parentRaw,
+    evaluatedWeight: parentRaw != null ? comp.weight : 0,
+  };
+}
+
+export function getComponentRawValue(
+  marks: Partial<Marks>,
+  comp: SubjectComponent
+): number | null {
+  return inspectComponentState(marks, comp).raw;
+}
+
+export function getComponentScaledValue(
+  marks: Partial<Marks>,
+  comp: SubjectComponent
+): number | null {
+  const { raw } = inspectComponentState(marks, comp);
+  if (raw == null || comp.maxRaw <= 0) return null;
+  const clamped = Math.max(0, Math.min(raw, comp.maxRaw));
+  if (comp.weight === comp.maxRaw) return clamped;
+  return clamped * (comp.weight / comp.maxRaw);
+}
+
+export function computeGrade(
+  marks: Partial<Marks>,
+  splitUp?: SubjectComponent[]
+): GradeBreakdown {
+  if (!Array.isArray(splitUp)) {
+    const cia1 = marks.cia1 ?? 0;
+    const cia2 = marks.cia2 ?? 0;
+    const cp = marks.class_participation ?? 0;
+    const cia3 = marks.cia3 ?? 0;
+
+    let evaluatedMax = 0;
+    if (marks.cia1 != null) evaluatedMax += MAX.cia1;
+    if (marks.cia2 != null) evaluatedMax += MAX.cia2;
+    if (marks.class_participation != null) {
+      let mcqCount = 0;
+      for (const field of MCQ_FIELDS) {
+        if (marks[field] != null) mcqCount++;
+      }
+      evaluatedMax +=
+        mcqCount > 0 ? (mcqCount / 5) * MAX.class_participation : MAX.class_participation;
+    }
+    if (marks.cia3 != null) evaluatedMax += MAX.cia3;
+    if (marks.end_sem != null) evaluatedMax += MAX.end_sem_scaled;
+
+    const internalTotal = cia1 + cia2 + cp + cia3;
+    const endSemScaled = scaleEndSem(marks.end_sem ?? null);
+    const grandTotal = internalTotal + endSemScaled;
+
+    return {
+      internalTotal,
+      endSemScaled,
+      grandTotal,
+      percentage: (grandTotal / MAX.grand_total) * 100,
+      evaluatedMax,
+      totalMax: MAX.grand_total,
+      internalMax: MAX.internal_total,
+      endMax: MAX.end_sem_scaled,
+    };
+  }
+
+  let internalTotal = 0;
+  let endSemScaled = 0;
+  let evaluatedMax = 0;
+  let totalMax = 0;
+  let internalMax = 0;
+  let endMax = 0;
+
+  for (const comp of splitUp) {
+    const weight = Number.isFinite(comp.weight) && comp.weight >= 0 ? comp.weight : 0;
+    const maxRaw = Number.isFinite(comp.maxRaw) && comp.maxRaw > 0 ? comp.maxRaw : 0;
+    totalMax += weight;
+    if (comp.group === "internal") internalMax += weight;
+    else endMax += weight;
+
+    const { raw, evaluatedWeight } = inspectComponentState(marks, comp);
+    evaluatedMax += evaluatedWeight;
+
+    if (raw != null && maxRaw > 0) {
+      const clamped = Math.max(0, Math.min(raw, maxRaw));
+      const scaled = weight === maxRaw ? clamped : clamped * (weight / maxRaw);
+      if (comp.group === "internal") internalTotal += scaled;
+      else endSemScaled += scaled;
+    }
+  }
+
   const grandTotal = internalTotal + endSemScaled;
+  const percentage = totalMax > 0 ? (grandTotal / totalMax) * 100 : 0;
 
   return {
     internalTotal,
     endSemScaled,
     grandTotal,
-    percentage: (grandTotal / MAX.grand_total) * 100,
+    percentage,
     evaluatedMax,
+    totalMax,
+    internalMax,
+    endMax,
   };
 }
 
-export function hasEnteredMarks(marks: Partial<Marks> | undefined): boolean {
+export function hasEnteredMarks(
+  marks: Partial<Marks> | undefined,
+  splitUp?: SubjectComponent[]
+): boolean;
+export function hasEnteredMarks(
+  marks: Partial<Marks> | undefined,
+  index: number,
+  array: Partial<Marks>[]
+): boolean;
+export function hasEnteredMarks(
+  marks: Partial<Marks> | undefined,
+  splitUpOrIndex?: SubjectComponent[] | number
+): boolean {
   if (!marks) return false;
-  return (
+  if (
     marks.cia1 != null ||
     marks.cia2 != null ||
     marks.class_participation != null ||
     marks.cia3 != null ||
-    marks.end_sem != null
-  );
+    marks.end_sem != null ||
+    marks.mcq1 != null ||
+    marks.mcq2 != null ||
+    marks.mcq3 != null ||
+    marks.mcq4 != null ||
+    marks.mcq5 != null
+  ) {
+    return true;
+  }
+
+  if (Array.isArray(splitUpOrIndex)) {
+    for (const comp of splitUpOrIndex) {
+      if (inspectComponentState(marks, comp).raw != null) {
+        return true;
+      }
+    }
+  }
+
+  if (marks.custom_marks && typeof marks.custom_marks === "object") {
+    for (const val of Object.values(marks.custom_marks)) {
+      if (typeof val === "number" && Number.isFinite(val)) {
+        return true;
+      }
+    }
+  }
+
+  return false;
 }
 
 /** Clamps a numeric input to [0, max], allowing null (empty field). */

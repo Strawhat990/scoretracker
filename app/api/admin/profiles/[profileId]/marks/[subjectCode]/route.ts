@@ -2,14 +2,30 @@ import { NextResponse } from "next/server";
 import { requireAdminAsync } from "@/lib/server/adminAuth";
 import { logSecurityEvent } from "@/lib/server/audit";
 import { getClientIpHash } from "@/lib/server/crypto";
-import { reconcileMcqPatch, saveMarksPatch } from "@/lib/server/marksHelpers";
 import { getRequestId, logEvent } from "@/lib/server/logger";
+import {
+  buildResponseMarksRow,
+  isMissingRelationError,
+  loadExistingMarksRow,
+  matchesDefaultSplitUp,
+  reconcileDynamicMarksPatch,
+  reconcileMcqPatch,
+  resolveProfileSubject,
+  saveMarksPatch,
+} from "@/lib/server/marksHelpers";
+import { canonicalizeIdentifier } from "@/lib/server/normalize";
 import { verifyJsonContentType, verifySameOriginStrict } from "@/lib/server/origin";
-import { isValidSubjectCode } from "@/lib/server/subjectsCache";
 import { getSupabaseAdmin } from "@/lib/server/supabaseAdmin";
-import { adminMarksPatchSchema, readJsonBody, uuidSchema } from "@/lib/server/validation";
+import {
+  adminMarksPatchSchema,
+  readJsonBody,
+  uuidSchema,
+  validateDynamicMarksPatch,
+} from "@/lib/server/validation";
 
 export const dynamic = "force-dynamic";
+
+const SUBJECT_CODE_PARAM_RE = /^[A-Za-z0-9_-]{1,20}$/;
 
 export async function PUT(
   req: Request,
@@ -18,7 +34,10 @@ export async function PUT(
   const requestId = getRequestId(req);
   try {
     if (!verifySameOriginStrict(req)) {
-      logEvent("warn", "csrf_origin_rejected", { requestId, route: "/api/admin/profiles/[profileId]/marks/[subjectCode]" });
+      logEvent("warn", "csrf_origin_rejected", {
+        requestId,
+        route: "/api/admin/profiles/[profileId]/marks/[subjectCode]",
+      });
       return NextResponse.json({ error: "Forbidden origin" }, { status: 403 });
     }
     if (!verifyJsonContentType(req)) {
@@ -30,11 +49,11 @@ export async function PUT(
     }
 
     const profileId = context.params.profileId?.trim();
-    const subjectCode = context.params.subjectCode?.trim();
+    const subjectCode = canonicalizeIdentifier(context.params.subjectCode ?? "");
     if (!uuidSchema.safeParse(profileId).success) {
       return NextResponse.json({ error: "Invalid profile ID" }, { status: 400 });
     }
-    if (!subjectCode || subjectCode.length > 20) {
+    if (!subjectCode || !SUBJECT_CODE_PARAM_RE.test(subjectCode)) {
       return NextResponse.json({ error: "Invalid subject code" }, { status: 400 });
     }
 
@@ -43,17 +62,10 @@ export async function PUT(
       return NextResponse.json({ error: bodyResult.error }, { status: bodyResult.status });
     }
     const rawBody = bodyResult.data;
-
-    const parsed = adminMarksPatchSchema.safeParse(rawBody);
-    if (!parsed.success) {
-      return NextResponse.json(
-        { error: "Invalid mark values", details: parsed.error.flatten().fieldErrors },
-        { status: 400 }
-      );
+    if (!rawBody || typeof rawBody !== "object" || Array.isArray(rawBody)) {
+      return NextResponse.json({ error: "Invalid mark values" }, { status: 400 });
     }
-
-    const patch = parsed.data;
-    if (Object.keys(patch).length === 0) {
+    if (Object.keys(rawBody).length === 0) {
       return NextResponse.json({ error: "Empty patch" }, { status: 400 });
     }
 
@@ -61,17 +73,12 @@ export async function PUT(
 
     const [
       { data: profile, error: profErr },
-      subjectExists,
+      resolvedSubject,
       { data: existing, error: existingErr },
     ] = await Promise.all([
       supabase.from("profiles").select("id").eq("id", profileId).maybeSingle(),
-      isValidSubjectCode(subjectCode),
-      supabase
-        .from("marks")
-        .select("cia1, cia2, class_participation, mcq1, mcq2, mcq3, mcq4, mcq5, cia3, end_sem")
-        .eq("profile_id", profileId)
-        .eq("subject_code", subjectCode)
-        .maybeSingle(),
+      resolveProfileSubject(supabase, profileId, subjectCode),
+      loadExistingMarksRow(supabase, profileId, subjectCode),
     ]);
 
     if (profErr || existingErr) {
@@ -81,13 +88,43 @@ export async function PUT(
     if (!profile) {
       return NextResponse.json({ error: "Profile not found" }, { status: 404 });
     }
-    if (!subjectExists) {
+    if (!resolvedSubject) {
       return NextResponse.json({ error: "Unknown subject" }, { status: 404 });
     }
 
-    const reconciled = reconcileMcqPatch(subjectCode, patch, existing);
-    if (!reconciled.ok) {
-      return NextResponse.json({ error: reconciled.error }, { status: 400 });
+    let finalPatch: Record<string, number | null>;
+    const hasCustomMarksProp = Object.prototype.hasOwnProperty.call(rawBody, "custom_marks");
+
+    if (matchesDefaultSplitUp(subjectCode, resolvedSubject.splitUp) && !hasCustomMarksProp) {
+      const parsed = adminMarksPatchSchema.safeParse(rawBody);
+      if (!parsed.success) {
+        return NextResponse.json(
+          { error: "Invalid mark values", details: parsed.error.flatten().fieldErrors },
+          { status: 400 }
+        );
+      }
+      if (Object.keys(parsed.data).length === 0) {
+        return NextResponse.json({ error: "Empty patch" }, { status: 400 });
+      }
+      const reconciled = reconcileMcqPatch(subjectCode, parsed.data, existing);
+      if (!reconciled.ok) {
+        return NextResponse.json({ error: reconciled.error }, { status: 400 });
+      }
+      finalPatch = reconciled.patch as Record<string, number | null>;
+    } else {
+      const validated = validateDynamicMarksPatch(rawBody, resolvedSubject.splitUp);
+      if (!validated.ok) {
+        return NextResponse.json({ error: validated.error }, { status: 400 });
+      }
+      const reconciled = reconcileDynamicMarksPatch(
+        resolvedSubject.splitUp,
+        validated.patch,
+        existing
+      );
+      if (!reconciled.ok) {
+        return NextResponse.json({ error: reconciled.error }, { status: 400 });
+      }
+      finalPatch = reconciled.patch;
     }
 
     const now = new Date().toISOString();
@@ -95,13 +132,19 @@ export async function PUT(
       supabase,
       profileId,
       subjectCode,
-      reconciled.patch,
+      finalPatch,
       existing,
       now
     );
 
     if (upsertErr) {
       console.error("Admin marks upsert error:", upsertErr.message);
+      if (isMissingRelationError(upsertErr)) {
+        return NextResponse.json(
+          { error: "Database migration required for custom mark fields" },
+          { status: 503 }
+        );
+      }
       return NextResponse.json({ error: "Failed to save marks" }, { status: 500 });
     }
 
@@ -112,12 +155,13 @@ export async function PUT(
       metadata: {
         admin: admin.username,
         subjectCode,
-        fields: Object.keys(reconciled.patch),
+        fields: Object.keys(finalPatch),
       },
     });
 
+    const marks = buildResponseMarksRow(profileId, subjectCode, finalPatch, existing, now);
     return NextResponse.json(
-      { ok: true, updatedAt: now },
+      { ok: true, updatedAt: now, marks },
       { headers: { "Cache-Control": "no-store" } }
     );
   } catch (err) {

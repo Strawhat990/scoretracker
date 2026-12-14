@@ -2,6 +2,8 @@ import type { Metadata } from "next";
 import { Inter, Source_Serif_4, IBM_Plex_Mono } from "next/font/google";
 import SwRegister from "@/components/SwRegister";
 import WebVitalsReporter from "@/components/WebVitalsReporter";
+import AppBackdrop from "@/components/AppBackdrop";
+import BottomPillNav from "@/components/BottomPillNav";
 import { getSiteUrl } from "@/lib/siteUrl";
 import "./globals.css";
 
@@ -60,7 +62,9 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
       <body>
         <SwRegister />
         <WebVitalsReporter />
+        <AppBackdrop />
         {children}
+        <BottomPillNav />
       </body>
     </html>
   );

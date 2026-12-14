@@ -5,13 +5,37 @@ import {
   shouldRefreshLastSeen,
 } from "@/lib/server/auth";
 import { getRequestId, logEvent } from "@/lib/server/logger";
+import {
+  MARKS_SELECT_LEGACY,
+  MARKS_SELECT_WITH_CUSTOM,
+  isMissingRelationError,
+  loadProfileSubjectsOrDefaults,
+} from "@/lib/server/marksHelpers";
 import { checkMemoryRateLimit } from "@/lib/server/rateLimit";
-import { getCachedSubjects } from "@/lib/server/subjectsCache";
 import { getSupabaseAdmin } from "@/lib/server/supabaseAdmin";
 
 export const dynamic = "force-dynamic";
 export const fetchCache = "force-no-store";
 export const revalidate = 0;
+
+async function loadDashboardMarks(
+  supabase: ReturnType<typeof getSupabaseAdmin>,
+  profileId: string
+) {
+  const withCustom = await supabase
+    .from("marks")
+    .select(`subject_code, ${MARKS_SELECT_WITH_CUSTOM}, updated_at`)
+    .eq("profile_id", profileId);
+
+  if (!withCustom.error || !isMissingRelationError(withCustom.error)) {
+    return withCustom;
+  }
+
+  return supabase
+    .from("marks")
+    .select(`subject_code, ${MARKS_SELECT_LEGACY}, updated_at`)
+    .eq("profile_id", profileId);
+}
 
 export async function GET(req: Request) {
   const startedAt = Date.now();
@@ -31,22 +55,16 @@ export async function GET(req: Request) {
     }
 
     const supabase = getSupabaseAdmin();
-
     const refreshLastSeen = shouldRefreshLastSeen(auth.lastSeenAt);
 
     const [
-      { data: subjects, error: subjErr },
+      subjectsResult,
       { data: marks, error: marksErr },
       { data: profile, error: profErr },
       { data: extraMarks, error: extraErr },
     ] = await Promise.all([
-      getCachedSubjects(),
-      supabase
-        .from("marks")
-        .select(
-          "subject_code, cia1, cia2, class_participation, mcq1, mcq2, mcq3, mcq4, mcq5, cia3, end_sem, updated_at"
-        )
-        .eq("profile_id", auth.profileId),
+      loadProfileSubjectsOrDefaults(supabase, auth.profileId, { includeArchived: false }),
+      loadDashboardMarks(supabase, auth.profileId),
       supabase
         .from("profiles")
         .select("name, reg_no, recovery_pin_hash, recovery_key_hash")
@@ -66,12 +84,12 @@ export async function GET(req: Request) {
         : []),
     ]);
 
-    if (subjErr || marksErr || profErr || extraErr) {
+    if (subjectsResult.error || marksErr || profErr || extraErr) {
       logEvent("error", "dashboard_load_failed", {
         requestId,
         route: "/api/dashboard",
         durationMs: Date.now() - startedAt,
-        subjErr: subjErr?.message,
+        subjErr: subjectsResult.error?.message,
         marksErr: marksErr?.message,
         profErr: profErr?.message,
         extraErr: extraErr?.message,
@@ -83,7 +101,7 @@ export async function GET(req: Request) {
       {
         deviceId: auth.deviceId,
         profileId: auth.profileId,
-        subjects: subjects ?? [],
+        subjects: subjectsResult.subjects,
         marks: marks ?? [],
         extraMarks: extraMarks ?? [],
         profile: {

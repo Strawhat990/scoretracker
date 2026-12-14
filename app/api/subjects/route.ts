@@ -1,0 +1,346 @@
+import { NextResponse } from "next/server";
+import { attachSessionCookie, authenticateDevice } from "@/lib/server/auth";
+import { getRequestId, logEvent } from "@/lib/server/logger";
+import {
+  ensureProfileSubjectsInitialized,
+  isMissingRelationError,
+  loadProfileSubjectsOrDefaults,
+  mapDefaultSubject,
+  mapProfileSubjectRow,
+  ProfileSubjectDbRow,
+} from "@/lib/server/marksHelpers";
+import { verifyJsonContentType, verifySameOrigin } from "@/lib/server/origin";
+import { checkMemoryRateLimit } from "@/lib/server/rateLimit";
+import { getCachedSubjects } from "@/lib/server/subjectsCache";
+import { getSupabaseAdmin } from "@/lib/server/supabaseAdmin";
+import {
+  createSubjectSchema,
+  readJsonBody,
+  subjectsBulkSchema,
+} from "@/lib/server/validation";
+
+export const dynamic = "force-dynamic";
+export const fetchCache = "force-no-store";
+export const revalidate = 0;
+
+const MAX_PROFILE_SUBJECTS = 100;
+const NO_STORE_HEADERS = {
+  "Cache-Control": "private, no-store, no-cache, must-revalidate",
+};
+
+export async function GET(req: Request) {
+  const requestId = getRequestId(req);
+  try {
+    const auth = await authenticateDevice(req);
+    if (!auth) {
+      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    }
+
+    const rl = checkMemoryRateLimit(`subjects_read:${auth.deviceId}`, 120, 60);
+    if (!rl.allowed) {
+      return NextResponse.json(
+        { error: "Too many requests. Please pause briefly." },
+        { status: 429, headers: { "Retry-After": String(rl.retryAfterSeconds) } }
+      );
+    }
+
+    const url = new URL(req.url);
+    const includeArchivedParam = url.searchParams.get("includeArchived");
+    const includeArchived = includeArchivedParam === "1" || includeArchivedParam === "true";
+
+    const supabase = getSupabaseAdmin();
+    const result = await loadProfileSubjectsOrDefaults(supabase, auth.profileId, {
+      includeArchived,
+    });
+
+    if (result.error) {
+      logEvent("error", "subjects_get_failed", {
+        requestId,
+        route: "/api/subjects",
+        error: result.error.message,
+      });
+      return NextResponse.json({ error: "Failed to load subjects" }, { status: 500 });
+    }
+
+    const res = NextResponse.json(
+      {
+        subjects: result.subjects,
+        customized: result.customized,
+        isCustomized: result.customized,
+      },
+      { headers: NO_STORE_HEADERS }
+    );
+
+    if (auth.via === "header" || auth.needsCookieRefresh) {
+      attachSessionCookie(res, auth.deviceId, auth.secretHash);
+    }
+
+    return res;
+  } catch (err) {
+    logEvent("error", "subjects_get_error", { requestId, route: "/api/subjects", err });
+    return NextResponse.json({ error: "Internal server error" }, { status: 500 });
+  }
+}
+
+export async function POST(req: Request) {
+  const requestId = getRequestId(req);
+  try {
+    if (!verifySameOrigin(req)) {
+      logEvent("warn", "csrf_origin_rejected", { requestId, route: "/api/subjects" });
+      return NextResponse.json({ error: "Forbidden origin" }, { status: 403 });
+    }
+    if (!verifyJsonContentType(req)) {
+      return NextResponse.json({ error: "Unsupported content type" }, { status: 415 });
+    }
+
+    const auth = await authenticateDevice(req);
+    if (!auth) {
+      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    }
+
+    const rl = checkMemoryRateLimit(`subjects_write:${auth.deviceId}`, 60, 60);
+    if (!rl.allowed) {
+      return NextResponse.json(
+        { error: "Too many subject updates. Please pause briefly." },
+        { status: 429, headers: { "Retry-After": String(rl.retryAfterSeconds) } }
+      );
+    }
+
+    const bodyResult = await readJsonBody(req, { maxBytes: 32_768 });
+    if (!bodyResult.ok) {
+      return NextResponse.json({ error: bodyResult.error }, { status: bodyResult.status });
+    }
+
+    const parsed = createSubjectSchema.safeParse(bodyResult.data);
+    if (!parsed.success) {
+      return NextResponse.json(
+        { error: "Invalid subject payload", details: parsed.error.flatten().fieldErrors },
+        { status: 400 }
+      );
+    }
+
+    const supabase = getSupabaseAdmin();
+    const ensured = await ensureProfileSubjectsInitialized(supabase, auth.profileId);
+    if (!ensured.ok) {
+      return NextResponse.json({ error: ensured.error }, { status: ensured.status });
+    }
+
+    if (ensured.rows.length >= MAX_PROFILE_SUBJECTS) {
+      return NextResponse.json(
+        { error: "Maximum number of subjects reached for this profile" },
+        { status: 400 }
+      );
+    }
+
+    const duplicate = ensured.rows.find(
+      (r) => r.code.toLowerCase() === parsed.data.code.toLowerCase()
+    );
+    if (duplicate) {
+      return NextResponse.json(
+        {
+          error: duplicate.is_archived
+            ? `Subject code ${duplicate.code} is currently archived. Restore or delete it permanently before reusing this code.`
+            : `Subject code ${duplicate.code} already exists.`,
+        },
+        { status: 409 }
+      );
+    }
+
+    const nextSortOrder =
+      parsed.data.sort_order ??
+      ensured.rows
+        .filter((r) => r.trimester === parsed.data.trimester)
+        .reduce((max, r) => Math.max(max, Number(r.sort_order ?? 0)), 0) + 1;
+
+    const now = new Date().toISOString();
+    const { data: inserted, error: insErr } = await supabase
+      .from("profile_subjects")
+      .insert({
+        profile_id: auth.profileId,
+        code: parsed.data.code,
+        short_name: parsed.data.short_name,
+        full_name: parsed.data.full_name,
+        trimester: parsed.data.trimester,
+        sort_order: nextSortOrder,
+        color_hex: parsed.data.color_hex,
+        split_up: parsed.data.split_up,
+        is_archived: false,
+        created_at: now,
+        updated_at: now,
+      })
+      .select("code, short_name, full_name, trimester, sort_order, color_hex, split_up, is_archived")
+      .single();
+
+    if (insErr) {
+      if (insErr.code === "23505") {
+        return NextResponse.json({ error: "Subject code already exists" }, { status: 409 });
+      }
+      if (isMissingRelationError(insErr)) {
+        return NextResponse.json(
+          { error: "Custom subjects require the latest database migration." },
+          { status: 503 }
+        );
+      }
+      logEvent("error", "subject_create_failed", {
+        requestId,
+        route: "/api/subjects",
+        error: insErr.message,
+      });
+      return NextResponse.json({ error: "Failed to create subject" }, { status: 500 });
+    }
+
+    const reloaded = await loadProfileSubjectsOrDefaults(supabase, auth.profileId, {
+      includeArchived: true,
+    });
+
+    return NextResponse.json(
+      {
+        ok: true,
+        subject: mapProfileSubjectRow(inserted as ProfileSubjectDbRow),
+        subjects: reloaded.subjects,
+      },
+      { status: 201, headers: NO_STORE_HEADERS }
+    );
+  } catch (err) {
+    logEvent("error", "subjects_post_error", { requestId, route: "/api/subjects", err });
+    return NextResponse.json({ error: "Internal server error" }, { status: 500 });
+  }
+}
+
+export async function PUT(req: Request) {
+  const requestId = getRequestId(req);
+  try {
+    if (!verifySameOrigin(req)) {
+      logEvent("warn", "csrf_origin_rejected", { requestId, route: "/api/subjects" });
+      return NextResponse.json({ error: "Forbidden origin" }, { status: 403 });
+    }
+    if (!verifyJsonContentType(req)) {
+      return NextResponse.json({ error: "Unsupported content type" }, { status: 415 });
+    }
+
+    const auth = await authenticateDevice(req);
+    if (!auth) {
+      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    }
+
+    const rl = checkMemoryRateLimit(`subjects_write:${auth.deviceId}`, 60, 60);
+    if (!rl.allowed) {
+      return NextResponse.json(
+        { error: "Too many subject updates. Please pause briefly." },
+        { status: 429, headers: { "Retry-After": String(rl.retryAfterSeconds) } }
+      );
+    }
+
+    const bodyResult = await readJsonBody(req, { maxBytes: 16_384 });
+    if (!bodyResult.ok) {
+      return NextResponse.json({ error: bodyResult.error }, { status: bodyResult.status });
+    }
+
+    const parsed = subjectsBulkSchema.safeParse(bodyResult.data);
+    if (!parsed.success) {
+      return NextResponse.json(
+        { error: "Invalid bulk subjects payload", details: parsed.error.flatten() },
+        { status: 400 }
+      );
+    }
+
+    const supabase = getSupabaseAdmin();
+    const bulk = parsed.data;
+
+    if (bulk.action !== "reorder") {
+      const { error: delErr } = await supabase
+        .from("profile_subjects")
+        .delete()
+        .eq("profile_id", auth.profileId);
+
+      if (delErr) {
+        if (isMissingRelationError(delErr)) {
+          return NextResponse.json(
+            { error: "Custom subjects require the latest database migration." },
+            { status: 503 }
+          );
+        }
+        logEvent("error", "subjects_reset_failed", {
+          requestId,
+          route: "/api/subjects",
+          error: delErr.message,
+        });
+        return NextResponse.json({ error: "Failed to reset subjects" }, { status: 500 });
+      }
+
+      const { data: defaults, error: defErr } = await getCachedSubjects();
+      if (defErr) {
+        return NextResponse.json({ error: "Failed to load default subjects" }, { status: 500 });
+      }
+
+      return NextResponse.json(
+        {
+          ok: true,
+          subjects: (defaults ?? []).map(mapDefaultSubject),
+        },
+        { headers: NO_STORE_HEADERS }
+      );
+    }
+
+    const ensured = await ensureProfileSubjectsInitialized(supabase, auth.profileId);
+    if (!ensured.ok) {
+      return NextResponse.json({ error: ensured.error }, { status: ensured.status });
+    }
+
+    const existingCodes = new Set(ensured.rows.map((r) => r.code));
+    const items =
+      "items" in bulk
+        ? bulk.items
+        : bulk.codes.map((code, idx) => ({
+            code,
+            trimester: bulk.trimester,
+            sort_order: idx + 1,
+          }));
+
+    for (const item of items) {
+      if (!existingCodes.has(item.code)) {
+        return NextResponse.json(
+          { error: `Unknown subject code: ${item.code}` },
+          { status: 400 }
+        );
+      }
+    }
+
+    const now = new Date().toISOString();
+    const results = await Promise.all(
+      items.map((item) =>
+        supabase
+          .from("profile_subjects")
+          .update({
+            sort_order: item.sort_order,
+            ...(item.trimester !== undefined ? { trimester: item.trimester } : {}),
+            updated_at: now,
+          })
+          .eq("profile_id", auth.profileId)
+          .eq("code", item.code)
+      )
+    );
+
+    const failed = results.find((r) => r.error);
+    if (failed?.error) {
+      logEvent("error", "subjects_reorder_failed", {
+        requestId,
+        route: "/api/subjects",
+        error: failed.error.message,
+      });
+      return NextResponse.json({ error: "Failed to reorder subjects" }, { status: 500 });
+    }
+
+    const reloaded = await loadProfileSubjectsOrDefaults(supabase, auth.profileId, {
+      includeArchived: true,
+    });
+
+    return NextResponse.json(
+      { ok: true, subjects: reloaded.subjects },
+      { headers: NO_STORE_HEADERS }
+    );
+  } catch (err) {
+    logEvent("error", "subjects_put_error", { requestId, route: "/api/subjects", err });
+    return NextResponse.json({ error: "Internal server error" }, { status: 500 });
+  }
+}

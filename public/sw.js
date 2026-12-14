@@ -1,5 +1,5 @@
-const CACHE_NAME = "mba-tracker-shell-v2";
-const SHELL_ROUTES = ["/", "/recover"];
+const CACHE_NAME = "mba-tracker-shell-v3";
+const SHELL_ROUTES = ["/", "/subjects", "/support", "/recover"];
 
 self.addEventListener("install", (event) => {
   event.waitUntil(

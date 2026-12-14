@@ -1,13 +1,22 @@
 "use client";
 
 import dynamic from "next/dynamic";
-import { useCallback, useDeferredValue, useEffect, useMemo, useState } from "react";
+import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { computeGrade, hasEnteredMarks } from "@/lib/grading";
+import { computeGrade, getDefaultSplitUp, hasEnteredMarks } from "@/lib/grading";
 import { fetchWithTimeout, formatUserError } from "@/lib/device";
 import { getSubjectColor } from "@/lib/subjectColors";
 import { ExtraKey } from "@/lib/extraMarks";
-import { Marks } from "@/types";
+import {
+  Marks,
+  Subject,
+  SubjectComponent,
+  SupportCategory,
+  SupportQueryRecord,
+  SupportStatus,
+} from "@/types";
+import StatusMark from "@/components/reactbits/StatusMark";
+import { AdminSkeleton } from "@/components/PageSkeletons";
 import { AdminDevice, AdminOverviewData, AdminProfile } from "./types";
 
 const AdminProfileDrawer = dynamic(() => import("./AdminProfileDrawer"), { ssr: false });
@@ -16,15 +25,363 @@ interface AdminDashboardProps {
   username: string;
 }
 
-type TabKey = "students" | "subjects" | "security";
+type TabKey = "students" | "subjects" | "support" | "security";
 type FilterKey = "all" | "active" | "unnamed" | "unprotected" | "legacy";
+type SupportFilterKey = "all" | SupportStatus;
 type SortKey = "avg_desc" | "updated_desc" | "name_asc" | "reg_asc";
 
 const TEXT_COLLATOR = new Intl.Collator(undefined, { sensitivity: "base" });
 
+const SUPPORT_CATEGORY_META: Record<
+  SupportCategory,
+  { label: string; badgeClass: string }
+> = {
+  bug: { label: "Bug", badgeClass: "border-rose-400/25 bg-rose-500/15 text-rose-300" },
+  sync_recovery: {
+    label: "Sync / Recovery",
+    badgeClass: "border-amber-400/25 bg-amber-500/15 text-amber-300",
+  },
+  grading: {
+    label: "Grading",
+    badgeClass: "border-violet-400/25 bg-violet-500/15 text-violet-300",
+  },
+  feature: { label: "Feature", badgeClass: "border-sky-400/25 bg-sky-500/15 text-sky-300" },
+  other: { label: "Other", badgeClass: "border-white/15 bg-white/10 text-white/70" },
+};
+
+const SUPPORT_STATUS_META: Record<
+  SupportStatus,
+  {
+    label: string;
+    markStatus: "pending" | "running" | "done";
+    badgeClass: string;
+    markColor: string;
+  }
+> = {
+  open: {
+    label: "Open",
+    markStatus: "pending",
+    badgeClass: "border-amber-400/30 bg-amber-500/15 text-amber-200",
+    markColor: "#FBBF24",
+  },
+  in_progress: {
+    label: "In Progress",
+    markStatus: "running",
+    badgeClass: "border-sky-400/30 bg-sky-500/15 text-sky-200",
+    markColor: "#38BDF8",
+  },
+  resolved: {
+    label: "Resolved",
+    markStatus: "done",
+    badgeClass: "border-emerald-400/30 bg-emerald-500/15 text-emerald-200",
+    markColor: "#4ADE80",
+  },
+};
+
+function getEffectiveSplitUp(subject: Subject): SubjectComponent[] {
+  return Array.isArray(subject.split_up) && subject.split_up.length > 0
+    ? subject.split_up
+    : getDefaultSplitUp(subject.code);
+}
+
 function sanitizeCsvCell(raw: string): string {
   const safe = /^[=+\-@\t\r]/.test(raw) ? `'${raw}` : raw;
   return `"${safe.replace(/"/g, '""')}"`;
+}
+
+interface SupportQueryCardProps {
+  query: SupportQueryRecord;
+  linkedProfile: AdminProfile | null;
+  onOpenStudent: (profileId: string) => void;
+  onUpdated: (updated: SupportQueryRecord) => void;
+  onDeleted: (id: string) => void;
+}
+
+function SupportQueryCard({
+  query,
+  linkedProfile,
+  onOpenStudent,
+  onUpdated,
+  onDeleted,
+}: SupportQueryCardProps) {
+  const [statusDraft, setStatusDraft] = useState<SupportStatus>(query.status);
+  const [notesDraft, setNotesDraft] = useState<string>(query.admin_notes ?? "");
+  const [saving, setSaving] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const [copied, setCopied] = useState(false);
+  const [feedback, setFeedback] = useState<{ type: "ok" | "err"; text: string } | null>(null);
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    setStatusDraft(query.status);
+    setNotesDraft(query.admin_notes ?? "");
+  }, [query.status, query.admin_notes, query.updated_at]);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+    };
+  }, []);
+
+  const categoryMeta = SUPPORT_CATEGORY_META[query.category] ?? SUPPORT_CATEGORY_META.other;
+  const statusMeta = SUPPORT_STATUS_META[query.status] ?? SUPPORT_STATUS_META.open;
+  const trimmedNotes = notesDraft.trim();
+  const isDirty = statusDraft !== query.status || trimmedNotes !== (query.admin_notes ?? "").trim();
+
+  async function handleCopyEmail() {
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(query.sender_email);
+      } else {
+        const el = document.createElement("textarea");
+        el.value = query.sender_email;
+        el.setAttribute("readonly", "");
+        el.style.position = "absolute";
+        el.style.left = "-9999px";
+        document.body.appendChild(el);
+        el.select();
+        document.execCommand("copy");
+        document.body.removeChild(el);
+      }
+      setCopied(true);
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = setTimeout(() => setCopied(false), 2000);
+    } catch {
+      setFeedback({ type: "err", text: "Could not copy email to clipboard." });
+    }
+  }
+
+  async function handleSaveUpdate() {
+    setSaving(true);
+    setFeedback(null);
+    try {
+      const normalizedNotes = trimmedNotes ? trimmedNotes : null;
+      const res = await fetchWithTimeout(`/api/admin/support/${encodeURIComponent(query.id)}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          status: statusDraft,
+          adminNotes: normalizedNotes,
+        }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setFeedback({ type: "err", text: json?.error ?? "Failed to update query." });
+        return;
+      }
+      const nextUpdatedAt = json?.query?.updated_at ?? json?.updatedAt ?? new Date().toISOString();
+      const nextQuery: SupportQueryRecord = json?.query
+        ? (json.query as SupportQueryRecord)
+        : {
+            ...query,
+            status: statusDraft,
+            admin_notes: normalizedNotes,
+            resolved_at:
+              statusDraft === "resolved" ? (query.resolved_at ?? nextUpdatedAt) : null,
+            updated_at: nextUpdatedAt,
+          };
+      onUpdated(nextQuery);
+      setFeedback({ type: "ok", text: "Saved ✓" });
+    } catch (err: unknown) {
+      setFeedback({ type: "err", text: formatUserError(err, "Network error saving update.") });
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function handleDelete() {
+    setDeleting(true);
+    setFeedback(null);
+    try {
+      const res = await fetchWithTimeout(`/api/admin/support/${encodeURIComponent(query.id)}`, {
+        method: "DELETE",
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setFeedback({ type: "err", text: json?.error ?? "Failed to delete query." });
+        setConfirmDelete(false);
+        return;
+      }
+      onDeleted(query.id);
+    } catch (err: unknown) {
+      setFeedback({ type: "err", text: formatUserError(err, "Network error deleting query.") });
+      setConfirmDelete(false);
+    } finally {
+      setDeleting(false);
+    }
+  }
+
+  return (
+    <article className="glass-card--static rounded-2xl p-4 sm:p-5">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-2">
+          <StatusMark
+            status={statusMeta.markStatus}
+            strike={false}
+            size={16}
+            color={statusMeta.markColor}
+            doneColor="#4ADE80"
+          />
+          <span
+            className={`rounded-full border px-2 py-0.5 font-mono text-[10px] font-semibold ${statusMeta.badgeClass}`}
+          >
+            {statusMeta.label}
+          </span>
+          <span
+            className={`rounded-full border px-2 py-0.5 font-mono text-[10px] font-semibold ${categoryMeta.badgeClass}`}
+          >
+            {categoryMeta.label}
+          </span>
+          <span className="font-mono text-[10px] text-white/35">#{query.id.slice(0, 8)}</span>
+        </div>
+
+        <div className="text-right font-mono text-[11px] text-white/45">
+          <span>{new Date(query.created_at).toLocaleString()}</span>
+          {query.resolved_at && query.status === "resolved" && (
+            <span className="block text-[10px] text-emerald-300/70">
+              Resolved {new Date(query.resolved_at).toLocaleDateString()}
+            </span>
+          )}
+        </div>
+      </div>
+
+      <h3 className="mt-3 font-serif text-base font-semibold text-white">{query.subject}</h3>
+      <p className="mt-1.5 whitespace-pre-wrap break-words text-sm leading-relaxed text-white/80">
+        {query.message}
+      </p>
+
+      <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2 rounded-xl border border-white/10 bg-white/[0.025] px-3 py-2 text-xs">
+        <div className="flex flex-wrap items-center gap-1.5">
+          <span className="font-medium text-white">
+            {query.sender_name || <span className="italic text-white/45">Anonymous</span>}
+          </span>
+          <span className="text-white/25">·</span>
+          <span className="font-mono text-[11px] text-sky-200">{query.sender_email}</span>
+          <button
+            type="button"
+            onClick={handleCopyEmail}
+            className="inline-flex h-6 items-center justify-center rounded-md border border-white/15 bg-white/5 px-2 font-mono text-[10px] text-white/75 transition-colors hover:bg-white/10 hover:text-white"
+          >
+            {copied ? "Copied ✓" : "Copy Email"}
+          </button>
+        </div>
+
+        <div className="font-mono text-[11px] text-white/55">
+          Reg: <span className="text-white/80">{query.reg_no || "—"}</span>
+        </div>
+
+        {query.profile_id && (
+          <div className="ml-auto flex items-center gap-2">
+            {linkedProfile ? (
+              <button
+                type="button"
+                onClick={() => onOpenStudent(query.profile_id!)}
+                className="inline-flex h-7 items-center justify-center rounded-lg border border-sky-400/30 bg-sky-500/15 px-3 font-mono text-[11px] font-semibold text-sky-200 transition-colors hover:bg-sky-500/25"
+              >
+                Open Student
+              </button>
+            ) : (
+              <span className="font-mono text-[10px] text-white/40">
+                Linked profile deleted
+              </span>
+            )}
+          </div>
+        )}
+      </div>
+
+      <div className="mt-3 grid gap-3 border-t border-white/10 pt-3 sm:grid-cols-[170px_1fr]">
+        <label className="block">
+          <span className="mb-1 block font-mono text-[10px] uppercase tracking-wider text-white/45">
+            Status
+          </span>
+          <select
+            aria-label={`Status for ${query.subject}`}
+            value={statusDraft}
+            onChange={(e) => {
+              setStatusDraft(e.target.value as SupportStatus);
+              setFeedback(null);
+            }}
+            className="h-9 w-full rounded-xl border border-white/15 bg-[#0f1628] px-3 font-mono text-xs text-white/85"
+          >
+            <option value="open">Open</option>
+            <option value="in_progress">In Progress</option>
+            <option value="resolved">Resolved</option>
+          </select>
+        </label>
+
+        <label className="block">
+          <span className="mb-1 block font-mono text-[10px] uppercase tracking-wider text-white/45">
+            Admin Notes
+          </span>
+          <textarea
+            rows={2}
+            value={notesDraft}
+            onChange={(e) => {
+              setNotesDraft(e.target.value);
+              setFeedback(null);
+            }}
+            placeholder="Internal notes or resolution summary…"
+            className="glass-input min-h-[60px] px-3 py-2 text-left text-xs font-normal"
+            style={{ textAlign: "left" }}
+          />
+        </label>
+      </div>
+
+      <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            disabled={saving || deleting}
+            onClick={handleSaveUpdate}
+            className="inline-flex h-8 items-center justify-center rounded-lg bg-sky-400 px-3.5 font-mono text-[11px] font-semibold text-[#0a0e1a] transition-opacity hover:opacity-90 disabled:opacity-40"
+          >
+            {saving ? "Saving…" : isDirty ? "Save Update*" : "Save Update"}
+          </button>
+
+          {!confirmDelete ? (
+            <button
+              type="button"
+              disabled={saving || deleting}
+              onClick={() => setConfirmDelete(true)}
+              className="inline-flex h-8 items-center justify-center rounded-lg border border-rose-400/25 bg-rose-500/10 px-3 font-mono text-[11px] text-rose-200 transition-colors hover:bg-rose-500/20 disabled:opacity-40"
+            >
+              Delete
+            </button>
+          ) : (
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                disabled={deleting}
+                onClick={handleDelete}
+                className="inline-flex h-8 items-center justify-center rounded-lg border border-rose-400/40 bg-rose-500/25 px-3 font-mono text-[11px] font-semibold text-rose-100 hover:bg-rose-500/35 disabled:opacity-40"
+              >
+                {deleting ? "Deleting…" : "Confirm Delete"}
+              </button>
+              <button
+                type="button"
+                disabled={deleting}
+                onClick={() => setConfirmDelete(false)}
+                className="inline-flex h-8 items-center justify-center rounded-lg border border-white/15 bg-white/5 px-2.5 font-mono text-[11px] text-white/70 hover:bg-white/10"
+              >
+                Cancel
+              </button>
+            </div>
+          )}
+        </div>
+
+        {feedback && (
+          <p
+            className={`font-mono text-xs ${
+              feedback.type === "ok" ? "text-emerald-400" : "text-rose-400"
+            }`}
+          >
+            {feedback.text}
+          </p>
+        )}
+      </div>
+    </article>
+  );
 }
 
 export default function AdminDashboard({ username }: AdminDashboardProps) {
@@ -40,6 +397,9 @@ export default function AdminDashboard({ username }: AdminDashboardProps) {
   const [search, setSearch] = useState("");
   const deferredSearch = useDeferredValue(search);
   const [filter, setFilter] = useState<FilterKey>("all");
+  const [supportFilter, setSupportFilter] = useState<SupportFilterKey>("all");
+  const [supportSearch, setSupportSearch] = useState("");
+  const deferredSupportSearch = useDeferredValue(supportSearch);
   const [sortBy, setSortBy] = useState<SortKey>("avg_desc");
   const [selectedProfileId, setSelectedProfileId] = useState<string | null>(null);
 
@@ -94,10 +454,18 @@ export default function AdminDashboard({ username }: AdminDashboardProps) {
     [data?.subjects, trimester]
   );
 
-  const availableTrimesters = useMemo(
-    () => [...new Set((data?.subjects ?? []).map((s) => s.trimester))].sort((a, b) => a - b),
-    [data?.subjects]
-  );
+  const availableTrimesters = useMemo(() => {
+    const set = new Set<number>();
+    for (const s of data?.subjects ?? []) {
+      set.add(s.trimester);
+    }
+    for (const list of Object.values(data?.profileSubjects ?? {})) {
+      for (const s of list) {
+        if (!s.is_archived) set.add(s.trimester);
+      }
+    }
+    return [...set].sort((a, b) => a - b);
+  }, [data?.subjects, data?.profileSubjects]);
 
   const marksByProfile = useMemo(() => {
     const listMap = new Map<string, Marks[]>();
@@ -137,27 +505,51 @@ export default function AdminDashboard({ username }: AdminDashboardProps) {
     return map;
   }, [data?.devices]);
 
+  const profileById = useMemo(() => {
+    const map = new Map<string, AdminProfile>();
+    for (const p of data?.profiles ?? []) {
+      map.set(p.id, p);
+    }
+    return map;
+  }, [data?.profiles]);
+
   const enrichedProfiles = useMemo(() => {
     if (!data) return [];
+    const customMap = data.profileSubjects ?? {};
     return data.profiles.map((p) => {
       const pMarks = marksByProfile.listMap.get(p.id) ?? [];
       const pMarksByCode = marksByProfile.codeMap.get(p.id);
       const pDevices = devicesByProfile.get(p.id) ?? [];
-      let total = 0;
+      const rawCustomSubjects = customMap[p.id];
+      const hasCustomSubjects = Array.isArray(rawCustomSubjects);
+      const pSubjects = (hasCustomSubjects ? rawCustomSubjects : data.subjects).filter(
+        (s) => !s.is_archived
+      );
+      const pSubjectsByCode = new Map<string, Subject>();
+      for (const s of pSubjects) {
+        pSubjectsByCode.set(s.code, s);
+      }
+      const pSubjectsForTrim = pSubjects.filter((s) => s.trimester === trimester);
+
+      let totalPct = 0;
       let enteredSubjects = 0;
       const trimEvaluatedTotals: [string, number][] = [];
-      for (const s of subjectsForTrim) {
+      for (const s of pSubjectsForTrim) {
         const row = pMarksByCode?.get(s.code);
         if (!row) continue;
-        const g = computeGrade(row);
-        total += g.grandTotal;
+        const splitUp = getEffectiveSplitUp(s);
+        const g = computeGrade(row, splitUp);
+        totalPct += g.percentage;
         if (g.evaluatedMax > 0) {
           enteredSubjects++;
-          trimEvaluatedTotals.push([s.code, g.grandTotal]);
+          trimEvaluatedTotals.push([s.code, g.percentage]);
         }
       }
-      const avg = subjectsForTrim.length > 0 ? total / subjectsForTrim.length : 0;
-      const anyMarks = pMarks.some(hasEnteredMarks);
+      const avg = pSubjectsForTrim.length > 0 ? totalPct / pSubjectsForTrim.length : 0;
+      const anyMarks = pMarks.some((m) => {
+        const subj = pSubjectsByCode.get(m.subject_code);
+        return hasEnteredMarks(m, subj ? getEffectiveSplitUp(subj) : undefined);
+      });
       let lastSeen: string | null = null;
       let hasLegacyDevice = false;
       for (const d of pDevices) {
@@ -170,6 +562,9 @@ export default function AdminDashboard({ username }: AdminDashboardProps) {
         marks: pMarks,
         marksByCode: pMarksByCode,
         devices: pDevices,
+        subjectsByCode: pSubjectsByCode,
+        totalTrimSubjects: pSubjectsForTrim.length,
+        hasCustomSubjects,
         avg,
         enteredSubjects,
         trimEvaluatedTotals,
@@ -178,7 +573,7 @@ export default function AdminDashboard({ username }: AdminDashboardProps) {
         hasLegacyDevice,
       };
     });
-  }, [data, marksByProfile, devicesByProfile, subjectsForTrim]);
+  }, [data, marksByProfile, devicesByProfile, trimester]);
 
   const filteredProfiles = useMemo(() => {
     const q = deferredSearch.trim().toLowerCase();
@@ -253,6 +648,42 @@ export default function AdminDashboard({ username }: AdminDashboardProps) {
     };
   }, [enrichedProfiles, data]);
 
+  const supportQueries = useMemo(() => data?.supportQueries ?? [], [data?.supportQueries]);
+
+  const supportCounts = useMemo(() => {
+    let open = 0;
+    let inProgress = 0;
+    let resolved = 0;
+    for (const q of supportQueries) {
+      if (q.status === "open") open++;
+      else if (q.status === "in_progress") inProgress++;
+      else if (q.status === "resolved") resolved++;
+    }
+    return {
+      all: supportQueries.length,
+      open,
+      in_progress: inProgress,
+      resolved,
+    };
+  }, [supportQueries]);
+
+  const openSupportCount = data?.openSupportCount ?? (supportCounts.open + supportCounts.in_progress);
+
+  const filteredSupportQueries = useMemo(() => {
+    const q = deferredSupportSearch.trim().toLowerCase();
+    return supportQueries.filter((item) => {
+      if (supportFilter !== "all" && item.status !== supportFilter) return false;
+      if (!q) return true;
+      return (
+        item.sender_email.toLowerCase().includes(q) ||
+        (item.sender_name ?? "").toLowerCase().includes(q) ||
+        (item.reg_no ?? "").toLowerCase().includes(q) ||
+        item.subject.toLowerCase().includes(q) ||
+        item.message.toLowerCase().includes(q)
+      );
+    });
+  }, [supportQueries, supportFilter, deferredSupportSearch]);
+
   const subjectStats = useMemo(() => {
     const accMap = new Map<string, { count: number; sum: number; min: number; max: number }>();
     for (const s of subjectsForTrim) {
@@ -304,19 +735,31 @@ export default function AdminDashboard({ username }: AdminDashboardProps) {
         const idx = prev.marks.findIndex(
           (m) => m.profile_id === profileId && m.subject_code === subjectCode
         );
+        const existingRow = idx >= 0 ? prev.marks[idx] : undefined;
+        const mergedCustom =
+          savedRow.custom_marks || existingRow?.custom_marks
+            ? {
+                ...(existingRow?.custom_marks ?? {}),
+                ...(savedRow.custom_marks ?? {}),
+              }
+            : undefined;
         const nextRow: Marks = {
           profile_id: profileId,
           subject_code: subjectCode,
-          cia1: savedRow.cia1 ?? null,
-          cia2: savedRow.cia2 ?? null,
-          class_participation: savedRow.class_participation ?? null,
-          mcq1: savedRow.mcq1 ?? null,
-          mcq2: savedRow.mcq2 ?? null,
-          mcq3: savedRow.mcq3 ?? null,
-          mcq4: savedRow.mcq4 ?? null,
-          mcq5: savedRow.mcq5 ?? null,
-          cia3: savedRow.cia3 ?? null,
-          end_sem: savedRow.end_sem ?? null,
+          cia1: "cia1" in savedRow ? (savedRow.cia1 ?? null) : (existingRow?.cia1 ?? null),
+          cia2: "cia2" in savedRow ? (savedRow.cia2 ?? null) : (existingRow?.cia2 ?? null),
+          class_participation:
+            "class_participation" in savedRow
+              ? (savedRow.class_participation ?? null)
+              : (existingRow?.class_participation ?? null),
+          mcq1: "mcq1" in savedRow ? (savedRow.mcq1 ?? null) : (existingRow?.mcq1 ?? null),
+          mcq2: "mcq2" in savedRow ? (savedRow.mcq2 ?? null) : (existingRow?.mcq2 ?? null),
+          mcq3: "mcq3" in savedRow ? (savedRow.mcq3 ?? null) : (existingRow?.mcq3 ?? null),
+          mcq4: "mcq4" in savedRow ? (savedRow.mcq4 ?? null) : (existingRow?.mcq4 ?? null),
+          mcq5: "mcq5" in savedRow ? (savedRow.mcq5 ?? null) : (existingRow?.mcq5 ?? null),
+          cia3: "cia3" in savedRow ? (savedRow.cia3 ?? null) : (existingRow?.cia3 ?? null),
+          end_sem: "end_sem" in savedRow ? (savedRow.end_sem ?? null) : (existingRow?.end_sem ?? null),
+          ...(mergedCustom ? { custom_marks: mergedCustom } : {}),
           updated_at: updatedAt,
         };
         const nextMarks =
@@ -362,17 +805,62 @@ export default function AdminDashboard({ username }: AdminDashboardProps) {
 
   const handleProfileDeleted = useCallback((profileId: string) => {
     setSelectedProfileId(null);
-    setData((prev) =>
-      prev
-        ? {
-            ...prev,
-            profiles: prev.profiles.filter((p) => p.id !== profileId),
-            marks: prev.marks.filter((m) => m.profile_id !== profileId),
-            extraMarks: prev.extraMarks.filter((e) => e.profile_id !== profileId),
-            devices: prev.devices.filter((d) => d.profile_id !== profileId),
-          }
-        : prev
-    );
+    setData((prev) => {
+      if (!prev) return prev;
+      const nextProfileSubjects = { ...(prev.profileSubjects ?? {}) };
+      delete nextProfileSubjects[profileId];
+      return {
+        ...prev,
+        profiles: prev.profiles.filter((p) => p.id !== profileId),
+        marks: prev.marks.filter((m) => m.profile_id !== profileId),
+        extraMarks: prev.extraMarks.filter((e) => e.profile_id !== profileId),
+        devices: prev.devices.filter((d) => d.profile_id !== profileId),
+        profileSubjects: nextProfileSubjects,
+        supportQueries: (prev.supportQueries ?? []).map((q) =>
+          q.profile_id === profileId ? { ...q, profile_id: null } : q
+        ),
+      };
+    });
+  }, []);
+
+  const handleSupportUpdated = useCallback((updated: SupportQueryRecord) => {
+    setData((prev) => {
+      if (!prev) return prev;
+      const prevQueries = prev.supportQueries ?? [];
+      const prevItem = prevQueries.find((q) => q.id === updated.id);
+      const nextQueries = prevQueries.map((q) => (q.id === updated.id ? updated : q));
+      let nextOpenCount = prev.openSupportCount ?? 0;
+      if (prevItem) {
+        if (prevItem.status !== "resolved" && updated.status === "resolved") {
+          nextOpenCount = Math.max(0, nextOpenCount - 1);
+        } else if (prevItem.status === "resolved" && updated.status !== "resolved") {
+          nextOpenCount += 1;
+        }
+      }
+      return {
+        ...prev,
+        supportQueries: nextQueries,
+        openSupportCount: nextOpenCount,
+      };
+    });
+  }, []);
+
+  const handleSupportDeleted = useCallback((id: string) => {
+    setData((prev) => {
+      if (!prev) return prev;
+      const prevQueries = prev.supportQueries ?? [];
+      const removed = prevQueries.find((q) => q.id === id);
+      const nextQueries = prevQueries.filter((q) => q.id !== id);
+      const nextOpenCount =
+        removed && removed.status !== "resolved"
+          ? Math.max(0, (prev.openSupportCount ?? 0) - 1)
+          : (prev.openSupportCount ?? 0);
+      return {
+        ...prev,
+        supportQueries: nextQueries,
+        openSupportCount: nextOpenCount,
+      };
+    });
   }, []);
 
   function handleExportCsv() {
@@ -390,7 +878,9 @@ export default function AdminDashboard({ username }: AdminDashboardProps) {
     const rows = filteredProfiles.map((item) => {
       const subjectScores = subjectsForTrim.map((s) => {
         const m = item.marksByCode?.get(s.code);
-        return m ? computeGrade(m).grandTotal.toFixed(1) : "";
+        if (!m) return "";
+        const subj = item.subjectsByCode.get(s.code) ?? s;
+        return computeGrade(m, getEffectiveSplitUp(subj)).percentage.toFixed(1);
       });
       return [
         item.profile.id,
@@ -420,17 +910,7 @@ export default function AdminDashboard({ username }: AdminDashboardProps) {
     data?.profiles.find((p) => p.id === selectedProfileId) ?? null;
 
   if (loading) {
-    return (
-      <main className="mx-auto min-h-screen max-w-6xl px-4 py-8 sm:px-6 lg:px-8">
-        <div className="skeleton mb-6 h-14 w-72 rounded-xl" />
-        <div className="mb-6 grid grid-cols-2 gap-3 sm:grid-cols-5">
-          {[1, 2, 3, 4, 5].map((i) => (
-            <div key={i} className="skeleton h-24 rounded-2xl" />
-          ))}
-        </div>
-        <div className="skeleton h-96 w-full rounded-2xl" />
-      </main>
-    );
+    return <AdminSkeleton />;
   }
 
   if (error || !data) {
@@ -548,38 +1028,54 @@ export default function AdminDashboard({ username }: AdminDashboardProps) {
             [
               { key: "students", label: `Students (${filteredProfiles.length})` },
               { key: "subjects", label: "Subjects" },
+              { key: "support", label: `Support (${openSupportCount})` },
               { key: "security", label: `Security Log (${data.securityEvents.length})` },
             ] as { key: TabKey; label: string }[]
-          ).map((t) => (
-            <button
-              type="button"
-              key={t.key}
-              onClick={() => setTab(t.key)}
-              className={`inline-flex h-8 items-center justify-center rounded-lg px-3 font-mono text-xs font-semibold transition-colors sm:px-3.5 ${
-                tab === t.key ? "bg-white/15 text-white" : "text-white/50 hover:text-white/80"
-              }`}
-            >
-              {t.label}
-            </button>
-          ))}
+          ).map((t) => {
+            const hasAlertBadge = t.key === "support" && openSupportCount > 0;
+            return (
+              <button
+                type="button"
+                key={t.key}
+                onClick={() => setTab(t.key)}
+                className={`inline-flex h-8 items-center justify-center gap-1.5 rounded-lg px-3 font-mono text-xs font-semibold transition-colors sm:px-3.5 ${
+                  tab === t.key
+                    ? "bg-white/15 text-white"
+                    : hasAlertBadge
+                    ? "text-amber-200 hover:bg-amber-500/10 hover:text-amber-100"
+                    : "text-white/50 hover:text-white/80"
+                }`}
+              >
+                <span>{t.label}</span>
+                {hasAlertBadge && (
+                  <span
+                    aria-hidden="true"
+                    className="inline-block h-2 w-2 rounded-full bg-amber-400 shadow-[0_0_8px_rgba(251,191,36,0.85)]"
+                  />
+                )}
+              </button>
+            );
+          })}
         </div>
 
-        <div className="flex items-center gap-2">
-          {(availableTrimesters.length ? availableTrimesters : [1, 2]).map((t) => (
-            <button
-              type="button"
-              key={t}
-              onClick={() => setTrimester(t)}
-              className={`inline-flex h-8 items-center justify-center rounded-full border px-3 font-mono text-xs font-semibold transition-colors ${
-                trimester === t
-                  ? "border-sky-400/50 bg-sky-500/20 text-sky-200"
-                  : "border-white/10 bg-white/[0.04] text-white/50 hover:text-white/80"
-              }`}
-            >
-              Trimester {t}
-            </button>
-          ))}
-        </div>
+        {(tab === "students" || tab === "subjects") && (
+          <div className="flex flex-wrap items-center gap-2">
+            {(availableTrimesters.length ? availableTrimesters : [1, 2]).map((t) => (
+              <button
+                type="button"
+                key={t}
+                onClick={() => setTrimester(t)}
+                className={`inline-flex h-8 items-center justify-center rounded-full border px-3 font-mono text-xs font-semibold transition-colors ${
+                  trimester === t
+                    ? "border-sky-400/50 bg-sky-500/20 text-sky-200"
+                    : "border-white/10 bg-white/[0.04] text-white/50 hover:text-white/80"
+                }`}
+              >
+                Trimester {t}
+              </button>
+            ))}
+          </div>
+        )}
       </div>
 
       {/* TAB 1: STUDENTS */}
@@ -653,11 +1149,18 @@ export default function AdminDashboard({ username }: AdminDashboardProps) {
                       className="border-b border-white/[0.05] transition-colors hover:bg-white/[0.03]"
                     >
                       <td className="px-4 py-3">
-                        <p className="font-medium text-white">
-                          {item.profile.name || (
-                            <span className="italic text-white/35">Unnamed</span>
+                        <div className="flex items-center gap-1.5">
+                          <p className="font-medium text-white">
+                            {item.profile.name || (
+                              <span className="italic text-white/35">Unnamed</span>
+                            )}
+                          </p>
+                          {item.hasCustomSubjects && (
+                            <span className="rounded-full bg-violet-500/15 px-1.5 py-0.5 font-mono text-[9px] text-violet-300">
+                              Custom
+                            </span>
                           )}
-                        </p>
+                        </div>
                         <p className="font-mono text-[10px] text-white/30">
                           {item.profile.id.slice(0, 8)}…
                         </p>
@@ -670,7 +1173,7 @@ export default function AdminDashboard({ username }: AdminDashboardProps) {
                         <span className="text-white/30">/100</span>
                       </td>
                       <td className="px-4 py-3 text-center font-mono text-white/70">
-                        {item.enteredSubjects}/{subjectsForTrim.length}
+                        {item.enteredSubjects}/{item.totalTrimSubjects}
                       </td>
                       <td className="px-4 py-3">
                         <div className="flex flex-wrap gap-1">
@@ -738,7 +1241,7 @@ export default function AdminDashboard({ username }: AdminDashboardProps) {
             </div>
           )}
           {subjectStats.map(({ subject, count, avg, max, min }) => {
-            const color = getSubjectColor(subject.code);
+            const color = getSubjectColor(subject.code, subject.color_hex);
             return (
               <div key={subject.code} className="glass-card--static rounded-2xl p-4">
                 <div className="flex items-center justify-between">
@@ -770,7 +1273,68 @@ export default function AdminDashboard({ username }: AdminDashboardProps) {
         </section>
       )}
 
-      {/* TAB 3: SECURITY LOG */}
+      {/* TAB 3: SUPPORT QUERIES */}
+      {tab === "support" && (
+        <section className="space-y-4">
+          <div className="flex flex-wrap items-center gap-3">
+            <input
+              type="text"
+              value={supportSearch}
+              onChange={(e) => setSupportSearch(e.target.value)}
+              placeholder="Search email, name, reg no, subject, or message…"
+              className="glass-input h-10 flex-1 min-w-[240px] px-4 py-0 text-left text-sm"
+              style={{ textAlign: "left" }}
+            />
+          </div>
+
+          <div className="flex flex-wrap gap-1.5">
+            {(
+              [
+                { key: "all", label: `All (${supportCounts.all})` },
+                { key: "open", label: `Open (${supportCounts.open})` },
+                { key: "in_progress", label: `In Progress (${supportCounts.in_progress})` },
+                { key: "resolved", label: `Resolved (${supportCounts.resolved})` },
+              ] as { key: SupportFilterKey; label: string }[]
+            ).map((f) => (
+              <button
+                type="button"
+                key={f.key}
+                onClick={() => setSupportFilter(f.key)}
+                className={`inline-flex h-7 items-center justify-center rounded-full border px-3 font-mono text-[11px] transition-colors ${
+                  supportFilter === f.key
+                    ? "border-sky-400/50 bg-sky-500/20 text-sky-200"
+                    : "border-white/10 bg-white/[0.03] text-white/50 hover:text-white/80"
+                }`}
+              >
+                {f.label}
+              </button>
+            ))}
+          </div>
+
+          {filteredSupportQueries.length === 0 ? (
+            <div className="glass-card--static rounded-2xl border border-dashed border-white/10 py-12 text-center font-mono text-xs text-white/45">
+              {supportQueries.length === 0
+                ? "No student support queries submitted yet."
+                : "No support queries match the current filter."}
+            </div>
+          ) : (
+            <div className="space-y-3">
+              {filteredSupportQueries.map((q) => (
+                <SupportQueryCard
+                  key={q.id}
+                  query={q}
+                  linkedProfile={q.profile_id ? (profileById.get(q.profile_id) ?? null) : null}
+                  onOpenStudent={(pid) => setSelectedProfileId(pid)}
+                  onUpdated={handleSupportUpdated}
+                  onDeleted={handleSupportDeleted}
+                />
+              ))}
+            </div>
+          )}
+        </section>
+      )}
+
+      {/* TAB 4: SECURITY LOG */}
       {tab === "security" && (
         <section className="glass-card--static overflow-hidden rounded-2xl">
           <div className="overflow-x-auto">
@@ -841,7 +1405,7 @@ export default function AdminDashboard({ username }: AdminDashboardProps) {
       {selectedProfile && (
         <AdminProfileDrawer
           profile={selectedProfile}
-          subjects={data.subjects}
+          subjects={data.profileSubjects?.[selectedProfile.id] ?? data.subjects}
           profileMarks={marksByProfile.listMap.get(selectedProfile.id) ?? []}
           profileExtraMarks={extraByProfile.get(selectedProfile.id) ?? []}
           devices={devicesByProfile.get(selectedProfile.id) ?? []}

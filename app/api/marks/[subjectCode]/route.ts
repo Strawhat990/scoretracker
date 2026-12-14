@@ -1,12 +1,27 @@
 import { NextResponse } from "next/server";
 import { authenticateDevice } from "@/lib/server/auth";
 import { getRequestId, logEvent } from "@/lib/server/logger";
-import { reconcileMcqPatch, saveMarksPatch } from "@/lib/server/marksHelpers";
+import {
+  buildResponseMarksRow,
+  isMissingRelationError,
+  loadExistingMarksRow,
+  matchesDefaultSplitUp,
+  reconcileDynamicMarksPatch,
+  reconcileMcqPatch,
+  resolveProfileSubject,
+  saveMarksPatch,
+} from "@/lib/server/marksHelpers";
+import { canonicalizeIdentifier } from "@/lib/server/normalize";
 import { verifyJsonContentType, verifySameOrigin } from "@/lib/server/origin";
 import { checkMemoryRateLimit } from "@/lib/server/rateLimit";
-import { isValidSubjectCode } from "@/lib/server/subjectsCache";
 import { getSupabaseAdmin } from "@/lib/server/supabaseAdmin";
-import { marksPatchSchema, readJsonBody } from "@/lib/server/validation";
+import {
+  marksPatchSchema,
+  readJsonBody,
+  validateDynamicMarksPatch,
+} from "@/lib/server/validation";
+
+const SUBJECT_CODE_PARAM_RE = /^[A-Za-z0-9_-]{1,20}$/;
 
 export async function PUT(
   req: Request,
@@ -26,8 +41,8 @@ export async function PUT(
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
 
-    const subjectCode = context.params.subjectCode?.trim();
-    if (!subjectCode || subjectCode.length > 20) {
+    const subjectCode = canonicalizeIdentifier(context.params.subjectCode ?? "");
+    if (!subjectCode || !SUBJECT_CODE_PARAM_RE.test(subjectCode)) {
       return NextResponse.json({ error: "Invalid subject code" }, { status: 400 });
     }
 
@@ -36,17 +51,10 @@ export async function PUT(
       return NextResponse.json({ error: bodyResult.error }, { status: bodyResult.status });
     }
     const rawBody = bodyResult.data;
-
-    const parsed = marksPatchSchema.safeParse(rawBody);
-    if (!parsed.success) {
-      return NextResponse.json(
-        { error: "Invalid mark values", details: parsed.error.flatten().fieldErrors },
-        { status: 400 }
-      );
+    if (!rawBody || typeof rawBody !== "object" || Array.isArray(rawBody)) {
+      return NextResponse.json({ error: "Invalid mark values" }, { status: 400 });
     }
-
-    const patch = parsed.data;
-    if (Object.keys(patch).length === 0) {
+    if (Object.keys(rawBody).length === 0) {
       return NextResponse.json({ error: "Empty patch" }, { status: 400 });
     }
 
@@ -60,22 +68,16 @@ export async function PUT(
 
     const supabase = getSupabaseAdmin();
 
-    const [subjectExists, existingResult] = await Promise.all([
-      isValidSubjectCode(subjectCode),
-      supabase
-        .from("marks")
-        .select("cia1, cia2, class_participation, mcq1, mcq2, mcq3, mcq4, mcq5, cia3, end_sem")
-        .eq("profile_id", auth.profileId)
-        .eq("subject_code", subjectCode)
-        .maybeSingle(),
+    const [resolvedSubject, existingResult] = await Promise.all([
+      resolveProfileSubject(supabase, auth.profileId, subjectCode),
+      loadExistingMarksRow(supabase, auth.profileId, subjectCode),
     ]);
 
-    if (!subjectExists) {
+    if (!resolvedSubject) {
       return NextResponse.json({ error: "Unknown subject" }, { status: 404 });
     }
 
     const { data: existing, error: existingErr } = existingResult;
-
     if (existingErr) {
       logEvent("error", "marks_read_failed", {
         requestId,
@@ -85,9 +87,39 @@ export async function PUT(
       return NextResponse.json({ error: "Failed to load existing marks" }, { status: 500 });
     }
 
-    const reconciled = reconcileMcqPatch(subjectCode, patch, existing);
-    if (!reconciled.ok) {
-      return NextResponse.json({ error: reconciled.error }, { status: 400 });
+    let finalPatch: Record<string, number | null>;
+    const hasCustomMarksProp = Object.prototype.hasOwnProperty.call(rawBody, "custom_marks");
+
+    if (matchesDefaultSplitUp(subjectCode, resolvedSubject.splitUp) && !hasCustomMarksProp) {
+      const parsed = marksPatchSchema.safeParse(rawBody);
+      if (!parsed.success) {
+        return NextResponse.json(
+          { error: "Invalid mark values", details: parsed.error.flatten().fieldErrors },
+          { status: 400 }
+        );
+      }
+      if (Object.keys(parsed.data).length === 0) {
+        return NextResponse.json({ error: "Empty patch" }, { status: 400 });
+      }
+      const reconciled = reconcileMcqPatch(subjectCode, parsed.data, existing);
+      if (!reconciled.ok) {
+        return NextResponse.json({ error: reconciled.error }, { status: 400 });
+      }
+      finalPatch = reconciled.patch as Record<string, number | null>;
+    } else {
+      const validated = validateDynamicMarksPatch(rawBody, resolvedSubject.splitUp);
+      if (!validated.ok) {
+        return NextResponse.json({ error: validated.error }, { status: 400 });
+      }
+      const reconciled = reconcileDynamicMarksPatch(
+        resolvedSubject.splitUp,
+        validated.patch,
+        existing
+      );
+      if (!reconciled.ok) {
+        return NextResponse.json({ error: reconciled.error }, { status: 400 });
+      }
+      finalPatch = reconciled.patch;
     }
 
     const now = new Date().toISOString();
@@ -95,7 +127,7 @@ export async function PUT(
       supabase,
       auth.profileId,
       subjectCode,
-      reconciled.patch,
+      finalPatch,
       existing,
       now
     );
@@ -105,10 +137,17 @@ export async function PUT(
         route: "/api/marks/[subjectCode]",
         error: upsertErr.message,
       });
+      if (isMissingRelationError(upsertErr)) {
+        return NextResponse.json(
+          { error: "Database migration required for custom mark fields" },
+          { status: 503 }
+        );
+      }
       return NextResponse.json({ error: "Failed to save marks" }, { status: 500 });
     }
 
-    return NextResponse.json({ ok: true, updatedAt: now });
+    const marks = buildResponseMarksRow(auth.profileId, subjectCode, finalPatch, existing, now);
+    return NextResponse.json({ ok: true, updatedAt: now, marks });
   } catch (err) {
     logEvent("error", "marks_put_error", {
       requestId,

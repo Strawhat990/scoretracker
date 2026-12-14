@@ -1,11 +1,14 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { normalizeNavHref } from "@/components/BottomPillNav";
 import { getExtraItemsForTrimester } from "@/lib/extraMarks";
 import { parseMarkDraft } from "@/lib/grading";
+import { SUBJECT_COLORS, colorFromHex, getSubjectColor, isValidHexColor } from "@/lib/subjectColors";
 import {
   ApiError,
   DASHBOARD_CACHE_KEY,
   DashboardResponse,
   OPEN_SUBJECTS_KEY,
+  PENDING_MARKS_KEY,
   PROFILE_DRAFT_KEY,
   PROFILE_PROMPT_DISMISSED_KEY,
   clearLocalSession,
@@ -14,6 +17,7 @@ import {
   isNetworkError,
   readDashboardCache,
   reconcileDashboardData,
+  updateCachedSubjectsAndPending,
   writeDashboardCache,
 } from "@/lib/device";
 
@@ -218,5 +222,211 @@ describe("offline dashboard cache and draft reconciliation", () => {
     expect(storage.getItem(PROFILE_DRAFT_KEY)).toBeNull();
     expect(storage.getItem(PROFILE_PROMPT_DISMISSED_KEY)).toBeNull();
     expect(storage.getItem(OPEN_SUBJECTS_KEY)).toBeNull();
+  });
+
+  it("deep-merges custom_marks and handles stale snapshots without split_up", () => {
+    const storage = createMockStorage();
+    vi.stubGlobal("window", {});
+    vi.stubGlobal("localStorage", storage);
+
+    // Simulate a legacy/stale cached snapshot without split_up or color_hex
+    const staleSnapshot = {
+      data: {
+        deviceId: "11111111-1111-4111-8111-111111111111",
+        profileId: "22222222-2222-4222-8222-222222222222",
+        subjects: [
+          {
+            code: "MBA131",
+            short_name: "A/C",
+            full_name: "Financial Accounting",
+            sort_order: 1,
+            trimester: 1,
+          },
+          {
+            code: "CUST10",
+            short_name: "LAB",
+            full_name: "Custom Lab",
+            sort_order: 2,
+            trimester: 1,
+            split_up: "corrupt-non-array",
+          },
+        ],
+        marks: [
+          {
+            profile_id: "22222222-2222-4222-8222-222222222222",
+            subject_code: "CUST10",
+            cia1: 12,
+            cia2: null,
+            class_participation: null,
+            cia3: null,
+            end_sem: null,
+            custom_marks: { lab1: 18, project: 10 },
+          },
+        ],
+        extraMarks: [],
+        profile: {
+          name: "Alex",
+          reg_no: null,
+          hasRecoveryPin: false,
+          hasRecoveryKey: false,
+        },
+      },
+      cachedAt: 1700000000000,
+    };
+
+    storage.setItem(DASHBOARD_CACHE_KEY, JSON.stringify(staleSnapshot));
+    const cached = readDashboardCache();
+    expect(cached).not.toBeNull();
+    expect(cached!.data.subjects[0].split_up).toBeUndefined();
+    expect(cached!.data.subjects[1].split_up).toBeUndefined();
+
+    const reconciled = reconcileDashboardData(
+      cached!.data,
+      {
+        CUST10: {
+          cia1: 14,
+          custom_marks: JSON.parse('{"project":14,"viva":20,"__proto__":99}'),
+        },
+      },
+      {}
+    );
+
+    expect(reconciled.subjects[0].split_up).toBeUndefined();
+    expect(reconciled.subjects[1].split_up).toBeUndefined();
+    expect(reconciled.marksMap.CUST10.cia1).toBe(14);
+    expect(reconciled.marksMap.CUST10.custom_marks).toEqual({
+      lab1: 18,
+      project: 14,
+      viva: 20,
+    });
+  });
+
+  it("updates dashboard cache, open subjects, and pending marks on subject rename and delete", () => {
+    const storage = createMockStorage();
+    vi.stubGlobal("window", {});
+    vi.stubGlobal("localStorage", storage);
+
+    const dashboard: DashboardResponse = {
+      deviceId: "11111111-1111-4111-8111-111111111111",
+      profileId: "22222222-2222-4222-8222-222222222222",
+      subjects: [
+        {
+          code: "MBA131",
+          short_name: "A/C",
+          full_name: "Financial Accounting",
+          sort_order: 1,
+          trimester: 1,
+        },
+        {
+          code: "MBA132",
+          short_name: "ME",
+          full_name: "Managerial Economics",
+          sort_order: 2,
+          trimester: 1,
+        },
+      ],
+      marks: [
+        {
+          profile_id: "22222222-2222-4222-8222-222222222222",
+          subject_code: "MBA131",
+          cia1: 12,
+          cia2: null,
+          class_participation: null,
+          cia3: null,
+          end_sem: null,
+        },
+        {
+          profile_id: "22222222-2222-4222-8222-222222222222",
+          subject_code: "MBA132",
+          cia1: 15,
+          cia2: null,
+          class_participation: null,
+          cia3: null,
+          end_sem: null,
+        },
+      ],
+      extraMarks: [],
+      profile: {
+        name: "Alex",
+        reg_no: null,
+        hasRecoveryPin: false,
+        hasRecoveryKey: false,
+      },
+    };
+
+    writeDashboardCache(dashboard);
+    storage.setItem(OPEN_SUBJECTS_KEY, JSON.stringify(["MBA131", "MBA132"]));
+    storage.setItem(
+      PENDING_MARKS_KEY,
+      JSON.stringify({
+        MBA131: { cia2: 22, custom_marks: { quiz1: 9 } },
+        MBA132: { cia3: 13 },
+      })
+    );
+
+    // Rename MBA131 -> MBA131R
+    const renamedSubjects = [
+      { ...dashboard.subjects[0], code: "MBA131R", short_name: "AC-R" },
+      dashboard.subjects[1],
+    ];
+    updateCachedSubjectsAndPending(renamedSubjects, "MBA131", "MBA131R");
+
+    const afterRenameCache = readDashboardCache()!;
+    expect(afterRenameCache.data.subjects.map((s) => s.code)).toEqual(["MBA131R", "MBA132"]);
+    expect(afterRenameCache.data.marks.map((m) => m.subject_code)).toEqual(["MBA131R", "MBA132"]);
+    expect(JSON.parse(storage.getItem(OPEN_SUBJECTS_KEY)!)).toEqual(["MBA131R", "MBA132"]);
+    const pendingAfterRename = JSON.parse(storage.getItem(PENDING_MARKS_KEY)!);
+    expect(pendingAfterRename.MBA131).toBeUndefined();
+    expect(pendingAfterRename.MBA131R).toEqual({ cia2: 22, custom_marks: { quiz1: 9 } });
+
+    // Remove MBA132 and MBA131R (archive/delete) -> removes marks, open state, and clears empty pending key
+    updateCachedSubjectsAndPending([renamedSubjects[0]], undefined, undefined, "MBA132");
+    expect(readDashboardCache()!.data.marks.map((m) => m.subject_code)).toEqual(["MBA131R"]);
+    expect(JSON.parse(storage.getItem(OPEN_SUBJECTS_KEY)!)).toEqual(["MBA131R"]);
+    expect(JSON.parse(storage.getItem(PENDING_MARKS_KEY)!)).toEqual({
+      MBA131R: { cia2: 22, custom_marks: { quiz1: 9 } },
+    });
+
+    updateCachedSubjectsAndPending([], undefined, undefined, "MBA131R");
+    expect(storage.getItem(PENDING_MARKS_KEY)).toBeNull();
+  });
+});
+
+describe("subject colors and navigation helpers", () => {
+  it("resolves custom hex colors and falls back cleanly on invalid hex values", () => {
+    expect(isValidHexColor("#2dd4bf")).toBe(true);
+    expect(isValidHexColor("#FFF")).toBe(false);
+    expect(colorFromHex("not-hex")).toBeNull();
+
+    expect(getSubjectColor("MBA131", "#ff5500")).toEqual({
+      accent: "#FF5500",
+      glow: "rgba(255,85,0,0.55)",
+      soft: "rgba(255,85,0,0.12)",
+    });
+
+    // Invalid custom hex falls back to built-in subject color or generic fallback
+    expect(getSubjectColor("MBA131", "invalid")).toEqual(SUBJECT_COLORS.MBA131);
+    expect(getSubjectColor("MBA131", "#123")).toEqual(SUBJECT_COLORS.MBA131);
+    expect(getSubjectColor("CUSTOM99", "bad-hex")).toEqual({
+      accent: "#93C5FD",
+      glow: "rgba(147,197,253,0.5)",
+      soft: "rgba(147,197,253,0.12)",
+    });
+    expect(getSubjectColor("CUSTOM99", null)).toEqual({
+      accent: "#93C5FD",
+      glow: "rgba(147,197,253,0.5)",
+      soft: "rgba(147,197,253,0.12)",
+    });
+  });
+
+  it("normalizes navigation hrefs across root, subjects, support, and unknown routes", () => {
+    expect(normalizeNavHref(null)).toBeUndefined();
+    expect(normalizeNavHref("/")).toBe("/");
+    expect(normalizeNavHref("/subjects")).toBe("/subjects");
+    expect(normalizeNavHref("/subjects/new")).toBe("/subjects");
+    expect(normalizeNavHref("/support")).toBe("/support");
+    expect(normalizeNavHref("/support/faq")).toBe("/support");
+    expect(normalizeNavHref("/admin")).toBeUndefined();
+    expect(normalizeNavHref("/recover")).toBeUndefined();
   });
 });

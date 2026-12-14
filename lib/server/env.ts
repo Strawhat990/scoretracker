@@ -57,3 +57,26 @@ export function getAdminEnv(): AdminEnv | null {
     adminTotpSecret,
   };
 }
+
+export interface SupportEnv {
+  contactEmail: string | null;
+  resendApiKey: string | null;
+  supportFromEmail: string | null;
+  supportToEmail: string | null;
+}
+
+export function getSupportEnv(): SupportEnv {
+  const clean = (val: string | undefined): string | null => {
+    const trimmed = val?.trim();
+    return trimmed ? trimmed : null;
+  };
+
+  return {
+    contactEmail: clean(
+      process.env.SUPPORT_CONTACT_EMAIL ?? process.env.NEXT_PUBLIC_SUPPORT_EMAIL
+    ),
+    resendApiKey: clean(process.env.RESEND_API_KEY),
+    supportFromEmail: clean(process.env.SUPPORT_FROM_EMAIL),
+    supportToEmail: clean(process.env.SUPPORT_TO_EMAIL),
+  };
+}

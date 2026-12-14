@@ -1,5 +1,5 @@
 import { ExtraKey } from "@/lib/extraMarks";
-import { Marks, Subject } from "@/types";
+import { Marks, Subject, SupportQueryRecord } from "@/types";
 
 export interface AdminProfile {
   id: string;
@@ -47,4 +47,7 @@ export interface AdminOverviewData {
   extraMarks: AdminExtraMark[];
   devices: AdminDevice[];
   securityEvents: AdminSecurityEvent[];
+  supportQueries: SupportQueryRecord[];
+  openSupportCount: number;
+  profileSubjects: Record<string, Subject[]>;
 }

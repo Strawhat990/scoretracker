@@ -4,6 +4,11 @@ export interface SubjectColor {
   soft: string; // rgba, low-opacity tint for backgrounds
 }
 
+export interface SubjectColorPreset {
+  name: string;
+  hex: string;
+}
+
 // One signature colour per subject, carried consistently across the
 // seal ring, card edge glow, inputs, and progress bar — so a subject
 // is recognizable by colour alone, the way a highlighter system works
@@ -25,6 +30,22 @@ export const SUBJECT_COLORS: Record<string, SubjectColor> = {
   MBA238: { accent: "#22D3EE", glow: "rgba(34,211,238,0.55)",  soft: "rgba(34,211,238,0.12)"  }, // cyan
 };
 
+export const SUBJECT_COLOR_PRESETS: readonly SubjectColorPreset[] = [
+  { name: "Blue", hex: "#60A5FA" },
+  { name: "Violet", hex: "#C084FC" },
+  { name: "Pink", hex: "#F472B6" },
+  { name: "Teal", hex: "#2DD4BF" },
+  { name: "Amber", hex: "#FBBF24" },
+  { name: "Green", hex: "#4ADE80" },
+  { name: "Orange", hex: "#FB923C" },
+  { name: "Sky", hex: "#38BDF8" },
+  { name: "Rose", hex: "#F87171" },
+  { name: "Lime", hex: "#A3E635" },
+  { name: "Indigo", hex: "#818CF8" },
+  { name: "Cyan", hex: "#22D3EE" },
+] as const;
+
+const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
 
 const FALLBACK: SubjectColor = {
   accent: "#93C5FD",
@@ -32,6 +53,27 @@ const FALLBACK: SubjectColor = {
   soft: "rgba(147,197,253,0.12)",
 };
 
-export function getSubjectColor(code: string): SubjectColor {
+export function isValidHexColor(hex: string | null | undefined): boolean {
+  return typeof hex === "string" && HEX_COLOR_RE.test(hex.trim());
+}
+
+export function colorFromHex(hex: string): SubjectColor | null {
+  const trimmed = hex.trim();
+  if (!HEX_COLOR_RE.test(trimmed)) return null;
+  const r = parseInt(trimmed.slice(1, 3), 16);
+  const g = parseInt(trimmed.slice(3, 5), 16);
+  const b = parseInt(trimmed.slice(5, 7), 16);
+  return {
+    accent: trimmed.toUpperCase(),
+    glow: `rgba(${r},${g},${b},0.55)`,
+    soft: `rgba(${r},${g},${b},0.12)`,
+  };
+}
+
+export function getSubjectColor(code: string, customHex?: string | null): SubjectColor {
+  if (customHex) {
+    const derived = colorFromHex(customHex);
+    if (derived) return derived;
+  }
   return SUBJECT_COLORS[code] ?? FALLBACK;
 }

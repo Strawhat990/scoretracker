@@ -1,41 +1,15 @@
 "use client";
 
 import dynamic from "next/dynamic";
+import Link from "next/link";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
-
-/** Count-up hook for the sidebar hero number (delight — rare/first-time) */
-function useCountUp(target: number, duration = 600) {
-  const [display, setDisplay] = useState(0);
-  const rafRef = useRef<number>(0);
-  const startRef = useRef<number | null>(null);
-  const fromRef = useRef(0);
-
-  useEffect(() => {
-    fromRef.current = display;
-    startRef.current = null;
-    cancelAnimationFrame(rafRef.current);
-    const from = fromRef.current;
-    const delta = target - from;
-    if (Math.abs(delta) < 0.001) {
-      if (from !== target) setDisplay(target);
-      return;
-    }
-    const tick = (now: number) => {
-      if (startRef.current === null) startRef.current = now;
-      const elapsed = now - startRef.current;
-      const progress = Math.min(elapsed / duration, 1);
-      // ease-out cubic
-      const eased = 1 - Math.pow(1 - progress, 3);
-      setDisplay(from + delta * eased);
-      if (progress < 1) rafRef.current = requestAnimationFrame(tick);
-    };
-    rafRef.current = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(rafRef.current);
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [target]);
-
-  return display;
-}
+import BorderGlow from "@/components/reactbits/BorderGlow";
+import Counter from "@/components/reactbits/Counter";
+import GlareHover from "@/components/reactbits/GlareHover";
+import RubberSegment from "@/components/reactbits/RubberSegment";
+import StarBorder from "@/components/reactbits/StarBorder";
+import StatusMark, { type StatusMarkStatus } from "@/components/reactbits/StatusMark";
+import { useUiSound } from "@/lib/sounds/useUiSound";
 
 const SidebarOverallCard = memo(function SidebarOverallCard({
   trimester,
@@ -46,18 +20,28 @@ const SidebarOverallCard = memo(function SidebarOverallCard({
   overall: number;
   subjectCount: number;
 }) {
-  const overallDisplay = useCountUp(overall);
   return (
-    <div
-      className="glass-card--static rounded-2xl p-5 sidebar-enter"
-      style={{ ["--accent" as any]: "#93C5FD", ["--glow" as any]: "rgba(147,197,253,0.3)", ["--delay" as any]: "80ms" }}
+    <BorderGlow
+      borderRadius={20}
+      backgroundColor="rgba(13, 21, 38, 0.72)"
+      colors={["#60A5FA", "#C084FC", "#2DD4BF"]}
+      glowIntensity={0.75}
+      className="p-5 sidebar-enter backdrop-blur-xl"
+      style={{ ["--delay" as string]: "80ms" }}
     >
       <p className="mb-1 font-mono text-[10px] uppercase tracking-widest text-white/40">
         MBA · Trimester {trimester}
       </p>
       <p className="font-serif text-[13px] font-semibold text-white/60 mb-3">Overall Average</p>
-      <div className="flex items-end gap-1 mb-3">
-        <span className="font-mono text-4xl font-bold text-white leading-none">{overallDisplay.toFixed(1)}</span>
+      <div className="flex items-end gap-1.5 mb-3">
+        <Counter
+          value={overall}
+          decimals={1}
+          fontSize={36}
+          fontWeight={700}
+          textColor="#ffffff"
+          className="font-mono leading-none"
+        />
         <span className="font-mono text-lg text-white/40 mb-0.5">/100</span>
       </div>
       <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/[0.08]">
@@ -71,9 +55,9 @@ const SidebarOverallCard = memo(function SidebarOverallCard({
         />
       </div>
       <p className="mt-2 font-mono text-[10px] text-white/35">
-        Across {subjectCount} subjects
+        Across {subjectCount} {subjectCount === 1 ? "subject" : "subjects"}
       </p>
-    </div>
+    </BorderGlow>
   );
 });
 
@@ -119,16 +103,13 @@ import {
 import { getSubjectColor } from "@/lib/subjectColors";
 import SubjectCard from "@/components/SubjectCard";
 import ExtraMarkCard from "@/components/ExtraMarkCard";
+import { AnalyticsModalSkeleton, DashboardSkeleton } from "@/components/PageSkeletons";
 
 const SyncModal = dynamic(() => import("@/components/SyncModal"), { ssr: false });
 const ProfileModal = dynamic(() => import("@/components/ProfileModal"), { ssr: false });
 const AnalyticsModal = dynamic(() => import("@/components/AnalyticsModal"), {
   ssr: false,
-  loading: () => (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm">
-      <span className="text-sm text-white/50">Loading analytics…</span>
-    </div>
-  ),
+  loading: () => <AnalyticsModalSkeleton />,
 });
 
 /** Extra marks items — these don't participate in analytics. */
@@ -155,6 +136,34 @@ function writeJsonStorage(key: string, value: unknown): void {
   } catch {
     /* ignore storage quota errors */
   }
+}
+
+function mergeMarksPatch(
+  base: Partial<Marks> | undefined,
+  patch: Partial<Marks>
+): Partial<Marks> {
+  const hasBaseCustom = Boolean(
+    base?.custom_marks &&
+      typeof base.custom_marks === "object" &&
+      !Array.isArray(base.custom_marks)
+  );
+  const hasPatchCustom = Boolean(
+    patch.custom_marks &&
+      typeof patch.custom_marks === "object" &&
+      !Array.isArray(patch.custom_marks) &&
+      Object.keys(patch.custom_marks).length > 0
+  );
+  if (!hasBaseCustom && !hasPatchCustom) {
+    return { ...(base ?? {}), ...patch };
+  }
+  return {
+    ...(base ?? {}),
+    ...patch,
+    custom_marks: {
+      ...(hasBaseCustom ? base!.custom_marks : {}),
+      ...(hasPatchCustom ? patch.custom_marks : {}),
+    },
+  };
 }
 
 export default function DashboardClient({
@@ -184,6 +193,7 @@ export default function DashboardClient({
   const [trimester, setTrimester] = useState<number>(1);
   const [trimesterOpen, setTrimesterOpen] = useState(false);
   const [openSubjects, setOpenSubjects] = useState<string[]>([]);
+  const { enabled: soundEnabled, toggle: toggleSound, playTap, playTick } = useUiSound();
 
   const subjects = useMemo(
     () => allSubjects.filter((s) => s.trimester === trimester),
@@ -280,14 +290,18 @@ export default function DashboardClient({
       const idx = snap.marks.findIndex((m) => m.subject_code === subjectCode);
       const nextMarks = [...snap.marks];
       if (idx >= 0) {
-        nextMarks[idx] = { ...nextMarks[idx], ...patch };
+        nextMarks[idx] = mergeMarksPatch(nextMarks[idx], patch) as Marks;
       } else {
-        nextMarks.push({
-          profile_id: snap.profileId,
-          subject_code: subjectCode,
-          ...EMPTY_MARKS,
-          ...patch,
-        } as Marks);
+        nextMarks.push(
+          mergeMarksPatch(
+            {
+              profile_id: snap.profileId,
+              subject_code: subjectCode,
+              ...EMPTY_MARKS,
+            },
+            patch
+          ) as Marks
+        );
       }
       const nextSnap: DashboardResponse = { ...snap, marks: nextMarks };
       dashboardSnapshotRef.current = nextSnap;
@@ -417,15 +431,37 @@ export default function DashboardClient({
   const flushSubject = useCallback(
     async (subjectCode: string, keepalive = false) => {
       const patch = pendingMarksRef.current[subjectCode];
-      if (!patch || Object.keys(patch).length === 0) return;
-      const snapshot = { ...patch };
+      const hasCustomEntries = Boolean(
+        patch?.custom_marks && Object.keys(patch.custom_marks).length > 0
+      );
+      const hasTopEntries = Boolean(
+        patch && Object.keys(patch).some((k) => k !== "custom_marks")
+      );
+      if (!patch || (!hasCustomEntries && !hasTopEntries)) return;
+      const snapshot: Partial<Marks> = hasCustomEntries
+        ? { ...patch, custom_marks: { ...patch.custom_marks } }
+        : { ...patch };
+      if (!hasCustomEntries) {
+        delete snapshot.custom_marks;
+      }
 
       const clearMatchingPending = () => {
         const currentPending = pendingMarksRef.current[subjectCode];
         if (!currentPending) return;
         for (const [k, v] of Object.entries(snapshot)) {
+          if (k === "custom_marks") continue;
           if (currentPending[k as keyof Marks] === v) {
             delete currentPending[k as keyof Marks];
+          }
+        }
+        if (snapshot.custom_marks && currentPending.custom_marks) {
+          for (const [ck, cv] of Object.entries(snapshot.custom_marks)) {
+            if (currentPending.custom_marks[ck] === cv) {
+              delete currentPending.custom_marks[ck];
+            }
+          }
+          if (Object.keys(currentPending.custom_marks).length === 0) {
+            delete currentPending.custom_marks;
           }
         }
         if (Object.keys(currentPending).length === 0) {
@@ -742,17 +778,14 @@ export default function DashboardClient({
 
       const nextMarksMap: MarksMap = {
         ...marksRef.current,
-        [subjectCode]: { ...(marksRef.current[subjectCode] ?? {}), ...patch },
+        [subjectCode]: mergeMarksPatch(marksRef.current[subjectCode], patch),
       };
       marksRef.current = nextMarksMap;
       setMarks(nextMarksMap);
 
       pendingMarksRef.current = {
         ...pendingMarksRef.current,
-        [subjectCode]: {
-          ...(pendingMarksRef.current[subjectCode] ?? {}),
-          ...patch,
-        },
+        [subjectCode]: mergeMarksPatch(pendingMarksRef.current[subjectCode], patch),
       };
       writeJsonStorage(PENDING_MARKS_KEY, pendingMarksRef.current);
       scheduleDraftFlush(subjectCode, () => {
@@ -807,12 +840,14 @@ export default function DashboardClient({
     [allSubjects]
   );
 
+  const trimestersToShow = availableTrimesters.length > 0 ? availableTrimesters : [1, 2];
+
   const subjectGrades = useMemo(
     () =>
       subjects.map((s) => ({
         subject: s,
-        grade: computeGrade(marks[s.code] ?? STABLE_EMPTY_MARKS),
-        color: getSubjectColor(s.code),
+        grade: computeGrade(marks[s.code] ?? STABLE_EMPTY_MARKS, s.split_up),
+        color: getSubjectColor(s.code, s.color_hex),
       })),
     [subjects, marks]
   );
@@ -821,10 +856,20 @@ export default function DashboardClient({
     if (subjectGrades.length === 0) return 0;
     let sum = 0;
     for (const item of subjectGrades) {
-      sum += item.grade.grandTotal;
+      sum += item.grade.percentage;
     }
     return sum / subjectGrades.length;
   }, [subjectGrades]);
+
+  const statusMarkState: StatusMarkStatus =
+    saveState === "saving"
+      ? "running"
+      : saveState === "saved"
+        ? "done"
+        : saveState === "error" || saveState === "auth_error"
+          ? "failed"
+          : "pending";
+  const statusMarkColor = saveState === "offline" ? "#fcd34d" : "rgba(255, 255, 255, 0.5)";
 
   const showPinNudge = useMemo(() => {
     if (hasRecoveryPin || hasRecoveryKey || pinNudgeDismissed) return false;
@@ -833,95 +878,12 @@ export default function DashboardClient({
   }, [hasRecoveryPin, hasRecoveryKey, pinNudgeDismissed, profileName, profileRegNo, marks]);
 
   if (loading) {
-    const ssrPreviewSubjects = initialSubjects.filter((s) => s.trimester === 1);
-    return (
-      <main
-        aria-busy="true"
-        className="mx-auto min-h-screen max-w-2xl px-4 pb-16 pt-6 sm:px-6 lg:max-w-6xl lg:px-8"
-      >
-        <div className="mb-6 flex justify-center lg:justify-start">
-          <div className="inline-flex max-w-full flex-wrap items-center justify-center gap-x-2 gap-y-1 rounded-2xl border border-white/15 bg-white/[0.05] px-3.5 py-1.5 shadow-lg backdrop-blur-md sm:rounded-full sm:px-4">
-            <span className="inline-flex items-center gap-2">
-              <span className="relative flex h-2 w-2 shrink-0">
-                <span className="relative inline-flex h-2 w-2 rounded-full bg-emerald-400"></span>
-              </span>
-              <span className="text-[11px] font-medium uppercase tracking-wider text-white/50">
-                Developed by
-              </span>
-              <span className="font-mono text-xs font-bold tracking-tight text-white">
-                Philip Samuel Rajan A Y
-              </span>
-            </span>
-            <span className="rounded-full bg-white/10 px-2 py-0.5 font-mono text-[10px] font-semibold text-sky-300">
-              1MBA J
-            </span>
-          </div>
-        </div>
-
-        <div className="lg:grid lg:grid-cols-[1fr_300px] lg:gap-8 xl:grid-cols-[1fr_320px]">
-          <div className="min-w-0">
-            <header className="mb-6">
-              <p className="mb-1.5 font-mono text-xs uppercase tracking-widest text-white/40">
-                MBA · Trimester 1
-              </p>
-              <h1
-                className="whitespace-nowrap font-serif text-[26px] font-bold leading-none text-white sm:text-3xl"
-                style={{ textShadow: "0 0 30px rgba(147,197,253,0.25)" }}
-              >
-                Grade Tracker
-              </h1>
-              <p className="mt-2.5 text-sm text-white/50">
-                Track CIA, class participation, and end semester marks with live grade analytics.
-              </p>
-              <div className="mt-4 flex items-center justify-between gap-2.5">
-                <div className="skeleton h-9 w-28 rounded-[10px]" />
-                <div className="flex gap-2">
-                  <div className="skeleton h-9 w-24 rounded-[10px]" />
-                  <div className="skeleton h-9 w-28 rounded-[10px]" />
-                </div>
-              </div>
-            </header>
-
-            <div className="ledger-rule mb-6" />
-
-            <div className="space-y-3">
-              {ssrPreviewSubjects.length > 0
-                ? ssrPreviewSubjects.map((s) => (
-                    <div
-                      key={s.code}
-                      className="glass-card--static flex items-center justify-between gap-4 px-5 py-4"
-                    >
-                      <div className="min-w-0 flex-1">
-                        <p className="font-mono text-[11px] font-semibold uppercase tracking-widest text-white/45">
-                          {s.code} · {s.short_name}
-                        </p>
-                        <p className="mt-1 truncate font-serif text-[15px] font-semibold text-white/85">
-                          {s.full_name}
-                        </p>
-                      </div>
-                      <div className="skeleton h-14 w-14 shrink-0 rounded-full" />
-                    </div>
-                  ))
-                : [1, 2, 3].map((i) => (
-                    <div key={i} className="skeleton h-24 w-full rounded-2xl" />
-                  ))}
-            </div>
-          </div>
-
-          <aside className="hidden lg:block">
-            <div className="space-y-4">
-              <div className="skeleton h-36 w-full rounded-2xl" />
-              <div className="skeleton h-56 w-full rounded-2xl" />
-            </div>
-          </aside>
-        </div>
-      </main>
-    );
+    return <DashboardSkeleton initialSubjects={initialSubjects} />;
   }
 
   if (loadError) {
     return (
-      <main className="mx-auto flex min-h-screen max-w-md flex-col items-center justify-center px-4 text-center">
+      <main className="mx-auto flex min-h-screen max-w-md flex-col items-center justify-center px-4 pb-28 text-center">
         <p className="font-mono text-sm text-rose-400">{loadError}</p>
         <p className="mt-2 text-xs text-white/50">
           {loadErrorIsNetwork
@@ -987,7 +949,7 @@ export default function DashboardClient({
   }
 
   return (
-    <main className="mx-auto min-h-screen max-w-2xl px-4 pb-16 pt-6 sm:px-6 lg:max-w-6xl lg:px-8">
+    <main className="mx-auto min-h-screen max-w-2xl px-4 pb-28 pt-6 sm:px-6 lg:max-w-6xl lg:px-8">
       {/* Top Author Badge */}
       <div className="mb-6 flex justify-center lg:justify-start">
         <div className="inline-flex max-w-full flex-wrap items-center justify-center gap-x-2 gap-y-1 rounded-2xl border border-white/15 bg-white/[0.05] px-3.5 py-1.5 shadow-lg backdrop-blur-md transition-all hover:border-white/25 hover:bg-white/[0.08] sm:rounded-full sm:px-4">
@@ -1025,7 +987,10 @@ export default function DashboardClient({
           </h1>
           <button
             type="button"
-            onClick={() => setProfileModalOpen(true)}
+            onClick={() => {
+              playTap();
+              setProfileModalOpen(true);
+            }}
             title={
               profileName || profileRegNo
                 ? `${profileName ?? ""}${profileRegNo ? ` (${profileRegNo})` : ""}`.trim()
@@ -1046,82 +1011,183 @@ export default function DashboardClient({
         </div>
 
         <p className="mt-2.5 text-sm text-white/50">
-          Average across {subjects.length} subjects:{" "}
+          Average across {subjects.length} {subjects.length === 1 ? "subject" : "subjects"}:{" "}
           <span className="font-mono font-semibold text-white">{overall.toFixed(1)}</span>
           <span className="text-white/40">/100</span>
         </p>
 
         {/* Action & Trimester Toolbar */}
-        <div className="mt-4 flex flex-wrap items-center justify-between gap-2.5">
+        <div className="mt-5 flex flex-wrap items-center justify-between gap-3.5">
           {/* Trimester switcher */}
-          <div className="relative">
-            <button
-              type="button"
-              aria-haspopup="listbox"
-              aria-expanded={trimesterOpen}
-              onClick={() => setTrimesterOpen((v) => !v)}
-              className="btn-press inline-flex h-9 items-center justify-center gap-1.5 rounded-[10px] border border-white/15 bg-white/[0.06] px-3 font-mono text-[11px] font-semibold uppercase tracking-wide text-white/85 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] backdrop-blur-md transition-all hover:border-white/25 hover:bg-white/[0.1] hover:text-white"
-            >
-              Trimester {trimester}
-              <svg className={`h-3 w-3 shrink-0 transition-transform ${trimesterOpen ? "rotate-180" : ""}`} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5}>
-                <path strokeLinecap="round" strokeLinejoin="round" d="M19 9l-7 7-7-7" />
-              </svg>
-            </button>
-            {trimesterOpen && (
-              <>
-                <div className="fixed inset-0 z-30" onClick={() => setTrimesterOpen(false)} />
-                <div
-                  role="listbox"
-                  aria-label="Select Trimester"
-                  className="absolute left-0 top-full z-40 mt-1.5 min-w-[140px] max-w-[calc(100vw-2rem)] overflow-hidden rounded-xl border border-white/10 bg-[#0d1526]/95 shadow-2xl backdrop-blur-xl"
-                >
-                  {(availableTrimesters.length > 0 ? availableTrimesters : [1, 2]).map((t) => (
-                    <button
-                      key={t}
-                      type="button"
-                      role="option"
-                      aria-selected={t === trimester}
-                      onClick={() => switchTrimester(t)}
-                      className={`flex w-full items-center gap-2 px-3 py-2.5 text-left font-mono text-[12px] transition-colors ${
-                        t === trimester
-                          ? "bg-white/10 font-bold text-white"
-                          : "text-white/55 hover:bg-white/5 hover:text-white/90"
-                      }`}
-                    >
-                      <span className="flex h-5 w-5 items-center justify-center rounded-full border border-white/20 text-[9px] font-bold" style={t === trimester ? { background: "#93C5FD", borderColor: "#93C5FD", color: "#0a0e1a" } : {}}>{t}</span>
-                      Trimester {t}
-                      {t === trimester && <span className="ml-auto text-[9px] text-white/40">active</span>}
-                    </button>
-                  ))}
-                </div>
-              </>
-            )}
-          </div>
+          {trimestersToShow.length <= 4 ? (
+            <RubberSegment
+              items={trimestersToShow.map((t) => ({
+                value: String(t),
+                label: trimestersToShow.length <= 2 ? `Trimester ${t}` : `T${t}`,
+              }))}
+              value={String(trimester)}
+              onChange={(val) => {
+                const next = Number(val);
+                if (Number.isInteger(next) && next !== trimester) {
+                  playTick();
+                  switchTrimester(next);
+                }
+              }}
+              trackColor="#27272a"
+              thumbColor="#fafafa"
+              textColor="#fafafa"
+              activeTextColor="#18181b"
+              size="md"
+              radius={999}
+              inset={4}
+              equalSlots
+              stretch={100}
+              squash={3}
+              speed={1}
+              glide={75}
+              draggable
+              disabled={false}
+              className="border border-white/10"
+              aria-label="Select Trimester"
+            />
+          ) : (
+            <div className="relative">
+              <button
+                type="button"
+                aria-haspopup="listbox"
+                aria-expanded={trimesterOpen}
+                onClick={() => {
+                  playTap();
+                  setTrimesterOpen((v) => !v);
+                }}
+                className="btn-press inline-flex h-9 items-center justify-center gap-1.5 rounded-[10px] border border-white/15 bg-white/[0.06] px-3 font-mono text-[11px] font-semibold uppercase tracking-wide text-white/85 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] backdrop-blur-md transition-all hover:border-white/25 hover:bg-white/[0.1] hover:text-white"
+              >
+                Trimester {trimester}
+                <svg className={`h-3 w-3 shrink-0 transition-transform ${trimesterOpen ? "rotate-180" : ""}`} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5}>
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M19 9l-7 7-7-7" />
+                </svg>
+              </button>
+              {trimesterOpen && (
+                <>
+                  <div className="fixed inset-0 z-30" onClick={() => setTrimesterOpen(false)} />
+                  <div
+                    role="listbox"
+                    aria-label="Select Trimester"
+                    className="absolute left-0 top-full z-40 mt-1.5 min-w-[140px] max-w-[calc(100vw-2rem)] overflow-hidden rounded-xl border border-white/10 bg-[#0d1526]/95 shadow-2xl backdrop-blur-xl"
+                  >
+                    {trimestersToShow.map((t) => (
+                      <button
+                        key={t}
+                        type="button"
+                        role="option"
+                        aria-selected={t === trimester}
+                        onClick={() => {
+                          if (t !== trimester) playTick();
+                          switchTrimester(t);
+                        }}
+                        className={`flex w-full items-center gap-2 px-3 py-2.5 text-left font-mono text-[12px] transition-colors ${
+                          t === trimester
+                            ? "bg-white/10 font-bold text-white"
+                            : "text-white/55 hover:bg-white/5 hover:text-white/90"
+                        }`}
+                      >
+                        <span className="flex h-5 w-5 items-center justify-center rounded-full border border-white/20 text-[9px] font-bold" style={t === trimester ? { background: "#93C5FD", borderColor: "#93C5FD", color: "#0a0e1a" } : {}}>{t}</span>
+                        Trimester {t}
+                        {t === trimester && <span className="ml-auto text-[9px] text-white/40">active</span>}
+                      </button>
+                    ))}
+                  </div>
+                </>
+              )}
+            </div>
+          )}
 
           <div className="flex shrink-0 flex-wrap items-center gap-2">
-            <button
+            <StarBorder
+              as="button"
               type="button"
-              onClick={() => setAnalyticsOpen(true)}
-              className="btn-press inline-flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-[10px] border border-white/15 bg-white/[0.05] px-3.5 text-xs font-medium text-white/85 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] backdrop-blur-md transition-all hover:border-emerald-400/45 hover:bg-white/[0.09] hover:text-white hover:shadow-[0_0_18px_rgba(16,185,129,0.28)]"
+              onClick={() => {
+                playTap();
+                setAnalyticsOpen(true);
+              }}
+              color="#34D399"
+              trailColor="#60A5FA"
+              radius={10}
+              thickness={1}
+              glow={0.5}
+              hover="lap"
+              backgroundColor="rgba(255, 255, 255, 0.05)"
+              borderColor="rgba(255, 255, 255, 0.15)"
+              textColor="rgba(255, 255, 255, 0.9)"
+              className="btn-press !h-9 shrink-0 !px-3.5 !py-0 text-xs font-medium backdrop-blur-md"
             >
               <svg className="h-3.5 w-3.5 shrink-0 text-emerald-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
                 <path strokeLinecap="round" strokeLinejoin="round" d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z" />
               </svg>
               Analytics
-            </button>
+            </StarBorder>
+            <GlareHover
+              glareColor="#93C5FD"
+              glareOpacity={0.35}
+              borderRadius="10px"
+              background="transparent"
+              borderColor="transparent"
+            >
+              <button
+                type="button"
+                onClick={() => {
+                  playTap();
+                  setSyncOpen(true);
+                }}
+                className="btn-press inline-flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-[10px] border border-white/15 bg-white/[0.05] px-3.5 text-xs font-medium text-white/85 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] backdrop-blur-md transition-all hover:border-sky-300/45 hover:bg-white/[0.09] hover:text-white hover:shadow-[0_0_18px_rgba(147,197,253,0.28)]"
+              >
+                <svg className="h-3.5 w-3.5 shrink-0 text-sky-300" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                  <path
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"
+                  />
+                </svg>
+                Sync device
+              </button>
+            </GlareHover>
+            <Link
+              href="/subjects"
+              onClick={() => playTap()}
+              className="btn-press inline-flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-[10px] border border-white/12 bg-white/[0.04] px-3 text-xs font-medium text-white/75 transition-all hover:border-white/25 hover:bg-white/[0.08] hover:text-white"
+            >
+              <svg className="h-3.5 w-3.5 shrink-0 text-violet-300" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                <path strokeLinecap="round" strokeLinejoin="round" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z" />
+              </svg>
+              Edit Subjects
+            </Link>
             <button
               type="button"
-              onClick={() => setSyncOpen(true)}
-              className="btn-press inline-flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-[10px] border border-white/15 bg-white/[0.05] px-3.5 text-xs font-medium text-white/85 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] backdrop-blur-md transition-all hover:border-sky-300/45 hover:bg-white/[0.09] hover:text-white hover:shadow-[0_0_18px_rgba(147,197,253,0.28)]"
+              onClick={() => {
+                const turningOn = !soundEnabled;
+                toggleSound();
+                if (turningOn) playTick();
+              }}
+              aria-pressed={soundEnabled}
+              aria-label={soundEnabled ? "Mute UI sound effects" : "Enable UI sound effects"}
+              title={soundEnabled ? "Sound effects: On" : "Sound effects: Off"}
+              className={`btn-press inline-flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-[10px] border px-2.5 font-mono text-[11px] font-medium transition-all ${
+                soundEnabled
+                  ? "border-sky-400/35 bg-sky-500/15 text-sky-200 hover:bg-sky-500/25"
+                  : "border-white/12 bg-white/[0.04] text-white/55 hover:border-white/25 hover:bg-white/[0.08] hover:text-white/85"
+              }`}
             >
-              <svg className="h-3.5 w-3.5 shrink-0 text-sky-300" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-                <path
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"
-                />
-              </svg>
-              Sync device
+              {soundEnabled ? (
+                <svg className="h-3.5 w-3.5 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M15.536 8.464a5 5 0 010 7.072m2.828-9.9a9 9 0 010 12.728M5.586 15H4a1 1 0 01-1-1v-4a1 1 0 011-1h1.586l4.707-4.707C10.923 3.663 12 4.109 12 5v14c0 .891-1.077 1.337-1.707.707L5.586 15z" />
+                </svg>
+              ) : (
+                <svg className="h-3.5 w-3.5 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M5.586 15H4a1 1 0 01-1-1v-4a1 1 0 011-1h1.586l4.707-4.707C10.923 3.663 12 4.109 12 5v14c0 .891-1.077 1.337-1.707.707L5.586 15z" />
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M17 14l2-2m0 0l2-2m-2 2l-2-2m2 2l2 2" />
+                </svg>
+              )}
+              <span className="hidden sm:inline">{soundEnabled ? "Sound" : "Muted"}</span>
             </button>
           </div>
         </div>
@@ -1249,8 +1315,15 @@ export default function DashboardClient({
           <p className="font-mono text-4xl text-white/10">📋</p>
           <p className="mt-3 font-serif text-lg font-semibold text-white/60">No subjects yet</p>
           <p className="mt-1 text-sm text-white/35">
-            Trimester {trimester} subjects haven&apos;t been added to the database yet.
+            Trimester {trimester} has no active subjects.
           </p>
+          <Link
+            href="/subjects"
+            onClick={() => playTap()}
+            className="btn-press mt-4 inline-flex h-9 items-center justify-center rounded-full border border-sky-400/30 bg-sky-500/15 px-4 font-mono text-xs font-medium text-sky-200 transition-colors hover:bg-sky-500/25"
+          >
+            Edit Subjects
+          </Link>
         </div>
       )}
 
@@ -1284,14 +1357,25 @@ export default function DashboardClient({
       )}
 
       {/* Save status, unobtrusive */}
-      <div className="mt-6 text-center">
+      <div className="mt-6 flex items-center justify-center gap-2 text-center">
+        <StatusMark
+          status={statusMarkState}
+          strike={false}
+          size={16}
+          color={statusMarkColor}
+          doneColor="#34d399"
+          errorColor="#fb7185"
+          className="shrink-0"
+        />
         <span
           className={`font-mono text-[11px] ${
             saveState === "auth_error"
               ? "text-rose-300/85"
               : saveState === "offline" || saveState === "error"
               ? "text-amber-300/80"
-              : "text-white/35"
+              : saveState === "saved"
+              ? "text-emerald-300/75"
+              : "text-white/40"
           }`}
         >
           {saveState === "saving" && "Saving…"}
@@ -1335,6 +1419,9 @@ export default function DashboardClient({
                           </div>
                           <span className="ml-2 shrink-0 font-mono text-xs font-semibold text-white">
                             {grade.grandTotal.toFixed(1)}
+                            {grade.totalMax !== 100 && (
+                              <span className="text-[10px] font-normal text-white/45">/{grade.totalMax}</span>
+                            )}
                           </span>
                         </div>
                         <div className="h-1 w-full overflow-hidden rounded-full bg-white/[0.07]">
@@ -1359,29 +1446,66 @@ export default function DashboardClient({
             >
               <p className="mb-3 font-mono text-[10px] uppercase tracking-widest text-white/40">Quick Actions</p>
               <div className="space-y-2">
-                <button
-                  type="button"
-                  onClick={() => setAnalyticsOpen(true)}
+                <GlareHover
+                  width="100%"
+                  borderRadius="12px"
+                  background="transparent"
+                  borderColor="transparent"
+                  glareColor="#34D399"
+                  glareOpacity={0.26}
+                >
+                  <button
+                    type="button"
+                    onClick={() => {
+                      playTap();
+                      setAnalyticsOpen(true);
+                    }}
+                    className="btn-press flex h-10 w-full items-center gap-2.5 rounded-xl border border-white/[0.07] bg-white/[0.04] px-3 text-left transition-colors hover:bg-white/[0.08]"
+                  >
+                    <svg className="h-4 w-4 shrink-0 text-emerald-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                      <path strokeLinecap="round" strokeLinejoin="round" d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z" />
+                    </svg>
+                    <span className="text-xs font-medium text-white/75">View Analytics</span>
+                  </button>
+                </GlareHover>
+                <GlareHover
+                  width="100%"
+                  borderRadius="12px"
+                  background="transparent"
+                  borderColor="transparent"
+                  glareColor="#93C5FD"
+                  glareOpacity={0.26}
+                >
+                  <button
+                    type="button"
+                    onClick={() => {
+                      playTap();
+                      setSyncOpen(true);
+                    }}
+                    className="btn-press flex h-10 w-full items-center gap-2.5 rounded-xl border border-white/[0.07] bg-white/[0.04] px-3 text-left transition-colors hover:bg-white/[0.08]"
+                  >
+                    <svg className="h-4 w-4 shrink-0 text-sky-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                      <path strokeLinecap="round" strokeLinejoin="round" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
+                    </svg>
+                    <span className="text-xs font-medium text-white/75">Sync Device</span>
+                  </button>
+                </GlareHover>
+                <Link
+                  href="/subjects"
+                  onClick={() => playTap()}
                   className="btn-press flex h-10 w-full items-center gap-2.5 rounded-xl border border-white/[0.07] bg-white/[0.04] px-3 text-left transition-colors hover:bg-white/[0.08]"
                 >
-                  <svg className="h-4 w-4 shrink-0 text-emerald-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-                    <path strokeLinecap="round" strokeLinejoin="round" d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z" />
+                  <svg className="h-4 w-4 shrink-0 text-teal-300" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                    <path strokeLinecap="round" strokeLinejoin="round" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z" />
                   </svg>
-                  <span className="text-xs font-medium text-white/75">View Analytics</span>
-                </button>
+                  <span className="text-xs font-medium text-white/75">Edit Subjects</span>
+                </Link>
                 <button
                   type="button"
-                  onClick={() => setSyncOpen(true)}
-                  className="btn-press flex h-10 w-full items-center gap-2.5 rounded-xl border border-white/[0.07] bg-white/[0.04] px-3 text-left transition-colors hover:bg-white/[0.08]"
-                >
-                  <svg className="h-4 w-4 shrink-0 text-sky-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-                    <path strokeLinecap="round" strokeLinejoin="round" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
-                  </svg>
-                  <span className="text-xs font-medium text-white/75">Sync Device</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setProfileModalOpen(true)}
+                  onClick={() => {
+                    playTap();
+                    setProfileModalOpen(true);
+                  }}
                   className="btn-press flex h-10 w-full items-center gap-2.5 rounded-xl border border-white/[0.07] bg-white/[0.04] px-3 text-left transition-colors hover:bg-white/[0.08]"
                 >
                   <svg className="h-4 w-4 shrink-0 text-violet-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
@@ -1393,14 +1517,25 @@ export default function DashboardClient({
             </div>
 
             {/* Save status */}
-            <div className="text-center">
+            <div className="flex items-center justify-center gap-1.5 text-center">
+              <StatusMark
+                status={statusMarkState}
+                strike={false}
+                size={16}
+                color={statusMarkColor}
+                doneColor="#34d399"
+                errorColor="#fb7185"
+                className="shrink-0"
+              />
               <span
                 className={`font-mono text-[10px] ${
                   saveState === "auth_error"
                     ? "text-rose-300/85"
                     : saveState === "offline" || saveState === "error"
                     ? "text-amber-300/80"
-                    : "text-white/30"
+                    : saveState === "saved"
+                    ? "text-emerald-300/75"
+                    : "text-white/35"
                 }`}
               >
                 {saveState === "saving" && "Saving…"}
@@ -1480,7 +1615,7 @@ export default function DashboardClient({
       )}
 
       {/* Footer */}
-      <footer className="mt-12 text-center pb-4">
+      <footer className="mt-10 text-center pb-28">
         <p className="text-xs text-white/30 font-mono">
           Developed by Philip Samuel Rajan A Y, 1MBA J &copy; {new Date().getFullYear()}. All rights reserved.
         </p>

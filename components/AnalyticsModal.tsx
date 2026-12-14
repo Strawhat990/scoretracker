@@ -3,15 +3,24 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Subject, Marks } from "@/types";
 import {
-  COMPS,
-  CompKey,
+  DynamicCompDef,
   MultiSubjectRow,
-  STACK_KEYS,
   SummaryStats,
   computeComponentAnalytics,
   computeOverviewAnalytics,
   fmt,
+  getComponentAnalyticsValue,
+  getTrimesterComponents,
 } from "@/lib/analytics";
+import {
+  computeGrade,
+  getComponentRawValue,
+  getComponentScaledValue,
+  getDefaultSplitUp,
+} from "@/lib/grading";
+import { getSubjectColor } from "@/lib/subjectColors";
+import RubberSegment from "@/components/reactbits/RubberSegment";
+import { useUiSound } from "@/lib/sounds/useUiSound";
 import {
   ResponsiveContainer,
   RadarChart,
@@ -37,29 +46,38 @@ interface AnalyticsModalProps {
 
 type ViewKey = "table" | "bar" | "radar";
 
-function formatDelta(delta: number | null): { text: string; color: string } {
+interface BarChartRow extends MultiSubjectRow {
+  __orig: MultiSubjectRow;
+  [key: string]: unknown;
+}
+
+function formatDelta(
+  delta: number | null,
+  suffix = ""
+): { text: string; color: string } {
   if (delta == null) return { text: "—", color: "rgba(255,255,255,0.3)" };
   const rounded = Number(delta.toFixed(1));
   if (rounded === 0) return { text: "avg", color: "rgba(255,255,255,0.65)" };
-  if (rounded > 0) return { text: `+${fmt(rounded)}`, color: "#34D399" };
-  return { text: fmt(rounded), color: "#F87171" };
+  if (rounded > 0) return { text: `+${fmt(rounded)}${suffix}`, color: "#34D399" };
+  return { text: `${fmt(rounded)}${suffix}`, color: "#F87171" };
 }
 
-const MultiBarTooltip = ({
+const OverviewBarTooltip = ({
   active,
   payload,
   label,
-  selectedMax,
+  isNormalized,
+  overviewByShortName,
 }: {
   active?: boolean;
   payload?: any[];
   label?: string;
-  selectedMax: number;
+  isNormalized: boolean;
+  overviewByShortName: Map<string, { grandTotal?: number; totalMax?: number; percentage: number }>;
 }) => {
   if (!active || !payload?.length) return null;
-  const row = payload[0]?.payload;
-  const total: number | null = row?.__total ?? null;
-  const pct: number | null = row?.__pct ?? null;
+  const nonZero = payload.filter((p) => Number(p?.value ?? 0) > 0);
+  const summary = label ? overviewByShortName.get(label) : undefined;
 
   return (
     <div
@@ -70,23 +88,105 @@ const MultiBarTooltip = ({
         padding: "10px 12px",
         fontFamily: "var(--font-mono), monospace",
         fontSize: 12,
-        minWidth: 150,
+        minWidth: 160,
         boxShadow: "0 10px 24px rgba(0,0,0,0.45)",
       }}
     >
       <p style={{ color: "#ffffff", marginBottom: 6, fontWeight: 700, fontSize: 12 }}>
         {label}
       </p>
-      {payload.map((p: any) => {
-        const rawVal = row?.__orig ? row.__orig[p.dataKey as CompKey] : p.value;
-        return (
+      {nonZero.length > 0 ? (
+        nonZero.map((p: any) => (
           <div
             key={p.dataKey}
             style={{ display: "flex", justifyContent: "space-between", gap: 12, marginBottom: 3 }}
           >
             <span style={{ color: p.fill, fontWeight: 700 }}>{p.name}</span>
             <span style={{ color: "#fff", fontWeight: 700 }}>
-              {rawVal != null ? fmt(rawVal) : "—"}
+              {fmt(Number(p.value))}
+              {isNormalized ? "%" : ""}
+            </span>
+          </div>
+        ))
+      ) : (
+        <p style={{ color: "rgba(255,255,255,0.5)", marginBottom: 3 }}>No marks entered</p>
+      )}
+      {summary && (
+        <div
+          style={{
+            borderTop: "1px solid rgba(255,255,255,0.1)",
+            marginTop: 6,
+            paddingTop: 6,
+            display: "flex",
+            justifyContent: "space-between",
+            gap: 12,
+          }}
+        >
+          <span style={{ color: "#93C5FD", fontWeight: 700 }}>Total</span>
+          <span style={{ color: "#fff", fontWeight: 700 }}>
+            {summary.grandTotal != null && summary.totalMax != null
+              ? `${fmt(summary.grandTotal)}/${summary.totalMax}`
+              : `${fmt(summary.percentage)}%`}
+            {isNormalized ? ` (${fmt(summary.percentage)}%)` : ""}
+          </span>
+        </div>
+      )}
+    </div>
+  );
+};
+
+const MultiBarTooltip = ({
+  active,
+  payload,
+  label,
+  activeComps,
+  selectedMax,
+  isNormalized,
+}: {
+  active?: boolean;
+  payload?: any[];
+  label?: string;
+  activeComps: DynamicCompDef[];
+  selectedMax: number;
+  isNormalized: boolean;
+}) => {
+  if (!active || !payload?.length) return null;
+  const row = payload[0]?.payload as BarChartRow | undefined;
+  const orig = row?.__orig;
+  if (!orig) return null;
+
+  const total = orig.__total;
+  const pct = orig.__pct;
+  const rowSelectedMax = orig.__selectedMax || selectedMax;
+
+  return (
+    <div
+      style={{
+        background: "rgba(11,17,32,0.96)",
+        border: "1px solid rgba(255,255,255,0.12)",
+        borderRadius: 10,
+        padding: "10px 12px",
+        fontFamily: "var(--font-mono), monospace",
+        fontSize: 12,
+        minWidth: 165,
+        boxShadow: "0 10px 24px rgba(0,0,0,0.45)",
+      }}
+    >
+      <p style={{ color: "#ffffff", marginBottom: 6, fontWeight: 700, fontSize: 12 }}>
+        {label}
+      </p>
+      {activeComps.map((c) => {
+        const subMax = orig.__compMaxes?.[c.key];
+        if (subMax == null) return null;
+        const rawVal = getComponentAnalyticsValue(orig, c.key);
+        return (
+          <div
+            key={c.key}
+            style={{ display: "flex", justifyContent: "space-between", gap: 12, marginBottom: 3 }}
+          >
+            <span style={{ color: c.color, fontWeight: 700 }}>{c.label}</span>
+            <span style={{ color: "#fff", fontWeight: 700 }}>
+              {rawVal != null ? `${fmt(rawVal)}/${subMax}` : "—"}
             </span>
           </div>
         );
@@ -104,8 +204,8 @@ const MultiBarTooltip = ({
         >
           <span style={{ color: "#93C5FD", fontWeight: 700 }}>Total</span>
           <span style={{ color: "#fff", fontWeight: 700 }}>
-            {fmt(total)}/{selectedMax}
-            {pct != null ? ` (${fmt(pct)}%)` : ""}
+            {fmt(total)}/{rowSelectedMax}
+            {pct != null ? ` (${fmt(pct)}%)` : isNormalized ? "" : ""}
           </span>
         </div>
       )}
@@ -115,7 +215,7 @@ const MultiBarTooltip = ({
 
 // Renders the stacked total just above the full bar (attached to the topmost Bar)
 const TotalLabel = (props: any) => {
-  const { x, y, width, value } = props;
+  const { x, y, width, value, suffix = "" } = props;
   if (value == null || value === 0) return null;
   return (
     <text
@@ -128,13 +228,16 @@ const TotalLabel = (props: any) => {
       fontWeight={700}
     >
       {fmt(value)}
+      {suffix}
     </text>
   );
 };
 
 export default function AnalyticsModal({ subjects, marks, onClose }: AnalyticsModalProps) {
-  const [selected, setSelected] = useState<CompKey[]>([]);
+  const [selected, setSelected] = useState<string[]>([]);
   const [view, setView] = useState<ViewKey>("table");
+  const [radarSubjectCode, setRadarSubjectCode] = useState<string>("all");
+  const { playTap, playTick } = useUiSound();
 
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
@@ -152,46 +255,144 @@ export default function AnalyticsModal({ subjects, marks, onClose }: AnalyticsMo
     };
   }, []);
 
-  const toggleComp = (key: CompKey) =>
-    setSelected((prev) => (prev.includes(key) ? prev.filter((k) => k !== key) : [...prev, key]));
+  const trimesterComps = useMemo(() => getTrimesterComponents(subjects), [subjects]);
 
-  const activeComps = useMemo(() => COMPS.filter((c) => selected.includes(c.key)), [selected]);
-  const isOverview = selected.length === 0;
+  const validSelected = useMemo(
+    () => selected.filter((key) => trimesterComps.some((c) => c.key === key)),
+    [selected, trimesterComps]
+  );
+
+  const toggleComp = (key: string) => {
+    playTick();
+    setSelected((prev) => (prev.includes(key) ? prev.filter((k) => k !== key) : [...prev, key]));
+  };
+
+  const activeComps = useMemo(
+    () => trimesterComps.filter((c) => validSelected.includes(c.key)),
+    [trimesterComps, validSelected]
+  );
+
+  const isOverview = activeComps.length === 0;
   const isSingle = activeComps.length === 1;
   const isMulti = activeComps.length >= 2;
   const singleComp = isSingle ? activeComps[0] : null;
   const accentColor = isMulti ? "#93C5FD" : (activeComps[0]?.color ?? "#93C5FD");
 
-  const { overviewData, stackedData, overviewStats, hasOverviewMarks } = useMemo(
-    () => computeOverviewAnalytics(subjects, marks),
-    [subjects, marks]
-  );
+  const {
+    overviewData,
+    stackedData,
+    overviewStats,
+    hasOverviewMarks,
+    stackComponents,
+    isNormalized: isOverviewNormalized,
+    uniformTotalMax,
+  } = useMemo(() => computeOverviewAnalytics(subjects, marks), [subjects, marks]);
 
-  const { multiData, compAvgs, singleStats, multiStats, selectedMax, hasComponentMarks } = useMemo(
+  const {
+    multiData,
+    compAvgs,
+    singleStats,
+    multiStats,
+    selectedMax,
+    hasComponentMarks,
+    isNormalized: isCompNormalized = false,
+  } = useMemo(
     () => computeComponentAnalytics(subjects, marks, activeComps),
     [subjects, marks, activeComps]
   );
 
-  // Coerce null components to 0 in multi-component bar stacking so top TotalLabel
-  // anchors accurately on partial subjects while tooltips keep __orig nulls.
-  const barMultiData = useMemo(() => {
-    if (!isMulti) return multiData;
+  const overviewByShortName = useMemo(() => {
+    const map = new Map<string, { grandTotal?: number; totalMax?: number; percentage: number }>();
+    for (const row of overviewData) {
+      map.set(row.subject, {
+        grandTotal: row.grandTotal,
+        totalMax: row.totalMax,
+        percentage: row.percentage,
+      });
+    }
+    return map;
+  }, [overviewData]);
+
+  // Flatten component values onto dedicated `__bar_<key>` fields so Recharts works
+  // identically for legacy and custom component keys, normalized when weights vary.
+  const barMultiData: BarChartRow[] = useMemo(() => {
+    if (isOverview) return [];
     return multiData.map((row) => {
-      const stacked: MultiSubjectRow & { __orig?: MultiSubjectRow } = { ...row, __orig: row };
+      const flat: BarChartRow = { ...row, __orig: row };
       for (const c of activeComps) {
-        if (stacked[c.key] == null) {
-          stacked[c.key] = 0;
+        const raw = getComponentAnalyticsValue(row, c.key);
+        if (isCompNormalized) {
+          const denom = isSingle ? (row.__compMaxes?.[c.key] ?? c.max) : row.__selectedMax;
+          const pctVal =
+            raw != null && denom > 0 ? Number(((raw / denom) * 100).toFixed(2)) : null;
+          flat[`__bar_${c.key}`] = pctVal ?? (isMulti ? 0 : null);
+        } else {
+          flat[`__bar_${c.key}`] = raw ?? (isMulti ? 0 : null);
         }
       }
-      return stacked;
+      return flat;
     });
-  }, [multiData, activeComps, isMulti]);
+  }, [multiData, activeComps, isOverview, isCompNormalized, isSingle, isMulti]);
+
+  // Subject Deep-Dive radar data (when a specific subject is selected inside Radar view)
+  const resolvedRadarSubject = useMemo(() => {
+    if (radarSubjectCode === "all") return null;
+    return subjects.find((s) => s.code === radarSubjectCode) ?? null;
+  }, [subjects, radarSubjectCode]);
+
+  const deepDiveData = useMemo(() => {
+    if (!resolvedRadarSubject) return null;
+    const m = marks[resolvedRadarSubject.code] ?? {};
+    const splitUp =
+      Array.isArray(resolvedRadarSubject.split_up) && resolvedRadarSubject.split_up.length > 0
+        ? resolvedRadarSubject.split_up
+        : getDefaultSplitUp(resolvedRadarSubject.code);
+    const grade = computeGrade(m, splitUp);
+    const color = getSubjectColor(resolvedRadarSubject.code, resolvedRadarSubject.color_hex);
+
+    const points = splitUp.map((comp) => {
+      const raw = getComponentRawValue(m, comp);
+      const scaled = getComponentScaledValue(m, comp);
+      const pct =
+        scaled != null && comp.weight > 0
+          ? Number(((scaled / comp.weight) * 100).toFixed(1))
+          : 0;
+      return {
+        key: comp.key,
+        component: comp.shortLabel,
+        label: comp.label,
+        percentage: pct,
+        raw,
+        maxRaw: comp.maxRaw,
+        scaled,
+        weight: comp.weight,
+        hasMark: raw != null,
+        color: comp.color ?? color.accent,
+      };
+    });
+
+    return {
+      subject: resolvedRadarSubject,
+      grade,
+      color,
+      points,
+      hasAny: points.some((p) => p.hasMark),
+    };
+  }, [resolvedRadarSubject, marks]);
+
+  const overviewDenominator = uniformTotalMax ?? 100;
 
   const headerSub = isOverview
-    ? "Grand total across all components · out of 100 marks"
+    ? isOverviewNormalized
+      ? "Normalized % across mixed mark totals · out of 100%"
+      : `Grand total across all components · out of ${overviewDenominator} marks`
     : isSingle
-      ? `${activeComps[0].label} · out of ${activeComps[0].max} marks`
-      : `${activeComps.map((c) => c.shortLabel).join(" + ")} · out of ${selectedMax} marks`;
+      ? isCompNormalized
+        ? `${singleComp!.label} · normalized % across differing weights`
+        : `${singleComp!.label} · out of ${singleComp!.max} marks`
+      : isCompNormalized
+        ? `${activeComps.map((c) => c.shortLabel).join(" + ")} · normalized % across differing totals`
+        : `${activeComps.map((c) => c.shortLabel).join(" + ")} · out of ${selectedMax} marks`;
 
   const hasAnyChartData = isOverview ? hasOverviewMarks : hasComponentMarks;
   const statsObj: SummaryStats | null = isOverview
@@ -215,7 +416,7 @@ export default function AnalyticsModal({ subjects, marks, onClose }: AnalyticsMo
       ];
 
   const activeView: ViewKey = !isOverview && view === "radar" ? "table" : view;
-  const modalWidthClass = activeComps.length >= 4 ? "max-w-[720px]" : "max-w-2xl";
+  const modalWidthClass = activeComps.length >= 4 ? "max-w-[740px]" : "max-w-2xl";
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4">
@@ -243,7 +444,10 @@ export default function AnalyticsModal({ subjects, marks, onClose }: AnalyticsMo
           <button
             type="button"
             aria-label="Close"
-            onClick={onClose}
+            onClick={() => {
+              playTap();
+              onClose();
+            }}
             className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-white/60 transition-colors hover:bg-white/10 hover:text-white"
           >
             <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.2}>
@@ -262,7 +466,10 @@ export default function AnalyticsModal({ subjects, marks, onClose }: AnalyticsMo
               <div className="flex flex-wrap items-center gap-1.5">
                 <button
                   type="button"
-                  onClick={() => setSelected([])}
+                  onClick={() => {
+                    playTick();
+                    setSelected([]);
+                  }}
                   className={`inline-flex h-8 items-center justify-center rounded-full border px-3 font-mono text-xs font-bold leading-none transition-all ${
                     isOverview
                       ? "border-transparent text-slate-950"
@@ -279,8 +486,8 @@ export default function AnalyticsModal({ subjects, marks, onClose }: AnalyticsMo
                 <span className="inline-flex h-4 select-none items-center text-[11px] text-white/20">
                   |
                 </span>
-                {COMPS.map((c) => {
-                  const active = selected.includes(c.key);
+                {trimesterComps.map((c) => {
+                  const active = validSelected.includes(c.key);
                   return (
                     <button
                       type="button"
@@ -301,10 +508,13 @@ export default function AnalyticsModal({ subjects, marks, onClose }: AnalyticsMo
                     </button>
                   );
                 })}
-                {selected.length > 0 && (
+                {validSelected.length > 0 && (
                   <button
                     type="button"
-                    onClick={() => setSelected([])}
+                    onClick={() => {
+                      playTick();
+                      setSelected([]);
+                    }}
                     className="inline-flex h-8 items-center justify-center rounded-full px-2 font-mono text-[11px] font-bold text-white/55 transition-colors hover:bg-white/10 hover:text-white"
                   >
                     clear
@@ -317,38 +527,51 @@ export default function AnalyticsModal({ subjects, marks, onClose }: AnalyticsMo
               <p className="mb-1.5 text-[10px] font-bold uppercase tracking-wider text-white/55">
                 View
               </p>
-              <div className="inline-flex items-center gap-1 rounded-lg border border-white/[0.08] bg-white/[0.03] p-0.5">
-                {viewTabs.map((vt) => (
-                  <button
-                    type="button"
-                    key={vt.key}
-                    onClick={() => setView(vt.key)}
-                    className={`inline-flex h-7 items-center justify-center gap-1.5 rounded-md px-3 font-mono text-xs font-bold transition-all ${
-                      activeView === vt.key
-                        ? "bg-white/15 text-white"
-                        : "text-white/55 hover:bg-white/[0.05] hover:text-white"
-                    }`}
-                  >
-                    {vt.key === "table" && (
+              <RubberSegment
+                items={viewTabs.map((vt) => ({
+                  value: vt.key,
+                  label: vt.label,
+                  icon:
+                    vt.key === "table" ? (
                       <svg className="h-3.5 w-3.5 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.2}>
                         <path strokeLinecap="round" strokeLinejoin="round" d="M4 6h16M4 12h16M4 18h16" />
                       </svg>
-                    )}
-                    {vt.key === "bar" && (
+                    ) : vt.key === "bar" ? (
                       <svg className="h-3.5 w-3.5 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.2}>
                         <path strokeLinecap="round" strokeLinejoin="round" d="M7 20V10m5 10V4m5 16v-7" />
                       </svg>
-                    )}
-                    {vt.key === "radar" && (
+                    ) : (
                       <svg className="h-3.5 w-3.5 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.2}>
                         <circle cx="12" cy="12" r="8" />
                         <circle cx="12" cy="12" r="3" />
                       </svg>
-                    )}
-                    {vt.label}
-                  </button>
-                ))}
-              </div>
+                    ),
+                }))}
+                value={activeView}
+                onChange={(val) => {
+                  const next = val as ViewKey;
+                  if (next !== activeView) {
+                    playTick();
+                    setView(next);
+                  }
+                }}
+                trackColor="#27272a"
+                thumbColor="#fafafa"
+                textColor="#fafafa"
+                activeTextColor="#18181b"
+                size="md"
+                radius={999}
+                inset={4}
+                equalSlots
+                stretch={100}
+                squash={3}
+                speed={1}
+                glide={75}
+                draggable
+                disabled={false}
+                className="border border-white/10"
+                aria-label="Analytics view mode"
+              />
             </div>
           </div>
 
@@ -376,7 +599,7 @@ export default function AnalyticsModal({ subjects, marks, onClose }: AnalyticsMo
                     {fmt(statsObj.avg)}
                   </span>
                   <span className="font-mono text-xs font-bold text-white/55 sm:text-sm">
-                    /{statsObj.max}
+                    {statsObj.isNormalized ? "%" : `/${statsObj.max}`}
                   </span>
                 </div>
                 <div className="mt-2 h-1 w-full overflow-hidden rounded-full bg-white/[0.08]">
@@ -404,7 +627,9 @@ export default function AnalyticsModal({ subjects, marks, onClose }: AnalyticsMo
                   </span>
                 </div>
                 <div className="mt-1 font-mono text-xs font-bold tabular-nums text-emerald-300">
-                  {fmt(statsObj.best.score)}/{statsObj.max} · {fmt(statsObj.best.pct)}%
+                  {statsObj.isNormalized
+                    ? `${fmt(statsObj.best.pct)}%`
+                    : `${fmt(statsObj.best.score)}/${statsObj.max} · ${fmt(statsObj.best.pct)}%`}
                 </div>
               </div>
 
@@ -422,7 +647,9 @@ export default function AnalyticsModal({ subjects, marks, onClose }: AnalyticsMo
                   </span>
                 </div>
                 <div className="mt-1 font-mono text-xs font-bold tabular-nums text-rose-300">
-                  {fmt(statsObj.worst.score)}/{statsObj.max} · {fmt(statsObj.worst.pct)}%
+                  {statsObj.isNormalized
+                    ? `${fmt(statsObj.worst.pct)}%`
+                    : `${fmt(statsObj.worst.score)}/${statsObj.max} · ${fmt(statsObj.worst.pct)}%`}
                 </div>
               </div>
             </div>
@@ -454,7 +681,7 @@ export default function AnalyticsModal({ subjects, marks, onClose }: AnalyticsMo
                           {fmt(ca?.avg)}
                         </span>
                         <span className="font-mono text-xs font-bold text-white/50">
-                          /{c.max}
+                          {ca?.hasMixedMax ? " avg" : `/${c.max}`}
                         </span>
                       </div>
                       <span className="block font-mono text-[11px] font-bold text-white/60">
@@ -500,7 +727,15 @@ export default function AnalyticsModal({ subjects, marks, onClose }: AnalyticsMo
                       {isOverview ? (
                         <>
                           <th className="px-3 py-2 text-right text-[11px] font-bold uppercase tracking-wider text-sky-300 whitespace-nowrap">
-                            Total<span className="font-semibold text-white/45 normal-case">/100</span>
+                            {isOverviewNormalized ? (
+                              <>
+                                Score<span className="font-semibold text-white/45 normal-case"> /%</span>
+                              </>
+                            ) : (
+                              <>
+                                Total<span className="font-semibold text-white/45 normal-case">/{overviewDenominator}</span>
+                              </>
+                            )}
                           </th>
                           <th className="hidden w-24 px-3 py-2 sm:table-cell" />
                           <th className="px-3 py-2 text-right text-[11px] font-bold uppercase tracking-wider text-white/65 whitespace-nowrap">
@@ -516,7 +751,10 @@ export default function AnalyticsModal({ subjects, marks, onClose }: AnalyticsMo
                               style={{ color: c.color }}
                             >
                               {c.shortLabel}
-                              <span className="font-semibold text-white/45 normal-case">/{c.max}</span>
+                              <span className="font-semibold text-white/45 normal-case">
+                                /{c.max}
+                                {c.hasMixedMax ? "*" : ""}
+                              </span>
                             </th>
                           ))}
                           {isSingle ? (
@@ -530,9 +768,11 @@ export default function AnalyticsModal({ subjects, marks, onClose }: AnalyticsMo
                             <>
                               <th className="border-l border-white/[0.07] bg-white/[0.025] px-3 py-2 text-right text-[11px] font-bold uppercase tracking-wider text-sky-300 whitespace-nowrap">
                                 Total
-                                <span className="font-semibold text-white/45 normal-case">
-                                  /{selectedMax}
-                                </span>
+                                {!isCompNormalized && (
+                                  <span className="font-semibold text-white/45 normal-case">
+                                    /{selectedMax}
+                                  </span>
+                                )}
                               </th>
                               <th className="px-3 py-2 text-right text-[11px] font-bold uppercase tracking-wider text-white/65 whitespace-nowrap">
                                 vs avg
@@ -547,11 +787,17 @@ export default function AnalyticsModal({ subjects, marks, onClose }: AnalyticsMo
                     {isOverview
                       ? overviewData.map((d) => {
                           const pct = Math.min(d.percentage, 100);
+                          const displayScore = isOverviewNormalized
+                            ? d.percentage
+                            : (d.grandTotal ?? d.percentage);
                           const delta =
                             overviewStats && d.hasMarks
-                              ? d.percentage - overviewStats.avg
+                              ? displayScore - overviewStats.avg
                               : null;
-                          const deltaStyle = formatDelta(delta);
+                          const deltaStyle = formatDelta(
+                            delta,
+                            isOverviewNormalized ? "%" : ""
+                          );
                           const isBest =
                             showExtremeBadges && d.subject === overviewStats!.best.subject;
                           const isWorst =
@@ -559,11 +805,19 @@ export default function AnalyticsModal({ subjects, marks, onClose }: AnalyticsMo
 
                           return (
                             <tr
-                              key={d.subject}
-                              className="border-b border-white/[0.05] transition-colors last:border-0 hover:bg-white/[0.04]"
+                              key={d.code ?? d.subject}
+                              onClick={() => {
+                                if (d.code) {
+                                  playTick();
+                                  setRadarSubjectCode(d.code);
+                                  setView("radar");
+                                }
+                              }}
+                              title={d.code ? `Inspect ${d.full_name} radar` : d.full_name}
+                              className="cursor-pointer border-b border-white/[0.05] transition-colors last:border-0 hover:bg-white/[0.04]"
                             >
                               <td className="px-3 py-2">
-                                <div className="flex items-center gap-2" title={d.full_name}>
+                                <div className="flex items-center gap-2">
                                   <span
                                     className="h-2 w-2 shrink-0 rounded-full"
                                     style={{ backgroundColor: d.color }}
@@ -581,9 +835,20 @@ export default function AnalyticsModal({ subjects, marks, onClose }: AnalyticsMo
                                   )}
                                 </div>
                               </td>
-                              <td className="px-3 py-2 text-right font-bold tabular-nums">
-                                <span style={{ color: "#93C5FD" }}>{fmt(d.percentage)}</span>
-                                <span className="text-xs font-semibold text-white/45">/100</span>
+                              <td className="px-3 py-2 text-right font-bold tabular-nums whitespace-nowrap">
+                                <span style={{ color: "#93C5FD" }}>{fmt(displayScore)}</span>
+                                <span className="text-xs font-semibold text-white/45">
+                                  {isOverviewNormalized
+                                    ? "%"
+                                    : `/${d.totalMax ?? overviewDenominator}`}
+                                </span>
+                                {isOverviewNormalized &&
+                                  d.grandTotal != null &&
+                                  d.totalMax != null && (
+                                    <span className="ml-1.5 text-[11px] font-medium text-white/40">
+                                      ({fmt(d.grandTotal)}/{d.totalMax})
+                                    </span>
+                                  )}
                               </td>
                               <td className="hidden px-3 py-2 sm:table-cell">
                                 <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/[0.08]">
@@ -613,17 +878,32 @@ export default function AnalyticsModal({ subjects, marks, onClose }: AnalyticsMo
                           const isWorst =
                             showExtremeBadges && d.subject === activeStats!.worst.subject;
 
-                          const sScore = singleComp ? d[singleComp.key] ?? null : null;
+                          const sScore = singleComp
+                            ? getComponentAnalyticsValue(d, singleComp.key)
+                            : null;
+                          const sMax = singleComp
+                            ? (d.__compMaxes?.[singleComp.key] ?? singleComp.max)
+                            : 0;
                           const singlePct =
-                            singleComp && sScore != null ? (sScore / singleComp.max) * 100 : null;
+                            singleComp && sScore != null && sMax > 0
+                              ? (sScore / sMax) * 100
+                              : null;
+
                           const deltaVal = isSingle
                             ? singleStats && sScore != null
-                              ? sScore - singleStats.avg
+                              ? isCompNormalized
+                                ? (singlePct ?? 0) - singleStats.avg
+                                : sScore - singleStats.avg
                               : null
                             : multiStats && d.__total != null
-                              ? d.__total - multiStats.avg
+                              ? isCompNormalized
+                                ? (d.__pct ?? 0) - multiStats.avg
+                                : d.__total - multiStats.avg
                               : null;
-                          const deltaStyle = formatDelta(deltaVal);
+                          const deltaStyle = formatDelta(
+                            deltaVal,
+                            isCompNormalized ? "%" : ""
+                          );
                           const isPartialRow =
                             d.__total != null && d.__enteredMax < d.__selectedMax;
 
@@ -653,14 +933,26 @@ export default function AnalyticsModal({ subjects, marks, onClose }: AnalyticsMo
                               </td>
 
                               {activeComps.map((c) => {
-                                const val = d[c.key];
+                                const subMax = d.__compMaxes?.[c.key];
+                                const val = getComponentAnalyticsValue(d, c.key);
                                 return (
                                   <td
                                     key={c.key}
-                                    className="px-2 py-2 text-right font-bold tabular-nums"
+                                    className="px-2 py-2 text-right font-bold tabular-nums whitespace-nowrap"
                                   >
-                                    {val != null ? (
-                                      <span style={{ color: c.color }}>{fmt(val)}</span>
+                                    {subMax == null ? (
+                                      <span className="text-[11px] font-medium text-white/20">
+                                        n/a
+                                      </span>
+                                    ) : val != null ? (
+                                      <span>
+                                        <span style={{ color: c.color }}>{fmt(val)}</span>
+                                        {c.hasMixedMax && (
+                                          <span className="text-[10px] font-medium text-white/40">
+                                            /{subMax}
+                                          </span>
+                                        )}
+                                      </span>
                                     ) : (
                                       <span className="text-white/25">—</span>
                                     )}
@@ -701,7 +993,7 @@ export default function AnalyticsModal({ subjects, marks, onClose }: AnalyticsMo
                                             {fmt(d.__total)}
                                           </span>
                                           <span className="text-xs font-semibold text-white/45">
-                                            /{selectedMax}
+                                            /{d.__selectedMax || selectedMax}
                                           </span>
                                         </span>
                                         <span
@@ -747,7 +1039,9 @@ export default function AnalyticsModal({ subjects, marks, onClose }: AnalyticsMo
                             style={{ color: "#93C5FD" }}
                           >
                             {fmt(overviewStats?.avg)}
-                            <span className="text-xs font-semibold text-white/50">/100</span>
+                            <span className="text-xs font-semibold text-white/50">
+                              {isOverviewNormalized ? "%" : `/${overviewDenominator}`}
+                            </span>
                           </td>
                           <td className="hidden px-3 py-2 sm:table-cell">
                             {overviewStats && (
@@ -755,7 +1049,7 @@ export default function AnalyticsModal({ subjects, marks, onClose }: AnalyticsMo
                                 <div
                                   className="h-full rounded-full"
                                   style={{
-                                    width: `${Math.min(overviewStats.avg, 100)}%`,
+                                    width: `${Math.min(overviewStats.pct, 100)}%`,
                                     backgroundColor: "#93C5FD",
                                     opacity: 0.5,
                                   }}
@@ -772,10 +1066,12 @@ export default function AnalyticsModal({ subjects, marks, onClose }: AnalyticsMo
                           {activeComps.map((c, i) => (
                             <td
                               key={c.key}
-                              className="px-2 py-2 text-right font-bold tabular-nums"
+                              className="px-2 py-2 text-right font-bold tabular-nums whitespace-nowrap"
                               style={{ color: c.color }}
                             >
-                              {fmt(compAvgs[i]?.avg)}
+                              {compAvgs[i]?.hasMixedMax && compAvgs[i]?.pct != null
+                                ? `${fmt(compAvgs[i].pct)}%`
+                                : fmt(compAvgs[i]?.avg)}
                             </td>
                           ))}
                           {isSingle ? (
@@ -803,14 +1099,16 @@ export default function AnalyticsModal({ subjects, marks, onClose }: AnalyticsMo
                               <td className="border-l border-white/[0.07] bg-white/[0.03] px-3 py-2 text-right tabular-nums whitespace-nowrap">
                                 {multiStats ? (
                                   <div className="inline-flex items-baseline gap-1.5">
-                                    <span>
-                                      <span className="font-bold text-white">
-                                        {fmt(multiStats.avg)}
+                                    {!isCompNormalized && (
+                                      <span>
+                                        <span className="font-bold text-white">
+                                          {fmt(multiStats.avg)}
+                                        </span>
+                                        <span className="text-xs font-semibold text-white/50">
+                                          /{selectedMax}
+                                        </span>
                                       </span>
-                                      <span className="text-xs font-semibold text-white/50">
-                                        /{selectedMax}
-                                      </span>
-                                    </span>
+                                    )}
                                     <span className="text-[11px] font-bold text-sky-300">
                                       {fmt(multiStats.pct)}%
                                     </span>
@@ -830,6 +1128,11 @@ export default function AnalyticsModal({ subjects, marks, onClose }: AnalyticsMo
                   </tfoot>
                 </table>
               </div>
+              {isOverview && overviewData.length > 0 && (
+                <p className="mt-2 text-[10px] font-mono text-white/35">
+                  Tip: click any subject row to inspect its component radar deep-dive.
+                </p>
+              )}
             </div>
           )}
 
@@ -838,8 +1141,10 @@ export default function AnalyticsModal({ subjects, marks, onClose }: AnalyticsMo
             <div>
               <p className="mb-2.5 text-[11px] font-bold uppercase tracking-wider text-white/65 sm:text-xs">
                 {isOverview
-                  ? "Component Breakdown per Subject"
-                  : `${isSingle ? singleComp!.label : activeComps.map((c) => c.shortLabel).join(" + ")} per Subject`}
+                  ? isOverviewNormalized
+                    ? "Normalized Component Breakdown per Subject (%)"
+                    : "Component Breakdown per Subject"
+                  : `${isSingle ? singleComp!.label : activeComps.map((c) => c.shortLabel).join(" + ")} per Subject${isCompNormalized ? " (%)" : ""}`}
               </p>
               {subjects.length === 0 || !hasAnyChartData ? (
                 <div className="flex h-48 items-center justify-center rounded-xl border border-dashed border-white/10 text-center text-xs font-semibold text-white/55">
@@ -868,7 +1173,7 @@ export default function AnalyticsModal({ subjects, marks, onClose }: AnalyticsMo
                             tickLine={false}
                           />
                           <YAxis
-                            domain={[0, 100]}
+                            domain={[0, isOverviewNormalized ? 100 : overviewDenominator]}
                             tick={{
                               fill: "rgba(255,255,255,0.55)",
                               fontSize: 10,
@@ -885,7 +1190,7 @@ export default function AnalyticsModal({ subjects, marks, onClose }: AnalyticsMo
                               strokeDasharray="4 3"
                               strokeOpacity={0.75}
                               label={{
-                                value: `AVG ${fmt(overviewStats.avg)}`,
+                                value: `AVG ${fmt(overviewStats.avg)}${isOverviewNormalized ? "%" : ""}`,
                                 position: "insideTopRight",
                                 fill: "#93C5FD",
                                 fontSize: 10,
@@ -895,18 +1200,15 @@ export default function AnalyticsModal({ subjects, marks, onClose }: AnalyticsMo
                             />
                           )}
                           <Tooltip
-                            contentStyle={{
-                              backgroundColor: "rgba(11,17,32,0.96)",
-                              border: "1px solid rgba(255,255,255,0.12)",
-                              borderRadius: 10,
-                              fontFamily: "var(--font-mono), monospace",
-                              fontSize: 12,
-                              fontWeight: 700,
-                            }}
-                            labelStyle={{ color: "#ffffff", marginBottom: 4, fontWeight: 700 }}
+                            content={
+                              <OverviewBarTooltip
+                                isNormalized={isOverviewNormalized}
+                                overviewByShortName={overviewByShortName}
+                              />
+                            }
                             cursor={{ fill: "rgba(255,255,255,0.05)" }}
                           />
-                          {STACK_KEYS.map((sk) => (
+                          {stackComponents.map((sk, idx) => (
                             <Bar
                               key={sk.key}
                               dataKey={sk.key}
@@ -914,7 +1216,7 @@ export default function AnalyticsModal({ subjects, marks, onClose }: AnalyticsMo
                               stackId="a"
                               fill={sk.color}
                               fillOpacity={0.85}
-                              radius={sk.key === "end" ? [4, 4, 0, 0] : undefined}
+                              radius={idx === stackComponents.length - 1 ? [4, 4, 0, 0] : undefined}
                               maxBarSize={38}
                             />
                           ))}
@@ -938,7 +1240,14 @@ export default function AnalyticsModal({ subjects, marks, onClose }: AnalyticsMo
                             tickLine={false}
                           />
                           <YAxis
-                            domain={[0, isSingle ? singleComp!.max : selectedMax]}
+                            domain={[
+                              0,
+                              isCompNormalized
+                                ? 100
+                                : isSingle
+                                  ? singleComp!.max
+                                  : selectedMax,
+                            ]}
                             tick={{
                               fill: "rgba(255,255,255,0.55)",
                               fontSize: 10,
@@ -955,7 +1264,7 @@ export default function AnalyticsModal({ subjects, marks, onClose }: AnalyticsMo
                               strokeDasharray="4 3"
                               strokeOpacity={0.8}
                               label={{
-                                value: `AVG ${fmt(singleStats.avg)}`,
+                                value: `AVG ${fmt(singleStats.avg)}${isCompNormalized ? "%" : ""}`,
                                 position: "insideTopRight",
                                 fill: singleComp!.color,
                                 fontSize: 10,
@@ -971,7 +1280,7 @@ export default function AnalyticsModal({ subjects, marks, onClose }: AnalyticsMo
                               strokeDasharray="4 3"
                               strokeOpacity={0.8}
                               label={{
-                                value: `AVG ${fmt(multiStats.avg)}`,
+                                value: `AVG ${fmt(multiStats.avg)}${isCompNormalized ? "%" : ""}`,
                                 position: "insideTopRight",
                                 fill: "#93C5FD",
                                 fontSize: 10,
@@ -981,25 +1290,35 @@ export default function AnalyticsModal({ subjects, marks, onClose }: AnalyticsMo
                             />
                           )}
                           <Tooltip
-                            content={<MultiBarTooltip selectedMax={selectedMax} />}
+                            content={
+                              <MultiBarTooltip
+                                activeComps={activeComps}
+                                selectedMax={selectedMax}
+                                isNormalized={isCompNormalized}
+                              />
+                            }
                             cursor={{ fill: "rgba(255,255,255,0.05)" }}
                           />
                           {isSingle ? (
                             <Bar
-                              dataKey={singleComp!.key}
+                              dataKey={`__bar_${singleComp!.key}`}
                               name={singleComp!.label}
                               radius={[4, 4, 0, 0]}
                               maxBarSize={40}
                             >
-                              {multiData.map((d) => (
+                              {barMultiData.map((d) => (
                                 <Cell
                                   key={d.code}
                                   fill={singleComp!.color}
-                                  fillOpacity={d[singleComp!.key] == null ? 0.15 : 0.85}
+                                  fillOpacity={
+                                    getComponentAnalyticsValue(d.__orig, singleComp!.key) == null
+                                      ? 0.15
+                                      : 0.85
+                                  }
                                 />
                               ))}
                               <LabelList
-                                dataKey={singleComp!.key}
+                                dataKey={`__bar_${singleComp!.key}`}
                                 position="inside"
                                 style={{
                                   fill: "#0a0e1a",
@@ -1007,7 +1326,9 @@ export default function AnalyticsModal({ subjects, marks, onClose }: AnalyticsMo
                                   fontFamily: "var(--font-mono), monospace",
                                   fontWeight: 700,
                                 }}
-                                formatter={(v: any) => (v != null ? fmt(v) : "")}
+                                formatter={(v: any) =>
+                                  v != null ? `${fmt(Number(v))}${isCompNormalized ? "%" : ""}` : ""
+                                }
                               />
                             </Bar>
                           ) : (
@@ -1016,7 +1337,7 @@ export default function AnalyticsModal({ subjects, marks, onClose }: AnalyticsMo
                               return (
                                 <Bar
                                   key={c.key}
-                                  dataKey={c.key}
+                                  dataKey={`__bar_${c.key}`}
                                   name={c.label}
                                   fill={c.color}
                                   fillOpacity={0.88}
@@ -1025,7 +1346,7 @@ export default function AnalyticsModal({ subjects, marks, onClose }: AnalyticsMo
                                   maxBarSize={38}
                                 >
                                   <LabelList
-                                    dataKey={c.key}
+                                    dataKey={`__bar_${c.key}`}
                                     position="inside"
                                     style={{
                                       fill: "#0a0e1a",
@@ -1034,16 +1355,23 @@ export default function AnalyticsModal({ subjects, marks, onClose }: AnalyticsMo
                                       fontWeight: 700,
                                     }}
                                     formatter={(v: any) =>
-                                      v != null && Number(v) >= 2 ? fmt(v) : ""
+                                      v != null && Number(v) >= (isCompNormalized ? 4 : 2)
+                                        ? `${fmt(Number(v))}${isCompNormalized ? "%" : ""}`
+                                        : ""
                                     }
                                   />
                                   {isTop && (
                                     <LabelList
-                                      dataKey={c.key}
+                                      dataKey={`__bar_${c.key}`}
                                       content={(props: any) => (
                                         <TotalLabel
                                           {...props}
-                                          value={multiData[props.index]?.__total}
+                                          value={
+                                            isCompNormalized
+                                              ? multiData[props.index]?.__pct
+                                              : multiData[props.index]?.__total
+                                          }
+                                          suffix={isCompNormalized ? "%" : ""}
                                         />
                                       )}
                                     />
@@ -1060,7 +1388,11 @@ export default function AnalyticsModal({ subjects, marks, onClose }: AnalyticsMo
                   {/* Legend */}
                   <div className="mt-2.5 flex flex-wrap justify-center gap-3.5">
                     {(isOverview
-                      ? STACK_KEYS
+                      ? stackComponents.map((sk) => ({
+                          key: sk.key,
+                          label: sk.label,
+                          color: sk.color,
+                        }))
                       : activeComps.map((c) => ({
                           key: c.key,
                           label: c.shortLabel,
@@ -1083,13 +1415,138 @@ export default function AnalyticsModal({ subjects, marks, onClose }: AnalyticsMo
             </div>
           )}
 
-          {/* ── RADAR VIEW (overview only) ── */}
+          {/* ── RADAR VIEW (Overview All Subjects & Subject Deep-Dive) ── */}
           {activeView === "radar" && isOverview && (
             <div>
-              <p className="mb-2.5 text-[11px] font-bold uppercase tracking-wider text-white/65 sm:text-xs">
-                Radar — Grand Total per Subject
-              </p>
-              {subjects.length === 0 || !hasAnyChartData ? (
+              <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
+                <p className="text-[11px] font-bold uppercase tracking-wider text-white/65 sm:text-xs">
+                  {deepDiveData
+                    ? `Subject Deep-Dive — ${deepDiveData.subject.short_name}`
+                    : "Radar — Normalized % per Subject"}
+                </p>
+                {subjects.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        playTick();
+                        setRadarSubjectCode("all");
+                      }}
+                      className={`rounded-full border px-2.5 py-0.5 font-mono text-[10px] font-bold transition-all ${
+                        !deepDiveData
+                          ? "border-transparent bg-[#93C5FD] text-slate-950"
+                          : "border-white/10 bg-white/[0.03] text-white/65 hover:border-white/25 hover:text-white"
+                      }`}
+                    >
+                      All
+                    </button>
+                    {subjects.map((s) => {
+                      const sColor = getSubjectColor(s.code, s.color_hex);
+                      const active = deepDiveData?.subject.code === s.code;
+                      return (
+                        <button
+                          key={s.code}
+                          type="button"
+                          onClick={() => {
+                            playTick();
+                            setRadarSubjectCode(s.code);
+                          }}
+                          className={`rounded-full border px-2.5 py-0.5 font-mono text-[10px] font-bold transition-all ${
+                            active
+                              ? "border-transparent text-slate-950"
+                              : "border-white/10 bg-white/[0.03] text-white/65 hover:border-white/25 hover:text-white"
+                          }`}
+                          style={
+                            active
+                              ? {
+                                  backgroundColor: sColor.accent,
+                                  boxShadow: `0 0 8px ${sColor.glow}`,
+                                }
+                              : {}
+                          }
+                        >
+                          {s.short_name}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+
+              {deepDiveData ? (
+                !deepDiveData.hasAny ? (
+                  <div className="flex h-48 items-center justify-center rounded-xl border border-dashed border-white/10 text-center text-xs font-semibold text-white/55">
+                    Enter marks on {deepDiveData.subject.short_name} to inspect its component radar.
+                  </div>
+                ) : (
+                  <div>
+                    <div className="h-56 w-full sm:h-60">
+                      <ResponsiveContainer width="100%" height="100%">
+                        <RadarChart cx="50%" cy="50%" outerRadius="72%" data={deepDiveData.points}>
+                          <PolarGrid stroke="rgba(255,255,255,0.1)" />
+                          <PolarAngleAxis
+                            dataKey="component"
+                            tick={{
+                              fill: "rgba(255,255,255,0.8)",
+                              fontSize: 11,
+                              fontWeight: 700,
+                              fontFamily: "var(--font-mono), monospace",
+                            }}
+                          />
+                          <PolarRadiusAxis angle={90} domain={[0, 100]} tick={false} axisLine={false} />
+                          <Radar
+                            name={deepDiveData.subject.short_name}
+                            dataKey="percentage"
+                            stroke={deepDiveData.color.accent}
+                            strokeWidth={2.5}
+                            fill={deepDiveData.color.accent}
+                            fillOpacity={0.22}
+                          />
+                          <Tooltip
+                            contentStyle={{
+                              backgroundColor: "rgba(11,17,32,0.96)",
+                              border: "1px solid rgba(255,255,255,0.12)",
+                              borderRadius: 10,
+                              fontFamily: "var(--font-mono), monospace",
+                              fontSize: 12,
+                              fontWeight: 700,
+                            }}
+                            itemStyle={{ color: deepDiveData.color.accent }}
+                            labelStyle={{ color: "#ffffff", marginBottom: 4, fontWeight: 700 }}
+                            formatter={(v: any, _name: any, entry: any) => {
+                              const p = entry?.payload;
+                              if (p?.scaled != null) {
+                                return [`${fmt(p.scaled)}/${p.weight} (${fmt(Number(v))}%)`, p.label];
+                              }
+                              return [`${fmt(Number(v))}%`, p?.label ?? "Component"];
+                            }}
+                          />
+                        </RadarChart>
+                      </ResponsiveContainer>
+                    </div>
+                    <div className="mt-2.5 grid grid-cols-2 gap-2 sm:grid-cols-3">
+                      {deepDiveData.points.map((p) => (
+                        <div
+                          key={p.key}
+                          className="rounded-lg border border-white/[0.07] bg-white/[0.03] px-2.5 py-2 font-mono text-xs"
+                        >
+                          <div className="flex items-center justify-between gap-1">
+                            <span className="truncate font-bold" style={{ color: p.color }}>
+                              {p.component}
+                            </span>
+                            <span className="text-[11px] text-white/55">
+                              {p.hasMark ? `${fmt(p.percentage)}%` : "—"}
+                            </span>
+                          </div>
+                          <div className="mt-0.5 text-[11px] font-semibold text-white">
+                            {p.scaled != null ? `${fmt(p.scaled)}/${p.weight}` : `—/${p.weight}`}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )
+              ) : subjects.length === 0 || !hasAnyChartData ? (
                 <div className="flex h-48 items-center justify-center rounded-xl border border-dashed border-white/10 text-center text-xs font-semibold text-white/55">
                   Enter marks on any subject card to visualize the radar chart.
                 </div>
@@ -1127,7 +1584,13 @@ export default function AnalyticsModal({ subjects, marks, onClose }: AnalyticsMo
                         }}
                         itemStyle={{ color: "#93C5FD" }}
                         labelStyle={{ color: "#ffffff", marginBottom: 4, fontWeight: 700 }}
-                        formatter={(v: any) => [`${v}/100`, "Grand Total"]}
+                        formatter={(v: any, _name: any, entry: any) => {
+                          const p = entry?.payload;
+                          if (p?.grandTotal != null && p?.totalMax != null) {
+                            return [`${fmt(p.grandTotal)}/${p.totalMax} (${fmt(Number(v))}%)`, "Score"];
+                          }
+                          return [`${fmt(Number(v))}%`, "Score"];
+                        }}
                       />
                     </RadarChart>
                   </ResponsiveContainer>

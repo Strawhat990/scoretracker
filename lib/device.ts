@@ -1,4 +1,11 @@
-import { EMPTY_MARKS, Marks, Subject } from "@/types";
+import {
+  EMPTY_MARKS,
+  Marks,
+  Subject,
+  SubjectComponent,
+  SupportCategory,
+  SupportConfigResponse,
+} from "@/types";
 import { createEmptyExtraMarksMap, ExtraKey, isExtraKey } from "@/lib/extraMarks";
 
 const FORBIDDEN_RECORD_KEYS = new Set(["__proto__", "constructor", "prototype"]);
@@ -68,8 +75,23 @@ export function readDashboardCache(): CachedDashboardSnapshot | null {
     if (!parsed?.data || !Array.isArray(parsed.data.subjects) || !parsed.data.profileId) {
       return null;
     }
+    const normalizedData: DashboardResponse = {
+      ...parsed.data,
+      subjects: parsed.data.subjects.map((s) => ({
+        ...s,
+        split_up: Array.isArray(s?.split_up) ? s.split_up : undefined,
+      })),
+      marks: Array.isArray(parsed.data.marks) ? parsed.data.marks : [],
+      extraMarks: Array.isArray(parsed.data.extraMarks) ? parsed.data.extraMarks : [],
+      profile: {
+        name: parsed.data.profile?.name ?? null,
+        reg_no: parsed.data.profile?.reg_no ?? null,
+        hasRecoveryPin: Boolean(parsed.data.profile?.hasRecoveryPin),
+        hasRecoveryKey: Boolean(parsed.data.profile?.hasRecoveryKey),
+      },
+    };
     return {
-      data: parsed.data,
+      data: normalizedData,
       cachedAt: typeof parsed.cachedAt === "number" ? parsed.cachedAt : Date.now(),
     };
   } catch {
@@ -87,6 +109,20 @@ export function writeDashboardCache(data: DashboardResponse): void {
   }
 }
 
+function sanitizeCustomMarks(
+  raw: Record<string, number | null> | undefined | null
+): Record<string, number | null> {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
+  const out: Record<string, number | null> = {};
+  for (const [k, v] of Object.entries(raw)) {
+    if (!isSafeRecordKey(k)) continue;
+    if (v === null || (typeof v === "number" && Number.isFinite(v))) {
+      out[k] = v;
+    }
+  }
+  return out;
+}
+
 export function reconcileDashboardData(
   dashboard: Pick<DashboardResponse, "subjects" | "marks" | "extraMarks">,
   pendingMarks: Record<string, Partial<Marks>>,
@@ -97,27 +133,51 @@ export function reconcileDashboardData(
   marksMap: Record<string, Partial<Marks>>;
   extraMap: Record<string, number | null>;
 } {
-  const subjects = dashboard.subjects.length ? dashboard.subjects : fallbackSubjects;
+  const rawSubjects =
+    Array.isArray(dashboard.subjects) && dashboard.subjects.length > 0
+      ? dashboard.subjects
+      : fallbackSubjects;
+  const subjects: Subject[] = rawSubjects.map((s) => ({
+    ...s,
+    split_up: Array.isArray(s.split_up) ? s.split_up : undefined,
+    color_hex: typeof s.color_hex === "string" ? s.color_hex : s.color_hex ?? undefined,
+  }));
+
   const marksMap: Record<string, Partial<Marks>> = {};
   subjects.forEach((s) => {
     if (isSafeRecordKey(s.code)) {
-      marksMap[s.code] = { ...EMPTY_MARKS };
+      marksMap[s.code] = { ...EMPTY_MARKS, custom_marks: {} };
     }
   });
-  dashboard.marks.forEach((m) => {
+  (Array.isArray(dashboard.marks) ? dashboard.marks : []).forEach((m) => {
     if (isSafeRecordKey(m.subject_code)) {
-      marksMap[m.subject_code] = { ...EMPTY_MARKS, ...m };
+      marksMap[m.subject_code] = {
+        ...EMPTY_MARKS,
+        ...m,
+        custom_marks: sanitizeCustomMarks(m.custom_marks),
+      };
     }
   });
   for (const [code, patch] of Object.entries(pendingMarks)) {
     if (!isSafeRecordKey(code)) continue;
     if (patch && Object.keys(patch).length > 0) {
-      marksMap[code] = { ...EMPTY_MARKS, ...marksMap[code], ...patch };
+      const existingCustom = sanitizeCustomMarks(marksMap[code]?.custom_marks);
+      const patchCustom = sanitizeCustomMarks(patch.custom_marks);
+      const mergedCustom =
+        Object.keys(existingCustom).length > 0 || Object.keys(patchCustom).length > 0
+          ? { ...existingCustom, ...patchCustom }
+          : {};
+      marksMap[code] = {
+        ...EMPTY_MARKS,
+        ...marksMap[code],
+        ...patch,
+        custom_marks: mergedCustom,
+      };
     }
   }
 
   const extraMap: Record<string, number | null> = createEmptyExtraMarksMap();
-  dashboard.extraMarks.forEach((r) => {
+  (Array.isArray(dashboard.extraMarks) ? dashboard.extraMarks : []).forEach((r) => {
     if (isSafeRecordKey(r.type) && isExtraKey(r.type)) {
       extraMap[r.type] = r.marks;
     }
@@ -484,4 +544,275 @@ export async function recoverAccount(
   if (data.deviceSecret) localStorage.setItem(DEVICE_SECRET_KEY, data.deviceSecret);
   localStorage.setItem(RECOVERY_DONE_KEY, "true");
   return { profileName: data.profileName ?? null };
+}
+
+export interface SubjectsListResponse {
+  subjects: Subject[];
+  isCustomized?: boolean;
+}
+
+export interface SubjectCreatePayload {
+  code: string;
+  short_name: string;
+  full_name: string;
+  trimester: number;
+  color_hex?: string | null;
+  split_up: SubjectComponent[];
+  sort_order?: number;
+}
+
+export interface SubjectUpdatePayload {
+  code?: string;
+  short_name?: string;
+  full_name?: string;
+  trimester?: number;
+  sort_order?: number;
+  color_hex?: string | null;
+  split_up?: SubjectComponent[];
+  is_archived?: boolean;
+}
+
+export interface SubjectMutationResponse {
+  ok: true;
+  subject: Subject;
+  subjects: Subject[];
+  renamedFrom?: string;
+  renamedTo?: string;
+}
+
+export interface SubjectDeleteResponse {
+  ok: true;
+  archived?: boolean;
+  deleted?: boolean;
+  subjects: Subject[];
+}
+
+export type SubjectsBulkPayload =
+  | {
+      action: "reorder";
+      items: { code: string; trimester?: number; sort_order: number }[];
+    }
+  | { action: "reset" };
+
+export interface SupportQueryCreatePayload {
+  sender_name?: string | null;
+  sender_email: string;
+  reg_no?: string | null;
+  category: SupportCategory;
+  subject: string;
+  message: string;
+}
+
+export interface SupportQuerySubmitResponse {
+  ok: true;
+  id: string;
+  emailSent?: boolean;
+}
+
+export function updateCachedSubjectsAndPending(
+  subjects: Subject[],
+  renamedFrom?: string,
+  renamedTo?: string,
+  removedCode?: string
+): void {
+  if (typeof window === "undefined") return;
+
+  const activeSubjects = subjects.filter((s) => !s.is_archived);
+  const activeCodes = new Set(activeSubjects.map((s) => s.code));
+
+  const cached = readDashboardCache();
+  if (cached) {
+    let nextMarks = [...cached.data.marks];
+    if (renamedFrom && renamedTo && renamedFrom !== renamedTo) {
+      const targetAlreadyExists = nextMarks.some((m) => m.subject_code === renamedTo);
+      nextMarks = nextMarks
+        .filter((m) => !(targetAlreadyExists && m.subject_code === renamedFrom))
+        .map((m) =>
+          m.subject_code === renamedFrom ? { ...m, subject_code: renamedTo } : m
+        );
+    }
+    if (removedCode) {
+      nextMarks = nextMarks.filter((m) => m.subject_code !== removedCode);
+    }
+    writeDashboardCache({
+      ...cached.data,
+      subjects: activeSubjects,
+      marks: nextMarks,
+    });
+  }
+
+  try {
+    const rawOpen = localStorage.getItem(OPEN_SUBJECTS_KEY);
+    if (rawOpen) {
+      const parsedOpen = safeJsonParse<unknown>(rawOpen);
+      if (Array.isArray(parsedOpen)) {
+        const nextOpenSet = new Set<string>();
+        for (const item of parsedOpen) {
+          if (typeof item !== "string") continue;
+          const mapped =
+            renamedFrom && renamedTo && renamedFrom !== renamedTo && item === renamedFrom
+              ? renamedTo
+              : item;
+          if (removedCode && mapped === removedCode) continue;
+          if (activeCodes.size === 0 || activeCodes.has(mapped)) {
+            nextOpenSet.add(mapped);
+          }
+        }
+        localStorage.setItem(OPEN_SUBJECTS_KEY, JSON.stringify([...nextOpenSet]));
+      }
+    }
+  } catch {
+    /* ignore storage errors */
+  }
+
+  try {
+    const rawPending = localStorage.getItem(PENDING_MARKS_KEY);
+    if (rawPending) {
+      const parsedPending = safeJsonParse<Record<string, Partial<Marks>>>(rawPending);
+      if (parsedPending && typeof parsedPending === "object" && !Array.isArray(parsedPending)) {
+        let changed = false;
+        if (
+          renamedFrom &&
+          renamedTo &&
+          renamedFrom !== renamedTo &&
+          isSafeRecordKey(renamedFrom) &&
+          isSafeRecordKey(renamedTo) &&
+          Object.prototype.hasOwnProperty.call(parsedPending, renamedFrom)
+        ) {
+          const oldPatch = parsedPending[renamedFrom];
+          const existingTarget = parsedPending[renamedTo];
+          const mergedCustom =
+            oldPatch?.custom_marks || existingTarget?.custom_marks
+              ? {
+                  ...sanitizeCustomMarks(oldPatch?.custom_marks),
+                  ...sanitizeCustomMarks(existingTarget?.custom_marks),
+                }
+              : undefined;
+          parsedPending[renamedTo] = {
+            ...(oldPatch ?? {}),
+            ...(existingTarget ?? {}),
+            ...(mergedCustom ? { custom_marks: mergedCustom } : {}),
+          };
+          delete parsedPending[renamedFrom];
+          changed = true;
+        }
+        if (
+          removedCode &&
+          isSafeRecordKey(removedCode) &&
+          Object.prototype.hasOwnProperty.call(parsedPending, removedCode)
+        ) {
+          delete parsedPending[removedCode];
+          changed = true;
+        }
+        if (changed) {
+          if (Object.keys(parsedPending).length === 0) {
+            localStorage.removeItem(PENDING_MARKS_KEY);
+          } else {
+            localStorage.setItem(PENDING_MARKS_KEY, JSON.stringify(parsedPending));
+          }
+        }
+      }
+    }
+  } catch {
+    /* ignore storage errors */
+  }
+}
+
+export async function fetchSubjects(
+  includeArchived = false
+): Promise<SubjectsListResponse> {
+  const url = includeArchived ? "/api/subjects?includeArchived=1" : "/api/subjects";
+  return requestJsonOrThrow<SubjectsListResponse>(
+    url,
+    "Failed to load subjects",
+    undefined,
+    "GET"
+  );
+}
+
+export async function createSubject(
+  payload: SubjectCreatePayload
+): Promise<SubjectMutationResponse> {
+  const data = await requestJsonOrThrow<SubjectMutationResponse>(
+    "/api/subjects",
+    "Failed to create subject",
+    payload,
+    "POST"
+  );
+  if (Array.isArray(data.subjects)) {
+    updateCachedSubjectsAndPending(data.subjects);
+  }
+  return data;
+}
+
+export async function updateSubject(
+  code: string,
+  payload: SubjectUpdatePayload
+): Promise<SubjectMutationResponse> {
+  const data = await requestJsonOrThrow<SubjectMutationResponse>(
+    `/api/subjects/${encodeURIComponent(code)}`,
+    "Failed to update subject",
+    payload,
+    "PATCH"
+  );
+  if (Array.isArray(data.subjects)) {
+    updateCachedSubjectsAndPending(
+      data.subjects,
+      data.renamedFrom ?? code,
+      data.renamedTo ?? data.subject?.code
+    );
+  }
+  return data;
+}
+
+export async function deleteSubject(
+  code: string,
+  purgeMarks = false
+): Promise<SubjectDeleteResponse> {
+  const query = purgeMarks ? "?purgeMarks=1" : "";
+  const data = await requestJsonOrThrow<SubjectDeleteResponse>(
+    `/api/subjects/${encodeURIComponent(code)}${query}`,
+    "Failed to remove subject",
+    undefined,
+    "DELETE"
+  );
+  if (Array.isArray(data.subjects)) {
+    updateCachedSubjectsAndPending(data.subjects, undefined, undefined, code);
+  }
+  return data;
+}
+
+export async function reorderOrResetSubjects(
+  payload: SubjectsBulkPayload
+): Promise<{ ok: true; subjects: Subject[] }> {
+  const data = await requestJsonOrThrow<{ ok: true; subjects: Subject[] }>(
+    "/api/subjects",
+    "Failed to update subjects",
+    payload,
+    "PUT"
+  );
+  if (Array.isArray(data.subjects)) {
+    updateCachedSubjectsAndPending(data.subjects);
+  }
+  return data;
+}
+
+export async function fetchSupportConfig(): Promise<SupportConfigResponse> {
+  return requestJsonOrThrow<SupportConfigResponse>(
+    "/api/support",
+    "Failed to load support configuration",
+    undefined,
+    "GET"
+  );
+}
+
+export async function submitSupportQuery(
+  payload: SupportQueryCreatePayload
+): Promise<SupportQuerySubmitResponse> {
+  return requestJsonOrThrow<SupportQuerySubmitResponse>(
+    "/api/support",
+    "Failed to submit support request",
+    payload,
+    "POST"
+  );
 }

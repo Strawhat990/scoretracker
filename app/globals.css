@@ -68,6 +68,8 @@
   /* Base frosted-glass surface. Per-card accent/glow come in via the
      --accent / --glow CSS custom properties set inline per subject. */
   .glass-card {
+    --spotlight-card-surface: rgba(255, 255, 255, 0.045);
+    --spotlight-card-border: rgba(255, 255, 255, 0.09);
     background: rgba(255, 255, 255, 0.045);
     backdrop-filter: blur(20px);
     -webkit-backdrop-filter: blur(20px);
@@ -93,6 +95,8 @@
 
   /* Sidebar glass cards — no scale hover (too frequent) */
   .glass-card--static {
+    --spotlight-card-surface: rgba(255, 255, 255, 0.045);
+    --spotlight-card-border: rgba(255, 255, 255, 0.09);
     background: rgba(255, 255, 255, 0.045);
     backdrop-filter: blur(20px);
     -webkit-backdrop-filter: blur(20px);
@@ -143,6 +147,8 @@
   }
 
   .glass-panel {
+    --spotlight-card-surface: rgba(255, 255, 255, 0.05);
+    --spotlight-card-border: rgba(255, 255, 255, 0.1);
     background: rgba(255, 255, 255, 0.05);
     backdrop-filter: blur(24px);
     -webkit-backdrop-filter: blur(24px);
@@ -227,6 +233,10 @@
     .glass-card,
     .glass-card--static {
       transition: border-color 0.15s linear, box-shadow 0.15s linear;
+    }
+    .skeleton {
+      animation: none;
+      opacity: 0.7;
     }
   }
 }

@@ -1,18 +1,31 @@
 import { NextResponse } from "next/server";
 import { requireAdminAsync } from "@/lib/server/adminAuth";
 import { getRequestId, logEvent } from "@/lib/server/logger";
+import {
+  MARKS_SELECT_LEGACY,
+  MARKS_SELECT_WITH_CUSTOM,
+  ProfileSubjectDbRow,
+  isMissingRelationError,
+  mapProfileSubjectRow,
+} from "@/lib/server/marksHelpers";
 import { checkMemoryRateLimit } from "@/lib/server/rateLimit";
 import { getCachedSubjects } from "@/lib/server/subjectsCache";
 import { getSupabaseAdmin } from "@/lib/server/supabaseAdmin";
+import { Subject, SupportQueryRecord } from "@/types";
 
 export const dynamic = "force-dynamic";
 export const fetchCache = "force-no-store";
 export const revalidate = 0;
 
 const PAGE_SIZE = 1000;
+const SUPPORT_QUERY_COLUMNS =
+  "id, profile_id, device_id, sender_name, sender_email, reg_no, category, subject, message, status, admin_notes, resolved_at, created_at, updated_at";
 
 async function fetchAllPaginated<T>(
-  fetchPage: (from: number, to: number) => PromiseLike<{ data: T[] | null; error: { message: string } | null }>
+  fetchPage: (
+    from: number,
+    to: number
+  ) => PromiseLike<{ data: T[] | null; error: { message: string; code?: string } | null }>
 ): Promise<T[]> {
   const rows: T[] = [];
   for (let page = 0; page < 25; page++) {
@@ -20,13 +33,105 @@ async function fetchAllPaginated<T>(
     const to = from + PAGE_SIZE - 1;
     const { data, error } = await fetchPage(from, to);
     if (error) {
-      throw new Error(error.message);
+      throw error;
     }
     if (!data || data.length === 0) break;
     rows.push(...data);
     if (data.length < PAGE_SIZE) break;
   }
   return rows;
+}
+
+async function loadAllMarksSafe(supabase: ReturnType<typeof getSupabaseAdmin>) {
+  try {
+    return await fetchAllPaginated<any>((from, to) =>
+      supabase
+        .from("marks")
+        .select(`profile_id, subject_code, ${MARKS_SELECT_WITH_CUSTOM}, updated_at`)
+        .order("profile_id")
+        .order("subject_code")
+        .range(from, to)
+    );
+  } catch (err) {
+    if (!isMissingRelationError(err)) {
+      throw err;
+    }
+    return fetchAllPaginated<any>((from, to) =>
+      supabase
+        .from("marks")
+        .select(`profile_id, subject_code, ${MARKS_SELECT_LEGACY}, updated_at`)
+        .order("profile_id")
+        .order("subject_code")
+        .range(from, to)
+    );
+  }
+}
+
+async function loadSupportQueriesSafe(
+  supabase: ReturnType<typeof getSupabaseAdmin>
+): Promise<SupportQueryRecord[]> {
+  const table = supabase.from("support_queries") as unknown as {
+    select?: (...args: unknown[]) => any;
+  };
+  if (typeof table?.select !== "function") {
+    return [];
+  }
+
+  const { data, error } = await table
+    .select(SUPPORT_QUERY_COLUMNS)
+    .order("created_at", { ascending: false })
+    .limit(200);
+
+  if (error) {
+    if (isMissingRelationError(error)) {
+      return [];
+    }
+    throw error;
+  }
+  return (data ?? []) as SupportQueryRecord[];
+}
+
+async function loadProfileSubjectsSafe(
+  supabase: ReturnType<typeof getSupabaseAdmin>
+): Promise<Record<string, Subject[]>> {
+  const table = supabase.from("profile_subjects") as unknown as {
+    select?: (...args: unknown[]) => any;
+  };
+  const selectProfileSubjects = table?.select;
+  if (typeof selectProfileSubjects !== "function") {
+    return {};
+  }
+
+  try {
+    const rows = await fetchAllPaginated<ProfileSubjectDbRow & { profile_id: string }>(
+      (from, to) =>
+        selectProfileSubjects
+          .call(
+            table,
+            "profile_id, code, short_name, full_name, trimester, sort_order, color_hex, split_up, is_archived"
+          )
+          .order("profile_id")
+          .order("trimester")
+          .order("sort_order")
+          .range(from, to)
+    );
+
+    const byProfile: Record<string, Subject[]> = {};
+    for (const row of rows) {
+      if (!byProfile[row.profile_id]) {
+        byProfile[row.profile_id] = [];
+      }
+      if (!row.is_archived) {
+        byProfile[row.profile_id].push(mapProfileSubjectRow(row));
+      }
+    }
+    return byProfile;
+  } catch (err) {
+    if (isMissingRelationError(err)) {
+      return {};
+    }
+    throw err;
+  }
 }
 
 export async function GET(req: Request) {
@@ -64,6 +169,8 @@ export async function GET(req: Request) {
       extraMarks,
       devices,
       { data: events, error: eventsErr },
+      supportQueries,
+      profileSubjects,
     ] = await Promise.all([
       getCachedSubjects(),
       fetchAllPaginated<any>((from, to) =>
@@ -73,14 +180,7 @@ export async function GET(req: Request) {
           .order("updated_at", { ascending: false })
           .range(from, to)
       ),
-      fetchAllPaginated<any>((from, to) =>
-        supabase
-          .from("marks")
-          .select("profile_id, subject_code, cia1, cia2, class_participation, mcq1, mcq2, mcq3, mcq4, mcq5, cia3, end_sem, updated_at")
-          .order("profile_id")
-          .order("subject_code")
-          .range(from, to)
-      ),
+      loadAllMarksSafe(supabase),
       fetchAllPaginated<any>((from, to) =>
         supabase
           .from("extra_marks")
@@ -101,6 +201,8 @@ export async function GET(req: Request) {
         .select("id, event_type, profile_id, device_id, ip_hash, metadata, created_at")
         .order("created_at", { ascending: false })
         .limit(100),
+      loadSupportQueriesSafe(supabase),
+      loadProfileSubjectsSafe(supabase),
     ]);
 
     if (subjErr || eventsErr) {
@@ -143,6 +245,8 @@ export async function GET(req: Request) {
       created_at: ev.created_at,
     }));
 
+    const openSupportCount = supportQueries.filter((q) => q.status !== "resolved").length;
+
     return NextResponse.json(
       {
         admin: { username: admin.username, exp: admin.exp },
@@ -152,6 +256,9 @@ export async function GET(req: Request) {
         extraMarks,
         devices: sanitizedDevices,
         securityEvents: sanitizedEvents,
+        supportQueries,
+        openSupportCount,
+        profileSubjects,
       },
       {
         headers: {

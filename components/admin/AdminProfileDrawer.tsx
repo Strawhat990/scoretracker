@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   EXTRA_ITEM_BY_KEY,
   ExtraKey,
@@ -10,13 +10,15 @@ import {
 } from "@/lib/extraMarks";
 import { fetchWithTimeout, formatUserError } from "@/lib/device";
 import {
-  MAX,
+  LEGACY_MARK_KEYS,
+  MCQ_FIELDS,
   computeGrade,
-  computeMcqClassParticipation,
-  isMcqSubject,
+  computeSubItemsScore,
+  getDefaultSplitUp,
+  getSubItemKeys,
 } from "@/lib/grading";
 import { getSubjectColor } from "@/lib/subjectColors";
-import { Marks, Subject } from "@/types";
+import { Marks, Subject, SubjectComponent } from "@/types";
 import MarkInput from "@/components/MarkInput";
 import { AdminDevice, AdminExtraMark, AdminProfile } from "./types";
 
@@ -37,17 +39,45 @@ interface AdminProfileDrawerProps {
   onDeleted: (profileId: string) => void;
 }
 
-const SCORE_FIELDS: {
-  key: keyof Pick<Marks, "cia1" | "cia2" | "class_participation" | "cia3" | "end_sem">;
-  label: string;
-  max: number;
-}[] = [
-  { key: "cia1", label: "CIA 1", max: MAX.cia1 },
-  { key: "cia2", label: "CIA 2", max: MAX.cia2 },
-  { key: "class_participation", label: "CP", max: MAX.class_participation },
-  { key: "cia3", label: "CIA 3", max: MAX.cia3 },
-  { key: "end_sem", label: "End Sem", max: MAX.end_sem_scaled },
-];
+const LEGACY_TOP_KEYS = new Set<string>([
+  ...LEGACY_MARK_KEYS,
+  ...MCQ_FIELDS,
+]);
+
+function getEffectiveSplitUp(subject: Subject): SubjectComponent[] {
+  return Array.isArray(subject.split_up) && subject.split_up.length > 0
+    ? subject.split_up
+    : getDefaultSplitUp(subject.code);
+}
+
+function readDraftField(marks: Partial<Marks>, key: string): number | null {
+  if (LEGACY_TOP_KEYS.has(key)) {
+    const legacyVal = (marks as Record<string, unknown>)[key];
+    if (typeof legacyVal === "number" && Number.isFinite(legacyVal)) {
+      return legacyVal;
+    }
+    if (legacyVal === null) return null;
+  }
+  const customVal = marks.custom_marks?.[key];
+  return typeof customVal === "number" && Number.isFinite(customVal) ? customVal : null;
+}
+
+function writeDraftField(
+  marks: Partial<Marks>,
+  key: string,
+  val: number | null
+): Partial<Marks> {
+  if (LEGACY_TOP_KEYS.has(key)) {
+    return { ...marks, [key]: val };
+  }
+  return {
+    ...marks,
+    custom_marks: {
+      ...(marks.custom_marks ?? {}),
+      [key]: val,
+    },
+  };
+}
 
 export default function AdminProfileDrawer({
   profile,
@@ -144,11 +174,21 @@ export default function AdminProfileDrawer({
     const mMap: Record<string, Partial<Marks>> = {};
     for (const s of subjects) {
       const found = bySubject.get(s.code);
-      mMap[s.code] = found ? { ...found } : {};
+      mMap[s.code] = found
+        ? { ...found, custom_marks: { ...(found.custom_marks ?? {}) } }
+        : { custom_marks: {} };
     }
     setDraftMarks(mMap);
     setDirtySubjects(new Set());
     setSubjectNotice({});
+    const activeTrims = [
+      ...new Set(subjects.filter((s) => !s.is_archived).map((s) => s.trimester)),
+    ].sort((a, b) => a - b);
+    const fallbackTrims = [...new Set(subjects.map((s) => s.trimester))].sort((a, b) => a - b);
+    const nextTrims = activeTrims.length > 0 ? activeTrims : fallbackTrims;
+    if (nextTrims.length > 0 && !nextTrims.includes(trimesterTab)) {
+      setTrimesterTab(nextTrims[0]);
+    }
 
     const extraMap = createEmptyExtraMarksMap();
     for (const em of profileExtraMarks) {
@@ -232,20 +272,40 @@ export default function AdminProfileDrawer({
     }
   }
 
-  function updateDraftField(code: string, field: keyof Marks, val: number | null) {
+  function updateDraftField(code: string, fieldKey: string, val: number | null) {
     setDraftMarks((prev) => ({
       ...prev,
-      [code]: { ...(prev[code] ?? {}), [field]: val },
+      [code]: writeDraftField(prev[code] ?? {}, fieldKey, val),
     }));
     setDirtySubjects((prev) => new Set(prev).add(code));
     setConfirmDiscard(false);
   }
 
-  function updateMcqField(code: string, mcqKey: keyof Marks, val: number | null) {
+  function updateSubItemField(
+    code: string,
+    comp: SubjectComponent,
+    subKey: string,
+    val: number | null
+  ) {
+    const sub = comp.subItems;
+    if (!sub) return;
+    const subKeys = getSubItemKeys(comp);
+
     setDraftMarks((prev) => {
-      const cur = { ...(prev[code] ?? {}), [mcqKey]: val };
-      cur.class_participation = computeMcqClassParticipation(cur);
-      return { ...prev, [code]: cur };
+      const updated = writeDraftField(prev[code] ?? {}, subKey, val);
+      const subValues: Record<string, number | null> = {};
+      for (const sk of subKeys) {
+        subValues[sk] = readDraftField(updated, sk);
+      }
+      const rollup = computeSubItemsScore(
+        subValues,
+        { ...sub, keys: subKeys },
+        comp.maxRaw
+      );
+      return {
+        ...prev,
+        [code]: writeDraftField(updated, comp.key, rollup),
+      };
     });
     setDirtySubjects((prev) => new Set(prev).add(code));
     setConfirmDiscard(false);
@@ -253,6 +313,8 @@ export default function AdminProfileDrawer({
 
   async function handleSaveSubject(code: string): Promise<boolean> {
     const m = draftMarks[code] ?? {};
+    const subj = subjects.find((s) => s.code === code);
+    const splitUp = subj ? getEffectiveSplitUp(subj) : getDefaultSplitUp(code);
     setSavingSubjects((prev) => new Set(prev).add(code));
     setSubjectNotice((prev) => {
       const next = { ...prev };
@@ -260,22 +322,54 @@ export default function AdminProfileDrawer({
       return next;
     });
     try {
-      const payload: Partial<Marks> = {
-        cia1: m.cia1 ?? null,
-        cia2: m.cia2 ?? null,
-        class_participation: m.class_participation ?? null,
-        ...(isMcqSubject(code)
-          ? {
-              mcq1: m.mcq1 ?? null,
-              mcq2: m.mcq2 ?? null,
-              mcq3: m.mcq3 ?? null,
-              mcq4: m.mcq4 ?? null,
-              mcq5: m.mcq5 ?? null,
+      const payload: Partial<Marks> = {};
+      const customMarksPatch: Record<string, number | null> = {};
+
+      for (const comp of splitUp) {
+        let compRaw = readDraftField(m, comp.key);
+
+        if (comp.subItems && comp.subItems.count > 0) {
+          const sub = comp.subItems;
+          const subKeys = getSubItemKeys(comp);
+          const subValues: Record<string, number | null> = {};
+          let anySubEntered = false;
+
+          for (const sk of subKeys) {
+            const rawSub = readDraftField(m, sk);
+            const clampedSub =
+              rawSub != null ? Math.max(0, Math.min(rawSub, sub.maxEach)) : null;
+            subValues[sk] = clampedSub;
+            if (clampedSub != null) anySubEntered = true;
+
+            if (LEGACY_TOP_KEYS.has(sk)) {
+              (payload as Record<string, unknown>)[sk] = clampedSub;
+            } else {
+              customMarksPatch[sk] = clampedSub;
             }
-          : {}),
-        cia3: m.cia3 ?? null,
-        end_sem: m.end_sem != null ? Math.min(m.end_sem, MAX.end_sem_scaled) : null,
-      };
+          }
+
+          if (anySubEntered) {
+            compRaw = computeSubItemsScore(
+              subValues,
+              { ...sub, keys: subKeys },
+              comp.maxRaw
+            );
+          }
+        }
+
+        const clampedComp =
+          compRaw != null ? Math.max(0, Math.min(compRaw, comp.maxRaw)) : null;
+        if (LEGACY_TOP_KEYS.has(comp.key)) {
+          (payload as Record<string, unknown>)[comp.key] = clampedComp;
+        } else {
+          customMarksPatch[comp.key] = clampedComp;
+        }
+      }
+
+      if (Object.keys(customMarksPatch).length > 0) {
+        payload.custom_marks = customMarksPatch;
+      }
+
       const res = await fetchWithTimeout(
         `/api/admin/profiles/${encodeURIComponent(profile.id)}/marks/${encodeURIComponent(code)}`,
         {
@@ -301,7 +395,7 @@ export default function AdminProfileDrawer({
         next.delete(code);
         return next;
       });
-      onSubjectSaved(profile.id, code, payload, data.updatedAt ?? new Date().toISOString());
+      onSubjectSaved(profile.id, code, data?.marks ?? payload, data.updatedAt ?? new Date().toISOString());
       return true;
     } catch (err: unknown) {
       setSubjectNotice((prev) => ({
@@ -413,9 +507,21 @@ export default function AdminProfileDrawer({
     }
   }
 
-  const visibleSubjects = subjects.filter((s) => s.trimester === trimesterTab);
-  const visibleExtraItems = getExtraItemsForTrimester(trimesterTab);
-  const trimesters = [...new Set(subjects.map((s) => s.trimester))].sort((a, b) => a - b);
+  const activeSubjects = useMemo(
+    () => subjects.filter((s) => !s.is_archived),
+    [subjects]
+  );
+  const displaySubjects = activeSubjects.length > 0 ? activeSubjects : subjects;
+  const trimesters = useMemo(
+    () => [...new Set(displaySubjects.map((s) => s.trimester))].sort((a, b) => a - b),
+    [displaySubjects]
+  );
+  const effectiveTrimester =
+    trimesters.length === 0 || trimesters.includes(trimesterTab)
+      ? trimesterTab
+      : trimesters[0];
+  const visibleSubjects = displaySubjects.filter((s) => s.trimester === effectiveTrimester);
+  const visibleExtraItems = getExtraItemsForTrimester(effectiveTrimester);
 
   return (
     <div className="fixed inset-0 z-50 flex justify-end bg-black/70 backdrop-blur-sm">
@@ -597,14 +703,14 @@ export default function AdminProfileDrawer({
                   </button>
                 )}
               </div>
-              <div className="flex gap-1 rounded-lg bg-white/5 p-1">
+              <div className="flex flex-wrap gap-1 rounded-lg bg-white/5 p-1">
                 {trimesters.map((t) => (
                   <button
                     key={t}
                     type="button"
                     onClick={() => setTrimesterTab(t)}
                     className={`inline-flex h-7 items-center justify-center rounded-md px-2.5 font-mono text-[11px] font-semibold transition-colors ${
-                      trimesterTab === t ? "bg-white/15 text-white" : "text-white/45 hover:text-white/75"
+                      effectiveTrimester === t ? "bg-white/15 text-white" : "text-white/45 hover:text-white/75"
                     }`}
                   >
                     Trim {t}
@@ -613,108 +719,155 @@ export default function AdminProfileDrawer({
               </div>
             </div>
 
-            <div className="space-y-3">
-              {visibleSubjects.map((s) => {
-                const m = draftMarks[s.code] ?? {};
-                const grade = computeGrade(m);
-                const color = getSubjectColor(s.code);
-                const hasMcqs = isMcqSubject(s.code);
-                const isDirty = dirtySubjects.has(s.code);
-                const notice = subjectNotice[s.code];
+            {visibleSubjects.length === 0 ? (
+              <p className="rounded-xl border border-dashed border-white/10 py-6 text-center font-mono text-xs text-white/40">
+                No subjects configured for this student.
+              </p>
+            ) : (
+              <div className="space-y-3">
+                {visibleSubjects.map((s) => {
+                  const m = draftMarks[s.code] ?? {};
+                  const splitUp = getEffectiveSplitUp(s);
+                  const grade = computeGrade(m, splitUp);
+                  const color = getSubjectColor(s.code, s.color_hex);
+                  const isDirty = dirtySubjects.has(s.code);
+                  const notice = subjectNotice[s.code];
+                  const subItemComps = splitUp.filter(
+                    (comp) => comp.subItems && comp.subItems.count > 0
+                  );
 
-                return (
-                  <div
-                    key={s.code}
-                    className={`rounded-xl border p-3.5 ${
-                      isDirty
-                        ? "border-amber-400/35 bg-amber-500/[0.03]"
-                        : "border-white/10 bg-white/[0.025]"
-                    }`}
-                  >
-                    <div className="mb-2.5 flex items-center justify-between gap-2">
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-2">
-                          <span className="font-mono text-xs font-semibold" style={{ color: color.accent }}>
-                            {s.code} · {s.short_name}
-                          </span>
-                          {isDirty && (
-                            <span className="rounded-full bg-amber-500/20 px-1.5 py-0.5 font-mono text-[9px] text-amber-200">
-                              Unsaved
+                  return (
+                    <div
+                      key={s.code}
+                      className={`rounded-xl border p-3.5 ${
+                        isDirty
+                          ? "border-amber-400/35 bg-amber-500/[0.03]"
+                          : "border-white/10 bg-white/[0.025]"
+                      }`}
+                    >
+                      <div className="mb-2.5 flex items-center justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="font-mono text-xs font-semibold" style={{ color: color.accent }}>
+                              {s.code} · {s.short_name}
                             </span>
-                          )}
+                            {s.is_custom && (
+                              <span className="rounded-full bg-sky-500/15 px-1.5 py-0.5 font-mono text-[9px] text-sky-300">
+                                Custom
+                              </span>
+                            )}
+                            {s.is_archived && (
+                              <span className="rounded-full bg-white/10 px-1.5 py-0.5 font-mono text-[9px] text-white/55">
+                                Archived
+                              </span>
+                            )}
+                            {isDirty && (
+                              <span className="rounded-full bg-amber-500/20 px-1.5 py-0.5 font-mono text-[9px] text-amber-200">
+                                Unsaved
+                              </span>
+                            )}
+                          </div>
+                          <p className="truncate text-xs text-white/70">{s.full_name}</p>
                         </div>
-                        <p className="truncate text-xs text-white/70">{s.full_name}</p>
-                      </div>
-                      <div className="flex shrink-0 items-center gap-2">
-                        <span className="font-mono text-xs font-semibold text-white">
-                          {grade.grandTotal.toFixed(1)}/100
-                        </span>
-                        <button
-                          type="button"
-                          disabled={savingSubjects.has(s.code)}
-                          onClick={() => handleSaveSubject(s.code)}
-                          className="inline-flex h-7 items-center justify-center rounded-lg border border-sky-400/30 bg-sky-500/15 px-2.5 font-mono text-[11px] font-semibold text-sky-200 hover:bg-sky-500/25 disabled:opacity-40"
-                        >
-                          {savingSubjects.has(s.code) ? "…" : "Save"}
-                        </button>
-                      </div>
-                    </div>
-
-                    <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
-                      {SCORE_FIELDS.map((f) => (
-                        <label key={f.key} className="flex flex-col justify-between">
-                          <span className="mb-1 block font-mono text-[10px] text-white/45">
-                            {f.label} /{f.max}
+                        <div className="flex shrink-0 items-center gap-2">
+                          <span className="font-mono text-xs font-semibold text-white">
+                            {grade.grandTotal.toFixed(1)}/{grade.totalMax}
+                            {grade.totalMax !== 100 && (
+                              <span className="ml-1 text-[10px] font-normal text-white/50">
+                                ({grade.percentage.toFixed(1)}%)
+                              </span>
+                            )}
                           </span>
-                          <MarkInput
-                            ariaLabel={`${s.code} ${f.label}`}
-                            disabled={hasMcqs && f.key === "class_participation"}
-                            value={m[f.key]}
-                            max={f.max}
-                            step={0.5}
-                            onChange={(val) => updateDraftField(s.code, f.key, val)}
-                            className="glass-input px-1.5 py-1.5 text-xs disabled:opacity-60"
-                          />
-                        </label>
-                      ))}
-                    </div>
+                          <button
+                            type="button"
+                            disabled={savingSubjects.has(s.code)}
+                            onClick={() => handleSaveSubject(s.code)}
+                            className="inline-flex h-7 items-center justify-center rounded-lg border border-sky-400/30 bg-sky-500/15 px-2.5 font-mono text-[11px] font-semibold text-sky-200 hover:bg-sky-500/25 disabled:opacity-40"
+                          >
+                            {savingSubjects.has(s.code) ? "…" : "Save"}
+                          </button>
+                        </div>
+                      </div>
 
-                    {hasMcqs && (
-                      <div className="mt-2.5 grid grid-cols-3 gap-2 border-t border-white/5 pt-2.5 sm:grid-cols-5">
-                        {[1, 2, 3, 4, 5].map((q) => {
-                          const mcqKey = `mcq${q}` as keyof Marks;
+                      <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
+                        {splitUp.map((comp) => {
+                          const hasSub = Boolean(comp.subItems && comp.subItems.count > 0);
                           return (
-                            <label key={mcqKey} className="flex flex-col justify-between">
-                              <span className="mb-1 block font-mono text-[9px] text-white/45">
-                                Q{q} /15
+                            <label key={comp.key} className="flex flex-col justify-between">
+                              <span
+                                className="mb-1 block truncate font-mono text-[10px] text-white/45"
+                                title={`${comp.label} (max ${comp.maxRaw}, weight ${comp.weight})`}
+                              >
+                                {comp.shortLabel || comp.label} /{comp.maxRaw}
+                                {comp.weight !== comp.maxRaw ? ` (w${comp.weight})` : ""}
                               </span>
                               <MarkInput
-                                ariaLabel={`${s.code} MCQ Q${q}`}
-                                value={m[mcqKey] as number | null | undefined}
-                                max={15}
+                                ariaLabel={`${s.code} ${comp.label}`}
+                                disabled={hasSub}
+                                value={readDraftField(m, comp.key)}
+                                max={comp.maxRaw}
                                 step={0.5}
-                                onChange={(val) => updateMcqField(s.code, mcqKey, val)}
-                                className="glass-input px-1 py-1 text-xs"
+                                onChange={(val) => updateDraftField(s.code, comp.key, val)}
+                                className="glass-input px-1.5 py-1.5 text-xs disabled:opacity-60"
                               />
                             </label>
                           );
                         })}
                       </div>
-                    )}
 
-                    {notice && (
-                      <p
-                        className={`mt-2 font-mono text-[11px] ${
-                          notice.type === "err" ? "text-rose-400" : "text-emerald-400"
-                        }`}
-                      >
-                        {notice.text}
-                      </p>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
+                      {subItemComps.map((comp) => {
+                        const sub = comp.subItems!;
+                        const subKeys = getSubItemKeys(comp);
+                        const prefix = sub.labelPrefix ?? "Item ";
+                        const parentScore = readDraftField(m, comp.key);
+                        return (
+                          <div
+                            key={`${comp.key}-subs`}
+                            className="mt-2.5 border-t border-white/5 pt-2.5"
+                          >
+                            <div className="mb-1.5 flex items-center justify-between gap-2">
+                              <span className="font-mono text-[10px] uppercase tracking-wider text-white/50">
+                                {comp.label} Sub-items ({sub.count} × /{sub.maxEach})
+                              </span>
+                              <span className="font-mono text-[10px] text-white/60">
+                                {parentScore != null ? parentScore.toFixed(1) : "—"} /{comp.maxRaw}
+                              </span>
+                            </div>
+                            <div className="grid grid-cols-3 gap-2 sm:grid-cols-5">
+                              {subKeys.map((sk, idx) => (
+                                <label key={sk} className="flex flex-col justify-between">
+                                  <span className="mb-1 block font-mono text-[9px] text-white/45">
+                                    {prefix}{idx + 1} /{sub.maxEach}
+                                  </span>
+                                  <MarkInput
+                                    ariaLabel={`${s.code} ${comp.label} ${prefix}${idx + 1}`}
+                                    value={readDraftField(m, sk)}
+                                    max={sub.maxEach}
+                                    step={0.5}
+                                    onChange={(val) => updateSubItemField(s.code, comp, sk, val)}
+                                    className="glass-input px-1 py-1 text-xs"
+                                  />
+                                </label>
+                              ))}
+                            </div>
+                          </div>
+                        );
+                      })}
+
+                      {notice && (
+                        <p
+                          className={`mt-2 font-mono text-[11px] ${
+                            notice.type === "err" ? "text-rose-400" : "text-emerald-400"
+                          }`}
+                        >
+                          {notice.text}
+                        </p>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
 
             {/* Extra Marks */}
             {visibleExtraItems.length > 0 && (

@@ -1,5 +1,11 @@
-import { Marks, Subject } from "@/types";
-import { computeGrade, MAX, scaleEndSem } from "@/lib/grading";
+import { Marks, Subject, SubjectComponent } from "@/types";
+import {
+  computeGrade,
+  getComponentScaledValue,
+  getDefaultSplitUp,
+  MAX,
+  scaleEndSem,
+} from "@/lib/grading";
 import { getSubjectColor } from "@/lib/subjectColors";
 
 export type CompKey = "cia1" | "cia2" | "class_participation" | "cia3" | "end_sem";
@@ -11,6 +17,35 @@ export interface CompDef {
   max: number;
   color: string;
 }
+
+export interface DynamicCompDef {
+  key: string;
+  label: string;
+  shortLabel: string;
+  max: number;
+  color: string;
+  group: "internal" | "end";
+  hasMixedMax?: boolean;
+  subjectCount?: number;
+}
+
+export interface AnalyticsStackKey {
+  key: string;
+  compKey: string;
+  label: string;
+  color: string;
+}
+
+const COMP_COLOR_PALETTE = [
+  "#A78BFA",
+  "#34D399",
+  "#FBBF24",
+  "#F87171",
+  "#FB923C",
+  "#38BDF8",
+  "#F472B6",
+  "#A3E635",
+] as const;
 
 export const COMPS: CompDef[] = [
   { key: "cia1", label: "CIA 1", shortLabel: "CIA1", max: MAX.cia1, color: "#A78BFA" },
@@ -28,6 +63,99 @@ export const STACK_KEYS = [
   { key: "end", label: "END", color: "#FB923C" },
 ] as const;
 
+const LEGACY_COMP_COLORS: Record<string, string> = {
+  cia1: "#A78BFA",
+  cia2: "#34D399",
+  class_participation: "#FBBF24",
+  cia3: "#F87171",
+  end_sem: "#FB923C",
+};
+
+function toStackKey(compKey: string): string {
+  if (compKey === "class_participation") return "cp";
+  if (compKey === "end_sem") return "end";
+  if (compKey === "subject") return "comp_subject";
+  return compKey;
+}
+
+function getEffectiveSplitUp(s: Subject): SubjectComponent[] {
+  return Array.isArray(s.split_up) && s.split_up.length > 0
+    ? s.split_up
+    : getDefaultSplitUp(s.code);
+}
+
+/**
+ * Derives an ordered, deduplicated component list across all subjects in a trimester
+ * (internals first, then end-sem), flagging differing weights across subjects.
+ */
+export function getTrimesterComponents(subjects: Subject[]): DynamicCompDef[] {
+  if (subjects.length === 0) {
+    return COMPS.map((c) => ({
+      ...c,
+      group: c.key === "end_sem" ? "end" : "internal",
+      hasMixedMax: false,
+      subjectCount: 0,
+    }));
+  }
+
+  const map = new Map<
+    string,
+    {
+      def: DynamicCompDef;
+      weights: Set<number>;
+      subjectCount: number;
+    }
+  >();
+
+  let colorIdx = 0;
+  for (const s of subjects) {
+    const split = getEffectiveSplitUp(s);
+    const seenInSubject = new Set<string>();
+    for (const comp of split) {
+      if (seenInSubject.has(comp.key)) continue;
+      seenInSubject.add(comp.key);
+
+      const existing = map.get(comp.key);
+      if (existing) {
+        existing.weights.add(comp.weight);
+        existing.subjectCount++;
+        if (comp.weight > existing.def.max) {
+          existing.def.max = comp.weight;
+        }
+      } else {
+        const fallbackColor =
+          LEGACY_COMP_COLORS[comp.key] ??
+          COMP_COLOR_PALETTE[colorIdx++ % COMP_COLOR_PALETTE.length];
+        map.set(comp.key, {
+          def: {
+            key: comp.key,
+            label: comp.label,
+            shortLabel: comp.shortLabel,
+            max: comp.weight,
+            color: comp.color ?? fallbackColor,
+            group: comp.group,
+          },
+          weights: new Set([comp.weight]),
+          subjectCount: 1,
+        });
+      }
+    }
+  }
+
+  const internals: DynamicCompDef[] = [];
+  const ends: DynamicCompDef[] = [];
+  for (const entry of map.values()) {
+    const item: DynamicCompDef = {
+      ...entry.def,
+      hasMixedMax: entry.weights.size > 1,
+      subjectCount: entry.subjectCount,
+    };
+    if (item.group === "end") ends.push(item);
+    else internals.push(item);
+  }
+  return [...internals, ...ends];
+}
+
 export interface SubjectExtreme {
   subject: string;
   fullName: string;
@@ -44,6 +172,7 @@ export interface SummaryStats {
   evaluatedCount: number;
   notEntered?: number;
   partialCount?: number;
+  isNormalized?: boolean;
 }
 
 export interface OverviewRow {
@@ -52,6 +181,9 @@ export interface OverviewRow {
   percentage: number;
   hasMarks: boolean;
   color: string;
+  code?: string;
+  grandTotal?: number;
+  totalMax?: number;
 }
 
 export interface StackedRow {
@@ -61,6 +193,7 @@ export interface StackedRow {
   cp: number;
   cia3: number;
   end: number;
+  [key: string]: string | number;
 }
 
 export interface OverviewAnalytics {
@@ -68,13 +201,18 @@ export interface OverviewAnalytics {
   stackedData: StackedRow[];
   overviewStats: SummaryStats | null;
   hasOverviewMarks: boolean;
+  stackComponents: AnalyticsStackKey[];
+  isNormalized: boolean;
+  uniformTotalMax: number | null;
 }
 
 export interface CompAvg {
-  key: CompKey;
+  key: string;
   avg: number | null;
   pct: number | null;
   notEntered: number;
+  applicableCount?: number;
+  hasMixedMax?: boolean;
 }
 
 export interface MultiSubjectRow {
@@ -92,6 +230,9 @@ export interface MultiSubjectRow {
   __selectedMax: number;
   __pct: number | null;
   __enteredPct: number | null;
+  __compValues?: Record<string, number | null>;
+  __compMaxes?: Record<string, number>;
+  __normalizedPct?: number | null;
 }
 
 export interface ComponentAnalytics {
@@ -101,11 +242,31 @@ export interface ComponentAnalytics {
   multiStats: SummaryStats | null;
   selectedMax: number;
   hasComponentMarks: boolean;
+  isNormalized?: boolean;
 }
 
 export function getRaw(m: Partial<Marks>, key: CompKey): number | null {
   if (key === "end_sem") return m.end_sem != null ? scaleEndSem(m.end_sem) : null;
   return m[key] ?? null;
+}
+
+export function getComponentAnalyticsValue(
+  row: MultiSubjectRow,
+  compKey: string
+): number | null {
+  if (row.__compValues && Object.prototype.hasOwnProperty.call(row.__compValues, compKey)) {
+    return row.__compValues[compKey] ?? null;
+  }
+  if (
+    compKey === "cia1" ||
+    compKey === "cia2" ||
+    compKey === "class_participation" ||
+    compKey === "cia3" ||
+    compKey === "end_sem"
+  ) {
+    return row[compKey] ?? null;
+  }
+  return null;
 }
 
 export function fmt(n: number | null | undefined, d = 1): string {
@@ -120,62 +281,118 @@ export function computeOverviewAnalytics(
 ): OverviewAnalytics {
   const overviewData: OverviewRow[] = [];
   const stackedData: StackedRow[] = [];
+
+  const trimesterComps = getTrimesterComponents(subjects);
+  const stackComponents: AnalyticsStackKey[] = trimesterComps.map((c) => ({
+    key: toStackKey(c.key),
+    compKey: c.key,
+    label: c.shortLabel,
+    color: c.color,
+  }));
+
+  const subjectGrades = subjects.map((s) => {
+    const m = marks[s.code] ?? {};
+    const splitUp =
+      Array.isArray(s.split_up) && s.split_up.length > 0 ? s.split_up : undefined;
+    const grade = computeGrade(m, splitUp);
+    return { s, m, splitUp: splitUp ?? getDefaultSplitUp(s.code), grade };
+  });
+
+  const totalMaxSet = new Set<number>();
+  for (const item of subjectGrades) {
+    totalMaxSet.add(item.grade.totalMax);
+  }
+  const uniformTotalMax =
+    subjects.length === 0
+      ? MAX.grand_total
+      : totalMaxSet.size === 1
+        ? [...totalMaxSet][0]
+        : null;
+  const isNormalized = subjects.length > 0 && uniformTotalMax === null;
+
   let count = 0;
-  let sum = 0;
+  let pctSum = 0;
+  let rawSum = 0;
   let best: OverviewRow | null = null;
   let worst: OverviewRow | null = null;
 
-  for (const s of subjects) {
-    const m = marks[s.code] ?? {};
-    const grade = computeGrade(m);
+  for (const { s, m, splitUp, grade } of subjectGrades) {
     const hasMarks = grade.evaluatedMax > 0;
-    const pct = Number(grade.grandTotal.toFixed(1));
+    const pct = Number(grade.percentage.toFixed(1));
+    const grandTotalRounded = Number(grade.grandTotal.toFixed(1));
     const row: OverviewRow = {
       subject: s.short_name,
       full_name: s.full_name,
       percentage: pct,
       hasMarks,
-      color: getSubjectColor(s.code).accent,
+      color: getSubjectColor(s.code, s.color_hex).accent,
+      code: s.code,
+      grandTotal: grandTotalRounded,
+      totalMax: grade.totalMax,
     };
     overviewData.push(row);
-    stackedData.push({
+
+    const stackedRow: StackedRow = {
       subject: s.short_name,
-      cia1: m.cia1 ?? 0,
-      cia2: m.cia2 ?? 0,
-      cp: m.class_participation ?? 0,
-      cia3: m.cia3 ?? 0,
-      end: grade.endSemScaled,
-    });
+      cia1: 0,
+      cia2: 0,
+      cp: 0,
+      cia3: 0,
+      end: 0,
+    };
+    for (const sk of stackComponents) {
+      stackedRow[sk.key] = 0;
+    }
+    for (const comp of splitUp) {
+      const scaled = getComponentScaledValue(m, comp) ?? 0;
+      const value = isNormalized
+        ? grade.totalMax > 0
+          ? Number(((scaled / grade.totalMax) * 100).toFixed(2))
+          : 0
+        : Number(scaled.toFixed(2));
+      stackedRow[toStackKey(comp.key)] = value;
+    }
+    stackedData.push(stackedRow);
+
     if (hasMarks) {
       count++;
-      sum += pct;
+      pctSum += pct;
+      rawSum += grandTotalRounded;
       if (!best || pct > best.percentage) best = row;
       if (!worst || pct < worst.percentage) worst = row;
     }
   }
 
-  const avg = count > 0 ? sum / count : 0;
+  const avgPct = count > 0 ? pctSum / count : 0;
+  const useRawStats = !isNormalized && uniformTotalMax != null && uniformTotalMax > 0;
+  const statsMax = useRawStats ? uniformTotalMax! : MAX.grand_total;
+  const statsAvg = useRawStats && count > 0 ? rawSum / count : avgPct;
+  const statsPct = useRawStats ? (statsAvg / statsMax) * 100 : avgPct;
 
   return {
     overviewData,
     stackedData,
     hasOverviewMarks: count > 0,
+    stackComponents,
+    isNormalized,
+    uniformTotalMax,
     overviewStats:
       count > 0 && best && worst
         ? {
-            avg,
-            max: MAX.grand_total,
-            pct: avg,
+            avg: statsAvg,
+            max: statsMax,
+            pct: statsPct,
+            isNormalized,
             best: {
               subject: best.subject,
               fullName: best.full_name,
-              score: best.percentage,
+              score: useRawStats ? (best.grandTotal ?? best.percentage) : best.percentage,
               pct: best.percentage,
             },
             worst: {
               subject: worst.subject,
               fullName: worst.full_name,
-              score: worst.percentage,
+              score: useRawStats ? (worst.grandTotal ?? worst.percentage) : worst.percentage,
               pct: worst.percentage,
             },
             evaluatedCount: count,
@@ -187,7 +404,7 @@ export function computeOverviewAnalytics(
 export function computeComponentAnalytics(
   subjects: Subject[],
   marks: Record<string, Partial<Marks>>,
-  activeComps: CompDef[]
+  activeComps: (CompDef | DynamicCompDef)[]
 ): ComponentAnalytics {
   if (activeComps.length === 0) {
     return {
@@ -197,108 +414,210 @@ export function computeComponentAnalytics(
       multiStats: null,
       selectedMax: 0,
       hasComponentMarks: false,
+      isNormalized: false,
     };
   }
 
   const selectedMax = activeComps.reduce((sum, c) => sum + c.max, 0);
   const sums = new Array<number>(activeComps.length).fill(0);
+  const pctSums = new Array<number>(activeComps.length).fill(0);
   const counts = new Array<number>(activeComps.length).fill(0);
+  const applicableCounts = new Array<number>(activeComps.length).fill(0);
+  const distinctWeights = activeComps.map(() => new Set<number>());
+  const evaluatedSubjectMaxes = new Set<number>();
   const rows: MultiSubjectRow[] = [];
 
   let totalSum = 0;
+  let totalPctSum = 0;
   let totalCount = 0;
   let partialCount = 0;
   let bestRow: MultiSubjectRow | null = null;
-  let bestVal = -Infinity;
+  let bestMetric = -Infinity;
   let worstRow: MultiSubjectRow | null = null;
-  let worstVal = Infinity;
+  let worstMetric = Infinity;
   let anyData = false;
 
   for (const s of subjects) {
     const m = marks[s.code] ?? {};
+    const splitUp = getEffectiveSplitUp(s);
+    const compMap = new Map<string, SubjectComponent>();
+    for (const comp of splitUp) {
+      compMap.set(comp.key, comp);
+    }
+
+    const compValues: Record<string, number | null> = {};
+    const compMaxes: Record<string, number> = {};
+
     const row: MultiSubjectRow = {
       subject: s.short_name,
       full_name: s.full_name,
       code: s.code,
-      color: getSubjectColor(s.code).accent,
+      color: getSubjectColor(s.code, s.color_hex).accent,
       __total: null,
       __enteredMax: 0,
-      __selectedMax: selectedMax,
+      __selectedMax: 0,
       __pct: null,
       __enteredPct: null,
+      __compValues: compValues,
+      __compMaxes: compMaxes,
+      __normalizedPct: null,
     };
 
     let rowSum = 0;
     let enteredCount = 0;
     let enteredMax = 0;
+    let subjectSelectedMax = 0;
 
     for (let i = 0; i < activeComps.length; i++) {
       const c = activeComps[i];
-      const v = getRaw(m, c.key);
-      row[c.key] = v;
+      const subjectComp = compMap.get(c.key);
+
+      if (!subjectComp) {
+        compValues[c.key] = null;
+        if (
+          c.key === "cia1" ||
+          c.key === "cia2" ||
+          c.key === "class_participation" ||
+          c.key === "cia3" ||
+          c.key === "end_sem"
+        ) {
+          row[c.key] = null;
+        }
+        continue;
+      }
+
+      applicableCounts[i]++;
+      distinctWeights[i].add(subjectComp.weight);
+      subjectSelectedMax += subjectComp.weight;
+      compMaxes[c.key] = subjectComp.weight;
+
+      const v = getComponentScaledValue(m, subjectComp);
+      compValues[c.key] = v;
+      if (
+        c.key === "cia1" ||
+        c.key === "cia2" ||
+        c.key === "class_participation" ||
+        c.key === "cia3" ||
+        c.key === "end_sem"
+      ) {
+        row[c.key] = v;
+      }
+
       if (v != null) {
         anyData = true;
         rowSum += v;
         enteredCount++;
-        enteredMax += c.max;
+        enteredMax += subjectComp.weight;
         sums[i] += v;
         counts[i]++;
+        if (subjectComp.weight > 0) {
+          pctSums[i] += (v / subjectComp.weight) * 100;
+        }
       }
     }
 
     const total = enteredCount > 0 ? Number(rowSum.toFixed(2)) : null;
     row.__total = total;
     row.__enteredMax = enteredMax;
-    row.__pct = total != null && selectedMax > 0 ? (total / selectedMax) * 100 : null;
+    row.__selectedMax = subjectSelectedMax;
+    row.__pct = total != null && subjectSelectedMax > 0 ? (total / subjectSelectedMax) * 100 : null;
     row.__enteredPct = total != null && enteredMax > 0 ? (total / enteredMax) * 100 : null;
+    row.__normalizedPct = row.__pct;
     rows.push(row);
 
     if (total != null) {
+      evaluatedSubjectMaxes.add(subjectSelectedMax);
       totalSum += total;
+      if (row.__pct != null) totalPctSum += row.__pct;
       totalCount++;
-      if (enteredMax < selectedMax) partialCount++;
-      if (total > bestVal) {
-        bestVal = total;
-        bestRow = row;
-      }
-      if (total < worstVal) {
-        worstVal = total;
-        worstRow = row;
-      }
+      if (enteredMax < subjectSelectedMax) partialCount++;
+    }
+  }
+
+  const isNormalized = evaluatedSubjectMaxes.size > 1;
+  const effectiveUniformMax =
+    evaluatedSubjectMaxes.size === 1 ? [...evaluatedSubjectMaxes][0] : selectedMax;
+
+  for (const row of rows) {
+    if (row.__total == null) continue;
+    const metric = isNormalized ? (row.__pct ?? 0) : row.__total;
+    if (metric > bestMetric) {
+      bestMetric = metric;
+      bestRow = row;
+    }
+    if (metric < worstMetric) {
+      worstMetric = metric;
+      worstRow = row;
     }
   }
 
   const compAvgs: CompAvg[] = activeComps.map((c, i) => {
     const avg = counts[i] > 0 ? sums[i] / counts[i] : null;
+    const hasMixedMax = distinctWeights[i].size > 1;
+    const pct =
+      counts[i] > 0
+        ? hasMixedMax
+          ? pctSums[i] / counts[i]
+          : c.max > 0 && avg != null
+            ? (avg / c.max) * 100
+            : null
+        : null;
     return {
       key: c.key,
       avg,
-      pct: avg != null && c.max > 0 ? (avg / c.max) * 100 : null,
-      notEntered: subjects.length - counts[i],
+      pct,
+      notEntered: applicableCounts[i] - counts[i],
+      applicableCount: applicableCounts[i],
+      hasMixedMax,
     };
   });
 
   const combinedStats: SummaryStats | null =
     totalCount > 0 && bestRow && worstRow && bestRow.__total != null && worstRow.__total != null
-      ? {
-          avg: totalSum / totalCount,
-          max: selectedMax,
-          pct: selectedMax > 0 ? (totalSum / totalCount / selectedMax) * 100 : 0,
-          best: {
-            subject: bestRow.subject,
-            fullName: bestRow.full_name,
-            score: bestRow.__total,
-            pct: bestRow.__pct ?? 0,
-          },
-          worst: {
-            subject: worstRow.subject,
-            fullName: worstRow.full_name,
-            score: worstRow.__total,
-            pct: worstRow.__pct ?? 0,
-          },
-          evaluatedCount: totalCount,
-          partialCount,
-        }
+      ? isNormalized
+        ? {
+            avg: totalPctSum / totalCount,
+            max: 100,
+            pct: totalPctSum / totalCount,
+            isNormalized: true,
+            best: {
+              subject: bestRow.subject,
+              fullName: bestRow.full_name,
+              score: bestRow.__pct ?? 0,
+              pct: bestRow.__pct ?? 0,
+            },
+            worst: {
+              subject: worstRow.subject,
+              fullName: worstRow.full_name,
+              score: worstRow.__pct ?? 0,
+              pct: worstRow.__pct ?? 0,
+            },
+            evaluatedCount: totalCount,
+            partialCount,
+          }
+        : {
+            avg: totalSum / totalCount,
+            max: effectiveUniformMax,
+            pct:
+              effectiveUniformMax > 0
+                ? (totalSum / totalCount / effectiveUniformMax) * 100
+                : 0,
+            isNormalized: false,
+            best: {
+              subject: bestRow.subject,
+              fullName: bestRow.full_name,
+              score: bestRow.__total,
+              pct: bestRow.__pct ?? 0,
+            },
+            worst: {
+              subject: worstRow.subject,
+              fullName: worstRow.full_name,
+              score: worstRow.__total,
+              pct: worstRow.__pct ?? 0,
+            },
+            evaluatedCount: totalCount,
+            partialCount,
+          }
       : null;
 
   const isSingle = activeComps.length === 1;
@@ -311,7 +630,8 @@ export function computeComponentAnalytics(
     compAvgs,
     singleStats,
     multiStats,
-    selectedMax,
+    selectedMax: effectiveUniformMax,
     hasComponentMarks: anyData,
+    isNormalized,
   };
 }

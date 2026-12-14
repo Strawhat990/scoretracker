@@ -4,6 +4,8 @@ import {
   computeComponentAnalytics,
   computeOverviewAnalytics,
   fmt,
+  getComponentAnalyticsValue,
+  getTrimesterComponents,
 } from "@/lib/analytics";
 import { Marks, Subject } from "@/types";
 
@@ -128,5 +130,138 @@ describe("computeOverviewAnalytics", () => {
     expect(fmt(12)).toBe("12");
     expect(fmt(11.833)).toBe("11.8");
     expect(fmt(12.04)).toBe("12");
+  });
+});
+
+describe("heterogeneous split-up analytics", () => {
+  const HETERO_SUBJECTS: Subject[] = [
+    {
+      code: "MBA101",
+      short_name: "STD",
+      full_name: "Standard 100",
+      sort_order: 1,
+      trimester: 1,
+      color_hex: "#60A5FA",
+      split_up: [
+        { key: "cia1", label: "CIA 1", shortLabel: "CIA1", group: "internal", maxRaw: 15, weight: 15 },
+        { key: "cia2", label: "CIA 2", shortLabel: "CIA2", group: "internal", maxRaw: 25, weight: 25 },
+        { key: "end_sem", label: "End Sem", shortLabel: "END", group: "end", maxRaw: 60, weight: 60 },
+      ],
+    },
+    {
+      code: "MBA102",
+      short_name: "LAB",
+      full_name: "Lab Course 50",
+      sort_order: 2,
+      trimester: 1,
+      color_hex: "#34D399",
+      split_up: [
+        { key: "cia1", label: "CIA 1", shortLabel: "CIA1", group: "internal", maxRaw: 20, weight: 20 },
+        { key: "lab", label: "Lab", shortLabel: "LAB", group: "internal", maxRaw: 20, weight: 10 },
+        { key: "end_sem", label: "End Sem", shortLabel: "END", group: "end", maxRaw: 40, weight: 20 },
+      ],
+    },
+  ];
+
+  const HETERO_MARKS: Record<string, Partial<Marks>> = {
+    MBA101: { cia1: 12, cia2: 20, end_sem: 48 }, // 80 / 100 = 80%
+    MBA102: { cia1: 18, end_sem: 36, custom_marks: { lab: 18 } }, // 18 + 9 + 18 = 45 / 50 = 90%
+  };
+
+  it("derives deduplicated trimester components ordered internals-then-end with hasMixedMax", () => {
+    expect(getTrimesterComponents([])).toHaveLength(5);
+
+    const comps = getTrimesterComponents(HETERO_SUBJECTS);
+    expect(comps.map((c) => c.key)).toEqual(["cia1", "cia2", "lab", "end_sem"]);
+
+    const cia1 = comps.find((c) => c.key === "cia1")!;
+    expect(cia1).toMatchObject({ max: 20, group: "internal", hasMixedMax: true, subjectCount: 2 });
+
+    const cia2 = comps.find((c) => c.key === "cia2")!;
+    expect(cia2).toMatchObject({ max: 25, group: "internal", hasMixedMax: false, subjectCount: 1 });
+
+    const lab = comps.find((c) => c.key === "lab")!;
+    expect(lab).toMatchObject({ max: 10, group: "internal", hasMixedMax: false, subjectCount: 1 });
+
+    const endSem = comps.find((c) => c.key === "end_sem")!;
+    expect(endSem).toMatchObject({ max: 60, group: "end", hasMixedMax: true, subjectCount: 2 });
+  });
+
+  it("normalizes overview analytics when subjects have differing totalMax", () => {
+    const res = computeOverviewAnalytics(HETERO_SUBJECTS, HETERO_MARKS);
+
+    expect(res.isNormalized).toBe(true);
+    expect(res.uniformTotalMax).toBeNull();
+    expect(res.stackComponents.map((s) => s.compKey)).toEqual([
+      "cia1",
+      "cia2",
+      "lab",
+      "end_sem",
+    ]);
+
+    expect(res.overviewStats).not.toBeNull();
+    expect(res.overviewStats!.isNormalized).toBe(true);
+    expect(res.overviewStats!.max).toBe(100);
+    expect(res.overviewStats!.avg).toBe(85);
+    expect(res.overviewStats!.best).toMatchObject({ subject: "LAB", score: 90, pct: 90 });
+    expect(res.overviewStats!.worst).toMatchObject({ subject: "STD", score: 80, pct: 80 });
+
+    // Stacked bars normalized to % of subject totalMax
+    expect(res.stackedData[0]).toMatchObject({ subject: "STD", cia1: 12, cia2: 20, lab: 0, end: 48 });
+    expect(res.stackedData[1]).toMatchObject({ subject: "LAB", cia1: 36, cia2: 0, lab: 18, end: 36 });
+  });
+
+  it("populates __compValues, __compMaxes, and normalized stats in computeComponentAnalytics", () => {
+    const comps = getTrimesterComponents(HETERO_SUBJECTS);
+    const res = computeComponentAnalytics(HETERO_SUBJECTS, HETERO_MARKS, comps);
+
+    expect(res.isNormalized).toBe(true);
+    expect(res.multiStats).not.toBeNull();
+    expect(res.multiStats!.isNormalized).toBe(true);
+    expect(res.multiStats!.max).toBe(100);
+    expect(res.multiStats!.best).toMatchObject({ subject: "LAB", pct: 90 });
+    expect(res.multiStats!.worst).toMatchObject({ subject: "STD", pct: 80 });
+
+    const stdRow = res.multiData[0];
+    expect(stdRow.__compValues).toEqual({
+      cia1: 12,
+      cia2: 20,
+      lab: null,
+      end_sem: 48,
+    });
+    expect(stdRow.__compMaxes).toEqual({
+      cia1: 15,
+      cia2: 25,
+      end_sem: 60,
+    });
+    expect(getComponentAnalyticsValue(stdRow, "lab")).toBeNull();
+    expect(getComponentAnalyticsValue(stdRow, "cia1")).toBe(12);
+
+    const labRow = res.multiData[1];
+    expect(labRow.__compValues).toEqual({
+      cia1: 18,
+      cia2: null,
+      lab: 9,
+      end_sem: 18,
+    });
+    expect(labRow.__compMaxes).toEqual({
+      cia1: 20,
+      lab: 10,
+      end_sem: 20,
+    });
+    expect(getComponentAnalyticsValue(labRow, "lab")).toBe(9);
+
+    const cia1Avg = res.compAvgs.find((a) => a.key === "cia1")!;
+    expect(cia1Avg.hasMixedMax).toBe(true);
+    expect(cia1Avg.applicableCount).toBe(2);
+    expect(cia1Avg.notEntered).toBe(0);
+    expect(cia1Avg.avg).toBe(15);
+    // (12/15*100 + 18/20*100) / 2 = (80 + 90) / 2 = 85
+    expect(cia1Avg.pct).toBe(85);
+
+    const labAvg = res.compAvgs.find((a) => a.key === "lab")!;
+    expect(labAvg.applicableCount).toBe(1);
+    expect(labAvg.notEntered).toBe(0);
+    expect(labAvg.avg).toBe(9);
   });
 });

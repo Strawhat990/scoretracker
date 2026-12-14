@@ -10,6 +10,7 @@ import {
   loadDashboard,
   recoverAccount,
 } from "@/lib/device";
+import { RecoverCardSkeleton } from "@/components/PageSkeletons";
 
 type Step = "checking" | "form" | "success";
 type Mode = "pin" | "key";
@@ -106,7 +107,11 @@ export default function RecoverPage() {
 
   if (step === "checking") {
     return (
-      <main className="mx-auto flex min-h-screen max-w-lg flex-col items-center justify-center px-4">
+      <main
+        aria-busy="true"
+        aria-label="Checking device session"
+        className="mx-auto flex min-h-screen max-w-lg flex-col items-center justify-center px-4 pb-28"
+      >
         <div className="mb-8 text-center">
           <p className="font-mono text-xs uppercase tracking-widest text-white/40 mb-2">
             MBA · Grade Tracker
@@ -118,18 +123,13 @@ export default function RecoverPage() {
             Verify ownership with your Registration No. + Recovery PIN or your Backup Recovery Key.
           </p>
         </div>
-        <div className="w-full rounded-2xl border border-white/10 bg-white/[0.04] p-6 backdrop-blur-xl shadow-2xl">
-          <div className="flex flex-col items-center gap-3 py-8">
-            <div className="h-6 w-6 rounded-full border-2 border-white/20 border-t-sky-400 animate-spin" />
-            <p className="font-mono text-xs text-white/40">Checking device…</p>
-          </div>
-        </div>
+        <RecoverCardSkeleton />
       </main>
     );
   }
 
   return (
-    <main className="mx-auto flex min-h-screen max-w-lg flex-col items-center justify-center px-4">
+    <main className="mx-auto flex min-h-screen max-w-lg flex-col items-center justify-center px-4 pb-28">
       <div className="mb-8 text-center">
         <p className="font-mono text-xs uppercase tracking-widest text-white/40 mb-2">
           MBA · Grade Tracker
