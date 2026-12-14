@@ -9,7 +9,7 @@ function SegmentSkeleton({
 }) {
   return (
     <div
-      className={`inline-flex h-[42px] items-center gap-1 rounded-full border border-white/10 bg-[#27272a]/85 p-1 ${widthClass}`}
+      className={`inline-flex h-[42px] items-center gap-1 rounded-full border border-white/10 bg-[#1E1E22]/90 p-1 ${widthClass}`}
     >
       <div className="skeleton h-[34px] flex-1 rounded-full" />
       {Array.from({ length: Math.max(1, slots - 1) }).map((_, i) => (
@@ -46,7 +46,7 @@ export function DashboardSkeleton({
               Philip Samuel Rajan A Y
             </span>
           </span>
-          <span className="rounded-full bg-white/10 px-2 py-0.5 font-mono text-[10px] font-semibold text-sky-300">
+          <span className="rounded-full border border-[#C81E32]/40 bg-[#C81E32]/20 px-2 py-0.5 font-mono text-[10px] font-semibold text-white">
             1MBA J
           </span>
         </div>
@@ -59,10 +59,7 @@ export function DashboardSkeleton({
               MBA · Trimester 1
             </p>
             <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-              <h1
-                className="whitespace-nowrap font-serif text-[26px] font-bold leading-none text-white sm:text-3xl"
-                style={{ textShadow: "0 0 30px rgba(147,197,253,0.25)" }}
-              >
+              <h1 className="whitespace-nowrap font-serif text-[26px] font-bold leading-none text-white sm:text-3xl">
                 Grade Tracker
               </h1>
               <div className="skeleton h-7 w-28 rounded-full" />
@@ -131,7 +128,7 @@ export function DashboardSkeleton({
         <aside className="hidden lg:block">
           <div className="space-y-4">
             {/* BorderGlow Overall Card */}
-            <div className="glass-card--static rounded-[20px] border-sky-400/20 p-5">
+            <div className="glass-card--static rounded-[20px] border-[#C81E32]/25 p-5">
               <div className="skeleton mb-2 h-2.5 w-28 rounded" />
               <div className="skeleton mb-3 h-4 w-32 rounded" />
               <div className="mb-3 flex items-end gap-2">
@@ -224,10 +221,7 @@ export function SubjectsSkeleton() {
         </p>
         <div className="flex flex-wrap items-end justify-between gap-3">
           <div>
-            <h1
-              className="font-serif text-[26px] font-bold leading-none text-white sm:text-3xl"
-              style={{ textShadow: "0 0 30px rgba(147,197,253,0.25)" }}
-            >
+            <h1 className="font-serif text-2xl font-bold leading-none text-white sm:text-3xl">
               Subjects &amp; Split-ups
             </h1>
             <div className="skeleton mt-2.5 h-4 w-72 max-w-full rounded" />
@@ -268,10 +262,7 @@ export function SupportSkeleton() {
         <p className="mb-1.5 font-mono text-xs uppercase tracking-widest text-white/40">
           MBA · Help &amp; Queries
         </p>
-        <h1
-          className="font-serif text-[26px] font-bold leading-none text-white sm:text-3xl"
-          style={{ textShadow: "0 0 30px rgba(147,197,253,0.25)" }}
-        >
+        <h1 className="font-serif text-[26px] font-bold leading-none text-white sm:text-3xl">
           Support
         </h1>
         <div className="skeleton mt-2.5 h-4 w-80 max-w-full rounded" />

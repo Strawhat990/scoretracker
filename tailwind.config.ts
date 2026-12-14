@@ -5,7 +5,14 @@ const config: Config = {
   theme: {
     extend: {
       colors: {
-        base: "#0A0E1A",
+        base: "#161618",
+        charcoal: "#161618",
+        surface: "#1E1E22",
+        crimson: {
+          DEFAULT: "#C81E32",
+          hover: "#B91C1C",
+          soft: "#E03E52",
+        },
       },
       fontFamily: {
         serif: ["var(--font-serif)", "Georgia", "serif"],

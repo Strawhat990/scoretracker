@@ -58,7 +58,10 @@ export default function BottomPillNav() {
         itemStyle="pill"
         hoverEffect="fill"
         indicator="dot"
-        barColor="rgba(13, 18, 34, 0.72)"
+        barColor="rgba(22, 22, 24, 0.90)"
+        highlightColor="#C81E32"
+        highlightTextColor="#FFFFFF"
+        textColor="#FFFFFF"
         bounce={0.3}
         stretch={0.5}
         collapse="auto"

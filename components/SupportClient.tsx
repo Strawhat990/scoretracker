@@ -11,6 +11,7 @@ import {
   submitSupportQuery,
 } from "@/lib/device";
 import { useUiSound } from "@/lib/sounds/useUiSound";
+import { DEV_PREVIEW_DASHBOARD, IS_DEV_UI_PREVIEW } from "@/lib/previewData";
 import BorderGlow from "@/components/reactbits/BorderGlow";
 import RubberSegment, { type RubberSegmentItem } from "@/components/reactbits/RubberSegment";
 import SpotlightCard from "@/components/reactbits/SpotlightCard";
@@ -107,6 +108,15 @@ export default function SupportClient() {
   const [isOffline, setIsOffline] = useState(false);
 
   const loadConfig = useCallback(async () => {
+    if (IS_DEV_UI_PREVIEW) {
+      setSupportConfig({
+        contactEmail: "support@mbagradetracker.example",
+        emailEnabled: true,
+      });
+      setConfigError(null);
+      setConfigLoaded(true);
+      return;
+    }
     setConfigError(null);
     try {
       const cfg = await fetchSupportConfig();
@@ -132,6 +142,20 @@ export default function SupportClient() {
     const onOffline = () => setIsOffline(true);
     window.addEventListener("online", onOnline);
     window.addEventListener("offline", onOffline);
+
+    if (IS_DEV_UI_PREVIEW) {
+      if (DEV_PREVIEW_DASHBOARD.profile.name) {
+        setSenderName(DEV_PREVIEW_DASHBOARD.profile.name);
+      }
+      if (DEV_PREVIEW_DASHBOARD.profile.reg_no) {
+        setRegNo(DEV_PREVIEW_DASHBOARD.profile.reg_no);
+      }
+      void loadConfig();
+      return () => {
+        window.removeEventListener("online", onOnline);
+        window.removeEventListener("offline", onOffline);
+      };
+    }
 
     const cached = readDashboardCache();
     if (cached?.data.profile) {
@@ -169,6 +193,17 @@ export default function SupportClient() {
       setSubmitError(
         "No internet connection. Reconnect to send this form, or use the direct email details below."
       );
+      return;
+    }
+
+    if (IS_DEV_UI_PREVIEW) {
+      playTap();
+      setSubmitStatus("done");
+      setSubmittedTicket({ id: "preview-ticket", emailSent: true });
+      setSubject("");
+      setMessage("");
+      setTouched({});
+      setSubmittedAttempt(false);
       return;
     }
 
@@ -282,10 +317,7 @@ export default function SupportClient() {
         <p className="mb-1.5 font-mono text-xs uppercase tracking-widest text-white/40">
           MBA · Help &amp; Queries
         </p>
-        <h1
-          className="font-serif text-[26px] font-bold leading-none text-white sm:text-3xl"
-          style={{ textShadow: "0 0 30px rgba(147,197,253,0.25)" }}
-        >
+        <h1 className="font-serif text-[26px] font-bold leading-none text-white sm:text-3xl">
           Support
         </h1>
         <p className="mt-2.5 text-sm text-white/55">
@@ -310,8 +342,9 @@ export default function SupportClient() {
       {/* Main Support Query Form inside BorderGlow */}
       <BorderGlow
         borderRadius={22}
-        backgroundColor="rgba(13, 21, 38, 0.78)"
-        colors={["#60A5FA", "#C084FC", "#2DD4BF"]}
+        backgroundColor="rgba(24, 24, 27, 0.85)"
+        colors={["#C81E32", "#991B1B", "#E03E52"]}
+        glowColor="353 74 45"
         glowIntensity={0.65}
         glowRadius={32}
         className="mb-6"
@@ -392,10 +425,10 @@ export default function SupportClient() {
                   setCategory(val as SupportCategory);
                   playTick();
                 }}
-                trackColor="#27272a"
-                thumbColor="#fafafa"
-                textColor="#fafafa"
-                activeTextColor="#18181b"
+                trackColor="#1E1E22"
+                thumbColor="#C81E32"
+                textColor="#ffffff"
+                activeTextColor="#ffffff"
                 size="md"
                 radius={999}
                 inset={4}
@@ -412,13 +445,13 @@ export default function SupportClient() {
             </div>
 
             {category === "sync_recovery" && (
-              <div className="mt-3 flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-sky-400/25 bg-sky-500/10 px-3.5 py-2.5">
-                <p className="text-xs text-sky-100">
+              <div className="mt-3 flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-[#C81E32]/35 bg-[#C81E32]/12 px-3.5 py-2.5">
+                <p className="text-xs text-white">
                   Have your Registration No. + Recovery PIN or Backup Recovery Key?
                 </p>
                 <Link
                   href="/recover?force=true"
-                  className="btn-press inline-flex h-8 shrink-0 items-center justify-center rounded-lg border border-sky-400/35 bg-sky-500/20 px-3 font-mono text-[11px] font-semibold text-sky-200 transition-colors hover:bg-sky-500/30"
+                  className="btn-press inline-flex h-8 shrink-0 items-center justify-center rounded-lg border border-[#C81E32]/50 bg-[#C81E32] px-3 font-mono text-[11px] font-semibold text-white transition-colors hover:bg-[#B91C1C]"
                 >
                   Restore existing account (PIN / Recovery Key) →
                 </Link>
@@ -573,9 +606,11 @@ export default function SupportClient() {
             <StarBorder
               type="submit"
               disabled={submitStatus === "running"}
-              color="#60A5FA"
-              trailColor="#C084FC"
-              backgroundColor="rgba(16, 28, 52, 0.92)"
+              color="#C81E32"
+              trailColor="#E03E52"
+              backgroundColor="#161618"
+              borderColor="rgba(200, 30, 50, 0.45)"
+              textColor="#FFFFFF"
               radius={12}
               thickness={1.5}
               className="btn-press w-full px-6 py-3 text-sm font-semibold sm:w-auto"
@@ -584,7 +619,7 @@ export default function SupportClient() {
                 status={submitStatus}
                 strike={false}
                 size={16}
-                color="#93C5FD"
+                color="#E03E52"
                 doneColor="#4ADE80"
                 errorColor="#F87171"
               />
@@ -596,14 +631,14 @@ export default function SupportClient() {
 
       {/* Direct Email Fallback Card inside SpotlightCard */}
       <SpotlightCard
-        spotlightColor="#38BDF8"
+        spotlightColor="#C81E32"
         intensity={0.22}
         className="glass-card p-5 sm:p-6"
-        style={{ ["--accent" as string]: "#38BDF8", ["--glow" as string]: "rgba(56,189,248,0.35)" } as CSSProperties}
+        style={{ ["--accent" as string]: "#C81E32", ["--glow" as string]: "rgba(200,30,50,0.35)" } as CSSProperties}
       >
         <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
           <div className="min-w-0">
-            <p className="font-mono text-[10px] uppercase tracking-widest text-sky-300/80">
+            <p className="font-mono text-[10px] uppercase tracking-widest text-[#FCA5A5]">
               Direct Contact Fallback
             </p>
             <h2 className="mt-1 font-serif text-base font-bold text-white">
@@ -621,7 +656,7 @@ export default function SupportClient() {
                   <code className="font-mono text-white/75">mailto:</code> links, use Copy Email.
                 </p>
                 <div className="mt-2.5 inline-flex max-w-full items-center gap-2 rounded-xl border border-white/10 bg-white/[0.04] px-3 py-1.5">
-                  <span className="select-all truncate font-mono text-xs text-sky-200">
+                  <span className="select-all truncate font-mono text-xs text-white">
                     {contactEmail}
                   </span>
                 </div>
@@ -654,7 +689,7 @@ export default function SupportClient() {
               <button
                 type="button"
                 onClick={handleCopyEmail}
-                className="btn-press inline-flex h-9 items-center justify-center gap-1.5 rounded-xl border border-sky-400/30 bg-sky-500/15 px-3.5 font-mono text-xs font-semibold text-sky-200 transition-colors hover:bg-sky-500/25"
+                className="btn-press inline-flex h-9 items-center justify-center gap-1.5 rounded-xl border border-[#C81E32]/50 bg-[#C81E32] px-3.5 font-mono text-xs font-semibold text-white transition-colors hover:bg-[#B91C1C]"
               >
                 {copiedEmail === "copied"
                   ? "Copied!"
@@ -681,7 +716,7 @@ export default function SupportClient() {
           </span>
           <Link
             href="/recover?force=true"
-            className="font-mono text-[11px] font-medium text-sky-300 underline decoration-sky-400/40 underline-offset-4 transition-colors hover:text-sky-200"
+            className="font-mono text-[11px] font-medium text-white underline decoration-[#C81E32] underline-offset-4 transition-colors hover:text-[#FCA5A5]"
           >
             Restore existing account (PIN / Recovery Key) →
           </Link>

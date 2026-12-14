@@ -37,9 +37,9 @@ type Settings = {
 
 const THEMES: Record<'dark' | 'light', Palette> = {
   dark: {
-    surface: '#111111',
-    border: 'rgba(255, 255, 255, 0.08)',
-    shadow: '0 24px 48px -24px rgba(0, 0, 0, 0.6)',
+    surface: '#1A1A1E',
+    border: 'rgba(200, 30, 50, 0.24)',
+    shadow: '0 24px 48px -24px rgba(0, 0, 0, 0.65)',
     light: '#ffffff',
     fill: 1,
     edge: 1

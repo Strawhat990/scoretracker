@@ -39,7 +39,7 @@ export function getDefaultSplitUp(subjectCode: string): SubjectComponent[] {
       group: "internal",
       maxRaw: MAX.cia1,
       weight: MAX.cia1,
-      color: "#A78BFA",
+      color: "#C81E32",
     },
     {
       key: "cia2",
@@ -48,7 +48,7 @@ export function getDefaultSplitUp(subjectCode: string): SubjectComponent[] {
       group: "internal",
       maxRaw: MAX.cia2,
       weight: MAX.cia2,
-      color: "#34D399",
+      color: "#D4A373",
     },
     {
       key: "class_participation",
@@ -57,7 +57,7 @@ export function getDefaultSplitUp(subjectCode: string): SubjectComponent[] {
       group: "internal",
       maxRaw: MAX.class_participation,
       weight: MAX.class_participation,
-      color: "#FBBF24",
+      color: "#D49A3A",
       ...(isMcq
         ? {
             subItems: {
@@ -77,7 +77,7 @@ export function getDefaultSplitUp(subjectCode: string): SubjectComponent[] {
       group: "internal",
       maxRaw: MAX.cia3,
       weight: MAX.cia3,
-      color: "#F87171",
+      color: "#E05A6D",
     },
     {
       key: "end_sem",
@@ -86,7 +86,7 @@ export function getDefaultSplitUp(subjectCode: string): SubjectComponent[] {
       group: "end",
       maxRaw: MAX.end_sem_raw,
       weight: MAX.end_sem_scaled,
-      color: "#FB923C",
+      color: "#94A3B8",
     },
   ];
 }

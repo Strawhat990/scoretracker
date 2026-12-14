@@ -16,7 +16,7 @@
   body {
     @apply text-white antialiased;
     overflow-x: clip;
-    background-color: #0a0e1a;
+    background-color: #161618;
     min-height: 100vh;
     position: relative;
   }
@@ -26,9 +26,9 @@
     inset: 0;
     z-index: -1;
     pointer-events: none;
-    background-image: radial-gradient(900px 500px at 8% -8%, rgba(96, 165, 250, 0.14), transparent 60%),
-      radial-gradient(800px 450px at 95% 8%, rgba(192, 132, 252, 0.12), transparent 60%),
-      radial-gradient(700px 500px at 50% 105%, rgba(45, 212, 191, 0.10), transparent 60%);
+    background-image: radial-gradient(900px 500px at 8% -8%, rgba(200, 30, 50, 0.14), transparent 60%),
+      radial-gradient(800px 450px at 95% 8%, rgba(127, 29, 29, 0.12), transparent 60%),
+      radial-gradient(700px 500px at 50% 105%, rgba(200, 30, 50, 0.08), transparent 60%);
   }
   input[type="number"]::-webkit-outer-spin-button,
   input[type="number"]::-webkit-inner-spin-button {
@@ -68,47 +68,47 @@
   /* Base frosted-glass surface. Per-card accent/glow come in via the
      --accent / --glow CSS custom properties set inline per subject. */
   .glass-card {
-    --spotlight-card-surface: rgba(255, 255, 255, 0.045);
-    --spotlight-card-border: rgba(255, 255, 255, 0.09);
-    background: rgba(255, 255, 255, 0.045);
+    --spotlight-card-surface: rgba(28, 28, 32, 0.78);
+    --spotlight-card-border: rgba(200, 30, 50, 0.24);
+    background: rgba(28, 28, 32, 0.78);
     backdrop-filter: blur(20px);
     -webkit-backdrop-filter: blur(20px);
-    border: 1px solid rgba(255, 255, 255, 0.09);
+    border: 1px solid rgba(200, 30, 50, 0.24);
     border-radius: 20px;
-    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06), 0 8px 30px rgba(0, 0, 0, 0.35);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05), 0 8px 30px rgba(0, 0, 0, 0.45);
     /* Improved easing: strong ease-out instead of built-in ease */
     transition: border-color 0.25s var(--ease-out), box-shadow 0.25s var(--ease-out), transform 0.25s var(--ease-out);
   }
   @media (hover: hover) and (pointer: fine) {
     .glass-card:not(.is-open):hover {
-      border-color: color-mix(in srgb, var(--accent, #93c5fd) 45%, transparent);
-      box-shadow: 0 0 22px 1px var(--glow, rgba(147, 197, 253, 0.35)),
-        inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 8px 30px rgba(0, 0, 0, 0.4);
+      border-color: color-mix(in srgb, var(--accent, #C81E32) 60%, transparent);
+      box-shadow: 0 0 22px 1px var(--glow, rgba(200, 30, 50, 0.35)),
+        inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 8px 30px rgba(0, 0, 0, 0.45);
       transform: translateY(-2px);
     }
   }
   .glass-card.is-open {
-    border-color: color-mix(in srgb, var(--accent, #93c5fd) 55%, transparent);
-    box-shadow: 0 0 32px 3px var(--glow, rgba(147, 197, 253, 0.4)),
-      inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 8px 36px rgba(0, 0, 0, 0.45);
+    border-color: color-mix(in srgb, var(--accent, #C81E32) 72%, transparent);
+    box-shadow: 0 0 32px 3px var(--glow, rgba(200, 30, 50, 0.4)),
+      inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 8px 36px rgba(0, 0, 0, 0.5);
   }
 
   /* Sidebar glass cards — no scale hover (too frequent) */
   .glass-card--static {
-    --spotlight-card-surface: rgba(255, 255, 255, 0.045);
-    --spotlight-card-border: rgba(255, 255, 255, 0.09);
-    background: rgba(255, 255, 255, 0.045);
+    --spotlight-card-surface: rgba(28, 28, 32, 0.78);
+    --spotlight-card-border: rgba(200, 30, 50, 0.24);
+    background: rgba(28, 28, 32, 0.78);
     backdrop-filter: blur(20px);
     -webkit-backdrop-filter: blur(20px);
-    border: 1px solid rgba(255, 255, 255, 0.09);
+    border: 1px solid rgba(200, 30, 50, 0.24);
     border-radius: 20px;
-    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06), 0 8px 30px rgba(0, 0, 0, 0.35);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05), 0 8px 30px rgba(0, 0, 0, 0.45);
     transition: border-color 0.2s var(--ease-out), box-shadow 0.2s var(--ease-out);
   }
   @media (hover: hover) and (pointer: fine) {
     .glass-card--static:hover {
-      border-color: rgba(255, 255, 255, 0.15);
-      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 8px 30px rgba(0, 0, 0, 0.4);
+      border-color: rgba(200, 30, 50, 0.42);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 8px 30px rgba(0, 0, 0, 0.5);
     }
   }
 
@@ -127,7 +127,7 @@
   button:focus-visible,
   a:focus-visible,
   select:focus-visible {
-    outline: 2px solid rgba(147, 197, 253, 0.75);
+    outline: 2px solid rgba(224, 62, 82, 0.85);
     outline-offset: 2px;
   }
 
@@ -147,28 +147,28 @@
   }
 
   .glass-panel {
-    --spotlight-card-surface: rgba(255, 255, 255, 0.05);
-    --spotlight-card-border: rgba(255, 255, 255, 0.1);
-    background: rgba(255, 255, 255, 0.05);
+    --spotlight-card-surface: rgba(28, 28, 32, 0.82);
+    --spotlight-card-border: rgba(200, 30, 50, 0.26);
+    background: rgba(28, 28, 32, 0.82);
     backdrop-filter: blur(24px);
     -webkit-backdrop-filter: blur(24px);
-    border: 1px solid rgba(255, 255, 255, 0.1);
+    border: 1px solid rgba(200, 30, 50, 0.26);
   }
 
   .glass-input {
     @apply w-full rounded-[10px] px-2 py-2 text-center font-mono text-[15px] font-medium text-white;
-    background: rgba(255, 255, 255, 0.05);
-    border: 1px solid rgba(255, 255, 255, 0.12);
+    background: rgba(22, 22, 24, 0.85);
+    border: 1px solid rgba(255, 255, 255, 0.14);
     transition: border-color 0.2s var(--ease-out), box-shadow 0.2s var(--ease-out), background 0.2s var(--ease-out);
   }
   .glass-input::placeholder {
-    color: rgba(255, 255, 255, 0.3);
+    color: rgba(255, 255, 255, 0.35);
   }
   .glass-input:focus {
     outline: none;
-    background: rgba(255, 255, 255, 0.08);
-    border-color: var(--accent, #93c5fd);
-    box-shadow: 0 0 0 3px var(--glow, rgba(147, 197, 253, 0.25));
+    background: rgba(28, 28, 32, 0.95);
+    border-color: var(--accent, #C81E32);
+    box-shadow: 0 0 0 3px var(--glow, rgba(200, 30, 50, 0.28));
   }
 
   /* Accordion grid trick — animates rows without animating height directly */
@@ -198,7 +198,7 @@
   }
 
   .ledger-rule {
-    background: linear-gradient(to right, transparent, rgba(255, 255, 255, 0.14), transparent);
+    background: linear-gradient(to right, transparent, rgba(200, 30, 50, 0.35), transparent);
     height: 1px;
   }
 

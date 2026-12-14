@@ -37,38 +37,38 @@ export interface AnalyticsStackKey {
 }
 
 const COMP_COLOR_PALETTE = [
-  "#A78BFA",
-  "#34D399",
-  "#FBBF24",
-  "#F87171",
-  "#FB923C",
-  "#38BDF8",
-  "#F472B6",
-  "#A3E635",
+  "#C81E32",
+  "#D4A373",
+  "#D49A3A",
+  "#E05A6D",
+  "#94A3B8",
+  "#6B9E8A",
+  "#C96A4B",
+  "#B8869B",
 ] as const;
 
 export const COMPS: CompDef[] = [
-  { key: "cia1", label: "CIA 1", shortLabel: "CIA1", max: MAX.cia1, color: "#A78BFA" },
-  { key: "cia2", label: "CIA 2", shortLabel: "CIA2", max: MAX.cia2, color: "#34D399" },
-  { key: "class_participation", label: "Class Part", shortLabel: "CP", max: MAX.class_participation, color: "#FBBF24" },
-  { key: "cia3", label: "CIA 3", shortLabel: "CIA3", max: MAX.cia3, color: "#F87171" },
-  { key: "end_sem", label: "End Sem", shortLabel: "END", max: MAX.end_sem_scaled, color: "#FB923C" },
+  { key: "cia1", label: "CIA 1", shortLabel: "CIA1", max: MAX.cia1, color: "#C81E32" },
+  { key: "cia2", label: "CIA 2", shortLabel: "CIA2", max: MAX.cia2, color: "#D4A373" },
+  { key: "class_participation", label: "Class Part", shortLabel: "CP", max: MAX.class_participation, color: "#D49A3A" },
+  { key: "cia3", label: "CIA 3", shortLabel: "CIA3", max: MAX.cia3, color: "#E05A6D" },
+  { key: "end_sem", label: "End Sem", shortLabel: "END", max: MAX.end_sem_scaled, color: "#94A3B8" },
 ];
 
 export const STACK_KEYS = [
-  { key: "cia1", label: "CIA1", color: "#A78BFA" },
-  { key: "cia2", label: "CIA2", color: "#34D399" },
-  { key: "cp", label: "CP", color: "#FBBF24" },
-  { key: "cia3", label: "CIA3", color: "#F87171" },
-  { key: "end", label: "END", color: "#FB923C" },
+  { key: "cia1", label: "CIA1", color: "#C81E32" },
+  { key: "cia2", label: "CIA2", color: "#D4A373" },
+  { key: "cp", label: "CP", color: "#D49A3A" },
+  { key: "cia3", label: "CIA3", color: "#E05A6D" },
+  { key: "end", label: "END", color: "#94A3B8" },
 ] as const;
 
 const LEGACY_COMP_COLORS: Record<string, string> = {
-  cia1: "#A78BFA",
-  cia2: "#34D399",
-  class_participation: "#FBBF24",
-  cia3: "#F87171",
-  end_sem: "#FB923C",
+  cia1: "#C81E32",
+  cia2: "#D4A373",
+  class_participation: "#D49A3A",
+  cia3: "#E05A6D",
+  end_sem: "#94A3B8",
 };
 
 export function toStackKey(compKey: string): string {

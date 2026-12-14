@@ -21,8 +21,8 @@ interface SyncModalProps {
   onRecoveryKeyGenerated?: () => void;
 }
 
-const ACCENT = "#93C5FD";
-const GLOW = "rgba(147,197,253,0.5)";
+const ACCENT = "#C81E32";
+const GLOW = "rgba(200,30,50,0.45)";
 
 function formatCountdown(seconds: number): string {
   const m = Math.floor(seconds / 60);
@@ -274,7 +274,7 @@ export default function SyncModal({
             {code ? (
               <div
                 className="mb-4 rounded-[10px] border border-dashed px-3 py-4"
-                style={{ borderColor: "rgba(147,197,253,0.5)", background: "rgba(147,197,253,0.08)" }}
+                style={{ borderColor: "rgba(200,30,50,0.55)", background: "rgba(200,30,50,0.12)" }}
               >
                 <span
                   className="block select-all font-mono text-2xl font-semibold tracking-[0.28em] text-white sm:text-3xl sm:tracking-[0.3em]"
@@ -302,7 +302,7 @@ export default function SyncModal({
                 onClick={handleGenerate}
                 disabled={status === "loading" || actionsBlocked}
                 className="btn-press mb-4 inline-flex h-10 w-full items-center justify-center rounded-[10px] text-sm font-medium text-white transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40"
-                style={{ background: ACCENT, color: "#0A0E1A", boxShadow: `0 0 16px ${GLOW}` }}
+                style={{ background: ACCENT, color: "#FFFFFF", boxShadow: `0 0 16px ${GLOW}` }}
               >
                 {status === "loading" ? "Generating…" : "Generate code"}
               </button>
@@ -406,7 +406,7 @@ export default function SyncModal({
                           setFlushingEdits(false);
                         }
                       }}
-                      className="inline-flex h-7 items-center justify-center rounded-lg border border-sky-400/30 bg-sky-500/20 px-2.5 font-mono text-[11px] text-sky-200 hover:bg-sky-500/30 disabled:opacity-50"
+                      className="inline-flex h-7 items-center justify-center rounded-lg border border-[#C81E32]/45 bg-[#C81E32]/20 px-2.5 font-mono text-[11px] text-white hover:bg-[#C81E32]/30 disabled:opacity-50"
                     >
                       {flushingEdits ? "Syncing edits…" : "Sync local edits first"}
                     </button>
@@ -432,7 +432,7 @@ export default function SyncModal({
                 actionsBlocked
               }
               className="btn-press inline-flex h-10 w-full items-center justify-center rounded-[10px] text-sm font-medium transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40"
-              style={{ background: ACCENT, color: "#0A0E1A", boxShadow: `0 0 16px ${GLOW}` }}
+              style={{ background: ACCENT, color: "#FFFFFF", boxShadow: `0 0 16px ${GLOW}` }}
             >
               {status === "loading"
                 ? "Syncing…"
@@ -453,7 +453,7 @@ export default function SyncModal({
           <Link
             href="/recover?force=true"
             onClick={onClose}
-            className="inline-flex items-center justify-center gap-1 font-mono text-xs font-medium text-sky-300 underline decoration-sky-400/40 underline-offset-4 transition-colors hover:text-sky-200"
+            className="inline-flex items-center justify-center gap-1 font-mono text-xs font-medium text-white underline decoration-[#C81E32] underline-offset-4 transition-colors hover:text-[#FCA5A5]"
           >
             Restore existing account (PIN / Recovery Key) →
           </Link>

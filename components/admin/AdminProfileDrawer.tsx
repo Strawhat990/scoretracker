@@ -571,11 +571,11 @@ export default function AdminProfileDrawer({
   return (
     <div className="fixed inset-0 z-50 flex justify-end bg-black/70 backdrop-blur-sm">
       <div className="absolute inset-0" onClick={requestClose} />
-      <aside className="relative z-10 flex h-full w-full max-w-2xl flex-col border-l border-white/10 bg-[#0b1020]/95 shadow-2xl">
+      <aside className="relative z-10 flex h-full w-full max-w-2xl flex-col border-l border-[#C81E32]/25 bg-[#161618]/95 shadow-2xl">
         {/* Header */}
         <div className="flex items-start justify-between gap-4 border-b border-white/10 px-4 py-4 sm:px-6">
           <div className="min-w-0">
-            <p className="font-mono text-[10px] uppercase tracking-widest text-sky-300/70">
+            <p className="font-mono text-[10px] uppercase tracking-widest text-[#FCA5A5]">
               Student Record
             </p>
             <h2 className="truncate font-serif text-xl font-bold text-white">
@@ -673,7 +673,7 @@ export default function AdminProfileDrawer({
                 <button
                   type="submit"
                   disabled={profileSaving}
-                  className="inline-flex h-8 items-center justify-center rounded-lg bg-sky-400 px-3.5 font-mono text-[11px] font-semibold text-[#0a0e1a] hover:opacity-90 disabled:opacity-40"
+                  className="inline-flex h-8 items-center justify-center rounded-lg bg-[#C81E32] px-3.5 font-mono text-[11px] font-semibold text-white hover:bg-[#B91C1C] disabled:opacity-40"
                 >
                   {profileSaving ? "Saving…" : "Save Profile"}
                 </button>
@@ -709,8 +709,8 @@ export default function AdminProfileDrawer({
             </form>
 
             {syncCode && (
-              <div className="mt-3 flex items-center justify-between rounded-xl border border-sky-400/30 bg-sky-500/10 px-4 py-2.5">
-                <span className="text-xs text-sky-200">One-time sync code (10 min):</span>
+              <div className="mt-3 flex items-center justify-between rounded-xl border border-[#C81E32]/40 bg-[#C81E32]/15 px-4 py-2.5">
+                <span className="text-xs text-white">One-time sync code (10 min):</span>
                 <span className="font-mono text-lg font-bold tracking-[0.25em] text-white">
                   {syncCode}
                 </span>
@@ -755,7 +755,7 @@ export default function AdminProfileDrawer({
                     type="button"
                     onClick={() => setTrimesterTab(t)}
                     className={`inline-flex h-7 items-center justify-center rounded-md px-2.5 font-mono text-[11px] font-semibold transition-colors ${
-                      effectiveTrimester === t ? "bg-white/15 text-white" : "text-white/45 hover:text-white/75"
+                      effectiveTrimester === t ? "bg-[#C81E32] text-white" : "text-white/55 hover:text-white"
                     }`}
                   >
                     Trim {t}
@@ -800,7 +800,7 @@ export default function AdminProfileDrawer({
                               {s.code} · {s.short_name}
                             </span>
                             {s.is_custom && (
-                              <span className="rounded-full bg-sky-500/15 px-1.5 py-0.5 font-mono text-[9px] text-sky-300">
+                              <span className="rounded-full border border-[#C81E32]/40 bg-[#C81E32]/20 px-1.5 py-0.5 font-mono text-[9px] text-white">
                                 Custom
                               </span>
                             )}
@@ -831,7 +831,7 @@ export default function AdminProfileDrawer({
                               type="button"
                               disabled={savingSubjects.has(s.code)}
                               onClick={() => handleSaveSubject(s.code)}
-                              className="inline-flex h-7 items-center justify-center rounded-lg border border-sky-400/30 bg-sky-500/15 px-2.5 font-mono text-[11px] font-semibold text-sky-200 hover:bg-sky-500/25 disabled:opacity-40"
+                              className="inline-flex h-7 items-center justify-center rounded-lg border border-[#C81E32]/45 bg-[#C81E32]/20 px-2.5 font-mono text-[11px] font-semibold text-white hover:bg-[#C81E32]/35 disabled:opacity-40"
                             >
                               {savingSubjects.has(s.code) ? "…" : "Save"}
                             </button>

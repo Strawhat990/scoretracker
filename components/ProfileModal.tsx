@@ -22,8 +22,8 @@ interface ProfileDraft {
   regNo?: string;
 }
 
-const ACCENT = "#93C5FD";
-const GLOW = "rgba(147,197,253,0.5)";
+const ACCENT = "#C81E32";
+const GLOW = "rgba(200,30,50,0.45)";
 
 function readProfileDraft(): ProfileDraft | null {
   if (typeof window === "undefined") return null;
@@ -197,7 +197,7 @@ export default function ProfileModal({
         </p>
 
         {draftRestored && (
-          <div className="mb-3 flex items-center justify-between gap-2 rounded-xl border border-sky-400/25 bg-sky-500/10 px-3 py-2 text-[11px] text-sky-200">
+          <div className="mb-3 flex items-center justify-between gap-2 rounded-xl border border-[#C81E32]/40 bg-[#C81E32]/15 px-3 py-2 text-[11px] text-white">
             <span>Restored unsaved draft</span>
             <button
               type="button"
@@ -276,7 +276,7 @@ export default function ProfileModal({
                 !pinValid
               }
               className="btn-press inline-flex h-10 flex-1 items-center justify-center rounded-[10px] text-sm font-medium transition-opacity hover:opacity-90 disabled:opacity-40"
-              style={{ background: ACCENT, color: "#0A0E1A", boxShadow: `0 0 16px ${GLOW}` }}
+              style={{ background: ACCENT, color: "#FFFFFF", boxShadow: `0 0 16px ${GLOW}` }}
             >
               {status === "loading" ? "Saving…" : status === "success" ? "Saved ✓" : "Save"}
             </button>

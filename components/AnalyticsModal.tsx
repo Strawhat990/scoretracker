@@ -51,6 +51,16 @@ interface BarChartRow extends MultiSubjectRow {
   [key: string]: unknown;
 }
 
+function barTextColor(hex: string): string {
+  const h = hex.replace("#", "");
+  if (h.length !== 6) return "#ffffff";
+  const r = parseInt(h.slice(0, 2), 16) / 255;
+  const g = parseInt(h.slice(2, 4), 16) / 255;
+  const b = parseInt(h.slice(4, 6), 16) / 255;
+  const lum = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  return lum > 0.42 ? "#161618" : "#ffffff";
+}
+
 function formatDelta(
   delta: number | null,
   suffix = ""
@@ -82,8 +92,8 @@ const OverviewBarTooltip = ({
   return (
     <div
       style={{
-        background: "rgba(11,17,32,0.96)",
-        border: "1px solid rgba(255,255,255,0.12)",
+        background: "rgba(22,22,24,0.96)",
+        border: "1px solid rgba(200,30,50,0.3)",
         borderRadius: 10,
         padding: "10px 12px",
         fontFamily: "var(--font-mono), monospace",
@@ -122,7 +132,7 @@ const OverviewBarTooltip = ({
             gap: 12,
           }}
         >
-          <span style={{ color: "#93C5FD", fontWeight: 700 }}>Total</span>
+          <span style={{ color: "#E03E52", fontWeight: 700 }}>Total</span>
           <span style={{ color: "#fff", fontWeight: 700 }}>
             {summary.grandTotal != null && summary.totalMax != null
               ? `${fmt(summary.grandTotal)}/${summary.totalMax}`
@@ -162,8 +172,8 @@ const MultiBarTooltip = ({
   return (
     <div
       style={{
-        background: "rgba(11,17,32,0.96)",
-        border: "1px solid rgba(255,255,255,0.12)",
+        background: "rgba(22,22,24,0.96)",
+        border: "1px solid rgba(200,30,50,0.3)",
         borderRadius: 10,
         padding: "10px 12px",
         fontFamily: "var(--font-mono), monospace",
@@ -202,7 +212,7 @@ const MultiBarTooltip = ({
             gap: 12,
           }}
         >
-          <span style={{ color: "#93C5FD", fontWeight: 700 }}>Total</span>
+          <span style={{ color: "#E03E52", fontWeight: 700 }}>Total</span>
           <span style={{ color: "#fff", fontWeight: 700 }}>
             {fmt(total)}/{rowSelectedMax}
             {pct != null ? ` (${fmt(pct)}%)` : isNormalized ? "" : ""}
@@ -276,7 +286,7 @@ export default function AnalyticsModal({ subjects, marks, onClose }: AnalyticsMo
   const isSingle = activeComps.length === 1;
   const isMulti = activeComps.length >= 2;
   const singleComp = isSingle ? activeComps[0] : null;
-  const accentColor = isMulti ? "#93C5FD" : (activeComps[0]?.color ?? "#93C5FD");
+  const accentColor = isMulti ? "#C81E32" : (activeComps[0]?.color ?? "#C81E32");
 
   const {
     overviewData,
@@ -400,7 +410,7 @@ export default function AnalyticsModal({ subjects, marks, onClose }: AnalyticsMo
     : isSingle
       ? singleStats
       : multiStats;
-  const statColor = isOverview ? "#93C5FD" : (singleComp?.color ?? "#93C5FD");
+  const statColor = isOverview ? "#E03E52" : (singleComp?.color ?? "#E03E52");
   const showExtremeBadges =
     statsObj != null && statsObj.best.subject !== statsObj.worst.subject;
 
@@ -425,7 +435,7 @@ export default function AnalyticsModal({ subjects, marks, onClose }: AnalyticsMo
         role="dialog"
         aria-modal="true"
         aria-labelledby="analytics-modal-title"
-        className={`glass-card--static relative flex max-h-[92dvh] w-full ${modalWidthClass} flex-col overflow-hidden rounded-2xl border border-white/[0.08] bg-[#0b1120]/95 shadow-2xl`}
+        className={`glass-card--static relative flex max-h-[92dvh] w-full ${modalWidthClass} flex-col overflow-hidden rounded-2xl border border-[#C81E32]/25 bg-[#161618]/95 shadow-2xl`}
         style={{ "--accent": accentColor, "--glow": `${accentColor}55` } as any}
       >
         {/* Header */}
@@ -472,12 +482,12 @@ export default function AnalyticsModal({ subjects, marks, onClose }: AnalyticsMo
                   }}
                   className={`inline-flex h-8 items-center justify-center rounded-full border px-3 font-mono text-xs font-bold leading-none transition-all ${
                     isOverview
-                      ? "border-transparent text-slate-950"
+                      ? "border-transparent text-white"
                       : "border-white/10 bg-white/[0.03] text-white/70 hover:border-white/20 hover:text-white"
                   }`}
                   style={
                     isOverview
-                      ? { backgroundColor: "#93C5FD", boxShadow: "0 0 10px #93C5FD55" }
+                      ? { backgroundColor: "#C81E32", boxShadow: "0 0 10px rgba(200,30,50,0.45)" }
                       : {}
                   }
                 >
@@ -495,12 +505,12 @@ export default function AnalyticsModal({ subjects, marks, onClose }: AnalyticsMo
                       onClick={() => toggleComp(c.key)}
                       className={`inline-flex h-8 items-center justify-center rounded-full border px-3 font-mono text-xs font-bold leading-none transition-all ${
                         active
-                          ? "border-transparent text-slate-950"
+                          ? "border-transparent"
                           : "border-white/10 bg-white/[0.03] text-white/70 hover:border-white/20 hover:text-white"
                       }`}
                       style={
                         active
-                          ? { backgroundColor: c.color, boxShadow: `0 0 10px ${c.color}55` }
+                          ? { backgroundColor: c.color, color: barTextColor(c.color), boxShadow: `0 0 10px ${c.color}55` }
                           : {}
                       }
                     >
@@ -555,10 +565,10 @@ export default function AnalyticsModal({ subjects, marks, onClose }: AnalyticsMo
                     setView(next);
                   }
                 }}
-                trackColor="#27272a"
-                thumbColor="#fafafa"
-                textColor="#fafafa"
-                activeTextColor="#18181b"
+                trackColor="#1E1E22"
+                thumbColor="#C81E32"
+                textColor="#ffffff"
+                activeTextColor="#ffffff"
                 size="md"
                 radius={999}
                 inset={4}
@@ -726,7 +736,7 @@ export default function AnalyticsModal({ subjects, marks, onClose }: AnalyticsMo
                       </th>
                       {isOverview ? (
                         <>
-                          <th className="px-3 py-2 text-right text-[11px] font-bold uppercase tracking-wider text-sky-300 whitespace-nowrap">
+                          <th className="px-3 py-2 text-right text-[11px] font-bold uppercase tracking-wider text-[#FCA5A5] whitespace-nowrap">
                             {isOverviewNormalized ? (
                               <>
                                 Score<span className="font-semibold text-white/45 normal-case"> /%</span>
@@ -766,7 +776,7 @@ export default function AnalyticsModal({ subjects, marks, onClose }: AnalyticsMo
                             </>
                           ) : (
                             <>
-                              <th className="border-l border-white/[0.07] bg-white/[0.025] px-3 py-2 text-right text-[11px] font-bold uppercase tracking-wider text-sky-300 whitespace-nowrap">
+                              <th className="border-l border-white/[0.07] bg-white/[0.025] px-3 py-2 text-right text-[11px] font-bold uppercase tracking-wider text-[#FCA5A5] whitespace-nowrap">
                                 Total
                                 {!isCompNormalized && (
                                   <span className="font-semibold text-white/45 normal-case">
@@ -836,7 +846,7 @@ export default function AnalyticsModal({ subjects, marks, onClose }: AnalyticsMo
                                 </div>
                               </td>
                               <td className="px-3 py-2 text-right font-bold tabular-nums whitespace-nowrap">
-                                <span style={{ color: "#93C5FD" }}>{fmt(displayScore)}</span>
+                                <span style={{ color: "#FCA5A5" }}>{fmt(displayScore)}</span>
                                 <span className="text-xs font-semibold text-white/45">
                                   {isOverviewNormalized
                                     ? "%"
@@ -856,8 +866,8 @@ export default function AnalyticsModal({ subjects, marks, onClose }: AnalyticsMo
                                     className="h-full rounded-full"
                                     style={{
                                       width: `${pct}%`,
-                                      backgroundColor: "#93C5FD",
-                                      opacity: 0.75,
+                                      backgroundColor: "#C81E32",
+                                      opacity: 0.88,
                                     }}
                                   />
                                 </div>
@@ -998,7 +1008,7 @@ export default function AnalyticsModal({ subjects, marks, onClose }: AnalyticsMo
                                         </span>
                                         <span
                                           className={`text-[11px] font-bold ${
-                                            isPartialRow ? "text-amber-300/90" : "text-sky-300/85"
+                                            isPartialRow ? "text-amber-300/90" : "text-[#FCA5A5]"
                                           }`}
                                           title={
                                             isPartialRow
@@ -1036,7 +1046,7 @@ export default function AnalyticsModal({ subjects, marks, onClose }: AnalyticsMo
                         <>
                           <td
                             className="px-3 py-2 text-right font-bold tabular-nums"
-                            style={{ color: "#93C5FD" }}
+                            style={{ color: "#FCA5A5" }}
                           >
                             {fmt(overviewStats?.avg)}
                             <span className="text-xs font-semibold text-white/50">
@@ -1050,8 +1060,8 @@ export default function AnalyticsModal({ subjects, marks, onClose }: AnalyticsMo
                                   className="h-full rounded-full"
                                   style={{
                                     width: `${Math.min(overviewStats.pct, 100)}%`,
-                                    backgroundColor: "#93C5FD",
-                                    opacity: 0.5,
+                                    backgroundColor: "#C81E32",
+                                    opacity: 0.7,
                                   }}
                                 />
                               </div>
@@ -1109,7 +1119,7 @@ export default function AnalyticsModal({ subjects, marks, onClose }: AnalyticsMo
                                         </span>
                                       </span>
                                     )}
-                                    <span className="text-[11px] font-bold text-sky-300">
+                                    <span className="text-[11px] font-bold text-[#FCA5A5]">
                                       {fmt(multiStats.pct)}%
                                     </span>
                                   </div>
@@ -1186,13 +1196,13 @@ export default function AnalyticsModal({ subjects, marks, onClose }: AnalyticsMo
                           {overviewStats && (
                             <ReferenceLine
                               y={overviewStats.avg}
-                              stroke="#93C5FD"
+                              stroke="#E03E52"
                               strokeDasharray="4 3"
-                              strokeOpacity={0.75}
+                              strokeOpacity={0.85}
                               label={{
                                 value: `AVG ${fmt(overviewStats.avg)}${isOverviewNormalized ? "%" : ""}`,
                                 position: "insideTopRight",
-                                fill: "#93C5FD",
+                                fill: "#FCA5A5",
                                 fontSize: 10,
                                 fontWeight: 700,
                                 fontFamily: "var(--font-mono), monospace",
@@ -1276,13 +1286,13 @@ export default function AnalyticsModal({ subjects, marks, onClose }: AnalyticsMo
                           {isMulti && multiStats && (
                             <ReferenceLine
                               y={multiStats.avg}
-                              stroke="#93C5FD"
+                              stroke="#E03E52"
                               strokeDasharray="4 3"
-                              strokeOpacity={0.8}
+                              strokeOpacity={0.85}
                               label={{
                                 value: `AVG ${fmt(multiStats.avg)}${isCompNormalized ? "%" : ""}`,
                                 position: "insideTopRight",
-                                fill: "#93C5FD",
+                                fill: "#FCA5A5",
                                 fontSize: 10,
                                 fontWeight: 700,
                                 fontFamily: "var(--font-mono), monospace",
@@ -1321,7 +1331,7 @@ export default function AnalyticsModal({ subjects, marks, onClose }: AnalyticsMo
                                 dataKey={`__bar_${singleComp!.key}`}
                                 position="inside"
                                 style={{
-                                  fill: "#0a0e1a",
+                                  fill: barTextColor(singleComp!.color),
                                   fontSize: 11,
                                   fontFamily: "var(--font-mono), monospace",
                                   fontWeight: 700,
@@ -1349,7 +1359,7 @@ export default function AnalyticsModal({ subjects, marks, onClose }: AnalyticsMo
                                     dataKey={`__bar_${c.key}`}
                                     position="inside"
                                     style={{
-                                      fill: "#0a0e1a",
+                                      fill: barTextColor(c.color),
                                       fontSize: 10,
                                       fontFamily: "var(--font-mono), monospace",
                                       fontWeight: 700,
@@ -1434,7 +1444,7 @@ export default function AnalyticsModal({ subjects, marks, onClose }: AnalyticsMo
                       }}
                       className={`rounded-full border px-2.5 py-0.5 font-mono text-[10px] font-bold transition-all ${
                         !deepDiveData
-                          ? "border-transparent bg-[#93C5FD] text-slate-950"
+                          ? "border-transparent bg-[#C81E32] text-white"
                           : "border-white/10 bg-white/[0.03] text-white/65 hover:border-white/25 hover:text-white"
                       }`}
                     >
@@ -1453,13 +1463,14 @@ export default function AnalyticsModal({ subjects, marks, onClose }: AnalyticsMo
                           }}
                           className={`rounded-full border px-2.5 py-0.5 font-mono text-[10px] font-bold transition-all ${
                             active
-                              ? "border-transparent text-slate-950"
+                              ? "border-transparent"
                               : "border-white/10 bg-white/[0.03] text-white/65 hover:border-white/25 hover:text-white"
                           }`}
                           style={
                             active
                               ? {
                                   backgroundColor: sColor.accent,
+                                  color: barTextColor(sColor.accent),
                                   boxShadow: `0 0 8px ${sColor.glow}`,
                                 }
                               : {}
@@ -1504,8 +1515,8 @@ export default function AnalyticsModal({ subjects, marks, onClose }: AnalyticsMo
                           />
                           <Tooltip
                             contentStyle={{
-                              backgroundColor: "rgba(11,17,32,0.96)",
-                              border: "1px solid rgba(255,255,255,0.12)",
+                              backgroundColor: "rgba(22,22,24,0.96)",
+                              border: "1px solid rgba(200,30,50,0.3)",
                               borderRadius: 10,
                               fontFamily: "var(--font-mono), monospace",
                               fontSize: 12,
@@ -1568,21 +1579,21 @@ export default function AnalyticsModal({ subjects, marks, onClose }: AnalyticsMo
                       <Radar
                         name="Total"
                         dataKey="percentage"
-                        stroke="#93C5FD"
+                        stroke="#C81E32"
                         strokeWidth={2.5}
-                        fill="#93C5FD"
-                        fillOpacity={0.2}
+                        fill="#C81E32"
+                        fillOpacity={0.28}
                       />
                       <Tooltip
                         contentStyle={{
-                          backgroundColor: "rgba(11,17,32,0.96)",
-                          border: "1px solid rgba(255,255,255,0.12)",
+                          backgroundColor: "rgba(22,22,24,0.96)",
+                          border: "1px solid rgba(200,30,50,0.3)",
                           borderRadius: 10,
                           fontFamily: "var(--font-mono), monospace",
                           fontSize: 12,
                           fontWeight: 700,
                         }}
-                        itemStyle={{ color: "#93C5FD" }}
+                        itemStyle={{ color: "#E03E52" }}
                         labelStyle={{ color: "#ffffff", marginBottom: 4, fontWeight: 700 }}
                         formatter={(v: any, _name: any, entry: any) => {
                           const p = entry?.payload;

@@ -26,13 +26,13 @@ function ExtraMarkCard({
   onChange,
 }: ExtraMarkCardProps) {
   const pct = value != null ? (value / maxMarks) * 100 : 0;
-  const cardStyle = { "--accent": accent, "--glow": glow } as CSSProperties;
+  const cardStyle = { "--accent": "#C81E32", "--glow": "rgba(200,30,50,0.38)" } as CSSProperties;
 
   return (
     <SpotlightCard
       className="glass-card rounded-card p-0"
       style={cardStyle}
-      spotlightColor={accent}
+      spotlightColor="#C81E32"
       intensity={0.25}
       spotlightSize={240}
       borderGlow={0.5}

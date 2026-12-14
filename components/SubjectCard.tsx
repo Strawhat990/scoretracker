@@ -86,8 +86,8 @@ function SubjectCard({
   const staggerDelay = Math.min(index, 3) * 50;
 
   const cardStyle = {
-    "--accent": color.accent,
-    "--glow": color.glow,
+    "--accent": "#C81E32",
+    "--glow": "rgba(200,30,50,0.38)",
     "--delay": `${staggerDelay}ms`,
   } as CSSProperties;
 
@@ -254,15 +254,15 @@ function SubjectCard({
   };
 
   return (
-    <SpotlightCard
-      className={`glass-card rounded-card card-enter p-0 ${open ? "is-open" : ""}`}
-      style={cardStyle}
-      spotlightColor={color.accent}
-      intensity={0.28}
-      spotlightSize={260}
-      borderGlow={0.55}
-      theme="dark"
-    >
+      <SpotlightCard
+        className={`glass-card rounded-card card-enter p-0 ${open ? "is-open" : ""}`}
+        style={cardStyle}
+        spotlightColor="#C81E32"
+        intensity={0.28}
+        spotlightSize={260}
+        borderGlow={0.55}
+        theme="dark"
+      >
       {/* Header row — always visible, tap to expand */}
       <button
         type="button"

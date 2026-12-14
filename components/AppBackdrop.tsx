@@ -35,8 +35,8 @@ export default function AppBackdrop() {
       {canRender && (
         <BackdropBoundary>
           <Aurora
-            colorStops={['#60A5FA', '#C084FC', '#2DD4BF', '#0A0E1A']}
-            opacity={0.3}
+            colorStops={['#C81E32', '#7F1D1D', '#271216', '#161618']}
+            opacity={0.25}
             dpr={1}
             layers={1}
             amplitude={0.85}

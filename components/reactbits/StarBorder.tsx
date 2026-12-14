@@ -69,9 +69,9 @@ const LIGHT = 'pointer-events-none absolute top-[-48px] left-[-48px] -z-[1] h-[c
 
 const THEMES: Record<StarBorderTheme, Palette> = {
   dark: {
-    surface: '#0c0c0f',
-    text: '#fafafa',
-    track: 'rgba(255, 255, 255, 0.1)',
+    surface: '#1A1A1E',
+    text: '#ffffff',
+    track: 'rgba(200, 30, 50, 0.28)',
     light: '#ffffff'
   },
   light: {
