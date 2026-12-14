@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" role="img" aria-labelledby="title">
+  <title id="title">MBA Grade Tracker — Small Favicon Cut</title>
+  <g id="symbol" fill="#C81E32">
+    <path d="M128 24 A104 104 0 1 1 24 128 H58 A70 70 0 1 0 128 58 Z"/>
+    <path d="M30.27 92.43 A104 104 0 0 1 92.43 30.27 L100.64 52.82 A80 80 0 0 0 52.82 100.64 Z"/>
+    <path d="M80 152 L88 144 L112 168 L104 176 Z"/>
+    <path d="M98 134 L134 98 L166.78 89.22 L158 122 L122 158 Z"/>
+  </g>
+</svg>

@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256"><title>MBA Grade Tracker logo</title><g transform="translate(-4.35 -4.35) scale(1.034)">
+  <title id="title">MBA Grade Tracker — Calibrated Seal</title>
+  <g id="symbol" fill="#C81E32">
+    <path d="M128 24 A104 104 0 1 1 24 128 H54 A74 74 0 1 0 128 54 Z"/>
+    <path d="M27.54 101.08 A104 104 0 0 1 101.08 27.54 L105.74 44.93 A86 86 0 0 0 44.93 105.74 Z"/>
+    <path d="M82 154 L92 144 L112 164 L102 174 Z"/>
+    <path d="M100 136 L138 98 L165.32 90.68 L158 118 L120 156 Z"/>
+  </g>
+</g></svg>

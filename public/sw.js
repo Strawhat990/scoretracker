@@ -1,4 +1,4 @@
-const CACHE_NAME = "mba-tracker-shell-v4";
+const CACHE_NAME = "mba-tracker-shell-v5";
 const SHELL_ROUTES = ["/", "/subjects", "/support"];
 
 self.addEventListener("install", (event) => {
@@ -37,6 +37,8 @@ self.addEventListener("fetch", (event) => {
   if (
     url.pathname.startsWith("/_next/static/") ||
     url.pathname === "/icon.png" ||
+    url.pathname === "/apple-icon.png" ||
+    url.pathname === "/favicon.ico" ||
     url.pathname === "/opengraph-image.png"
   ) {
     event.respondWith(

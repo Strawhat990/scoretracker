@@ -13,10 +13,11 @@ const NAV_ITEMS: PillNavItem[] = [
 
 function BrandEmblem() {
   return (
-    <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
-      <rect x="4" y="13" width="3.5" height="7" rx="1.2" fill="#60A5FA" />
-      <rect x="10.25" y="9" width="3.5" height="11" rx="1.2" fill="#93C5FD" />
-      <rect x="16.5" y="4" width="3.5" height="16" rx="1.2" fill="#C084FC" />
+    <svg viewBox="0 0 256 256" fill="#C81E32" aria-hidden="true">
+      <path d="M128 24 A104 104 0 1 1 24 128 H58 A70 70 0 1 0 128 58 Z" />
+      <path d="M30.27 92.43 A104 104 0 0 1 92.43 30.27 L100.64 52.82 A80 80 0 0 0 52.82 100.64 Z" />
+      <path d="M80 152 L88 144 L112 168 L104 176 Z" />
+      <path d="M98 134 L134 98 L166.78 89.22 L158 122 L122 158 Z" />
     </svg>
   );
 }

@@ -1,0 +1,52 @@
+{
+  "brand": "MBA Grade Tracker",
+  "tagline": "CIA, Class Participation & End-Sem Analytics",
+  "brief": "Academic grade tracking and analytics web and desktop app for MBA students. Minimal, authoritative identity in crimson red on charcoal black — zero neon.",
+  "adjectives": [
+    "minimal",
+    "analytical",
+    "authoritative",
+    "disciplined"
+  ],
+  "criteria": "Success: distinct from blue/neon ed-tech marks, sharp at 16 px favicon, authentic crimson (#C81E32) on charcoal (#161618).",
+  "mockups": [
+    "website",
+    "app-icon",
+    "favicon-tab",
+    "readme",
+    "business-card",
+    "badge"
+  ],
+  "nav": [
+    "Dashboard",
+    "Analytics",
+    "Subjects"
+  ],
+  "brand_color": "#C81E32",
+  "tile_color": "#161618",
+  "greyscale": false,
+  "designer": "Antigravity Logo Design",
+  "round": 3,
+  "concepts": [
+    {
+      "name": "Calibrated Seal + Pencil",
+      "symbol": "masters/mba-grade-tracker-symbol.svg",
+      "lockup": "masters/mba-grade-tracker-horizontal.svg",
+      "symbol_on_tile": "masters/mba-grade-tracker-symbol.svg",
+      "lockup_on_dark": "masters/mba-grade-tracker-horizontal-dark.svg",
+      "tile_color": "#161618",
+      "idea": "A split 270°/60° progress seal framing a 45° geometric pencil — uniting live trimester progress with academic evaluation.",
+      "rationale": [
+        "Echoes the app's signature ProgressSeal ring while encoding study and grading via the 45° pencil",
+        "Dedicated 16 px small-size favicon cut keeps arc gaps and eraser separation crisp at tiny sizes",
+        "High-craft #C81E32 crimson on #161618 charcoal canvas — zero neon glow"
+      ]
+    }
+  ],
+  "recommendation": "Calibrated Seal + Pencil — approved direction, built across symbol, lockups, and full web/PWA icon suite.",
+  "next_steps": [
+    "Review presentation board and exported SVG/PNG/web-icon variants",
+    "Optionally wire web-icons into app/icon.png, app/manifest.ts, and header lockup",
+    "Run reverse image search before public brand launch"
+  ]
+}

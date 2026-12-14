@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 420" width="320" height="420" role="img" aria-labelledby="title">
+  <title id="title">MBA Grade Tracker — Stacked Lockup</title>
+  <g id="symbol" transform="translate(32, 0)" fill="#C81E32">
+    <path d="M128 24 A104 104 0 1 1 24 128 H54 A74 74 0 1 0 128 54 Z"/>
+    <path d="M27.54 101.08 A104 104 0 0 1 101.08 27.54 L105.74 44.93 A86 86 0 0 0 44.93 105.74 Z"/>
+    <path d="M82 154 L92 144 L112 164 L102 174 Z"/>
+    <path d="M100 136 L138 98 L165.32 90.68 L158 118 L120 156 Z"/>
+  </g>
+  <g id="wordmark" transform="translate(-245.5, 200)" fill="#161618">
+    <path d="M272 148 V58 H290 L316 103 L342 58 H360 V148 H342 V94 L316 139 L290 94 V148 Z"/>
+    <path fill-rule="evenodd" d="M384 58 H424 A22 22 0 0 1 424 102 A23 23 0 0 1 426 148 H384 Z M402 72 V90 H420 A9 9 0 0 0 420 72 Z M402 106 V132 H421 A13 13 0 0 0 421 106 Z"/>
+    <path fill-rule="evenodd" d="M468 148 L492 58 H514 L538 148 H519 L514 128 H492 L487 148 Z M503 80 L494.43 112 H511.57 Z"/>
+    <path d="M290.78 177.22 A11 11 0 1 0 294 185 H283 V189 H288.91 A7 7 0 1 1 287.95 180.05 Z"/>
+    <path fill-rule="evenodd" d="M300 174 H310 A6.5 6.5 0 0 1 310 187 L316 196 H311 L305.5 187 H304 V196 H300 Z M304 178 V183 H309.5 A2.5 2.5 0 0 0 309.5 178 Z"/>
+    <path fill-rule="evenodd" d="M321 196 L327 174 H333 L339 196 H334.8 L333.4 191 H326.6 L325.2 196 Z M330 179 L327.6 187.5 H332.4 Z"/>
+    <path fill-rule="evenodd" d="M344 174 H350 A11 11 0 0 1 350 196 H344 Z M348 178 V192 H350 A7 7 0 0 0 350 178 Z"/>
+    <path d="M367 174 H381 V178 H371 V183 H379 V187 H371 V192 H381 V196 H367 Z"/>
+    <path d="M394 174 H410 V178 H404 V196 H400 V178 H394 Z"/>
+    <path fill-rule="evenodd" d="M415 174 H425 A6.5 6.5 0 0 1 425 187 L431 196 H426 L420.5 187 H419 V196 H415 Z M419 178 V183 H424.5 A2.5 2.5 0 0 0 424.5 178 Z"/>
+    <path fill-rule="evenodd" d="M436 196 L442 174 H448 L454 196 H449.8 L448.4 191 H441.6 L440.2 196 Z M445 179 L442.6 187.5 H447.4 Z"/>
+    <path d="M476.78 177.22 A11 11 0 1 0 476.78 192.78 L473.95 189.95 A7 7 0 1 1 473.95 180.05 Z"/>
+    <path d="M482 174 H486 V183.5 L494.5 174 H499.5 L490.2 184.5 L500 196 H494.8 L486 186 V196 H482 Z"/>
+    <path d="M504 174 H518 V178 H508 V183 H516 V187 H508 V192 H518 V196 H504 Z"/>
+    <path fill-rule="evenodd" d="M523 174 H533 A6.5 6.5 0 0 1 533 187 L539 196 H534 L528.5 187 H527 V196 H523 Z M527 178 V183 H532.5 A2.5 2.5 0 0 0 532.5 178 Z"/>
+  </g>
+</svg>

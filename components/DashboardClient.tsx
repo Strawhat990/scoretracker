@@ -1042,10 +1042,18 @@ export default function DashboardClient({
           MBA · Trimester {trimester}
         </p>
         <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-          <h1
-            className="whitespace-nowrap font-serif text-[26px] font-bold leading-none text-white sm:text-3xl"
-            style={{ textShadow: "0 0 30px rgba(147,197,253,0.25)" }}
+          <span
+            aria-hidden="true"
+            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-white/10 bg-[#161618]"
           >
+            <svg viewBox="0 0 256 256" className="h-5 w-5" fill="#C81E32">
+              <path d="M128 24 A104 104 0 1 1 24 128 H58 A70 70 0 1 0 128 58 Z" />
+              <path d="M30.27 92.43 A104 104 0 0 1 92.43 30.27 L100.64 52.82 A80 80 0 0 0 52.82 100.64 Z" />
+              <path d="M80 152 L88 144 L112 168 L104 176 Z" />
+              <path d="M98 134 L134 98 L166.78 89.22 L158 122 L122 158 Z" />
+            </svg>
+          </span>
+          <h1 className="whitespace-nowrap font-serif text-[26px] font-bold leading-none text-white sm:text-3xl">
             Grade Tracker
           </h1>
           <button
