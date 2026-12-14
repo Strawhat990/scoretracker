@@ -5,7 +5,11 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { fetchWithTimeout, formatUserError } from "@/lib/device";
 
-export default function AdminLogin() {
+export interface AdminLoginProps {
+  configured?: boolean;
+}
+
+export default function AdminLogin({ configured = true }: AdminLoginProps) {
   const router = useRouter();
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
@@ -57,6 +61,14 @@ export default function AdminLogin() {
       </div>
 
       <div className="glass-card--static w-full rounded-2xl p-6">
+        {!configured && (
+          <div
+            role="status"
+            className="mb-4 rounded-xl border border-amber-400/25 bg-amber-500/10 px-3.5 py-2.5 text-xs text-amber-200"
+          >
+            Admin authentication is not configured on this server (`ADMIN_USERNAME`, `ADMIN_PASSWORD_HASH`, `SESSION_SIGNING_SECRET`).
+          </div>
+        )}
         <form onSubmit={handleSubmit} className="space-y-4">
           <label className="block">
             <span className="mb-1.5 block font-mono text-[11px] uppercase tracking-wider text-white/45">
@@ -134,7 +146,7 @@ export default function AdminLogin() {
 
           <button
             type="submit"
-            disabled={loading || !username.trim() || !password}
+            disabled={loading || !configured || !username.trim() || !password}
             className="btn-press inline-flex h-10 w-full items-center justify-center rounded-xl bg-sky-400 text-sm font-semibold text-[#0a0e1a] transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40"
           >
             {loading ? "Signing in…" : "Sign in"}

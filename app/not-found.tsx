@@ -1,3 +1,5 @@
+import Link from "next/link";
+
 export default function NotFound() {
   return (
     <main className="mx-auto flex min-h-screen max-w-2xl flex-col items-center justify-center px-4 text-center">
@@ -8,12 +10,12 @@ export default function NotFound() {
       <p className="mt-2 text-sm text-white/50">
         The page you&apos;re looking for doesn&apos;t exist.
       </p>
-      <a
+      <Link
         href="/"
         className="btn-press mt-6 inline-flex h-10 items-center justify-center rounded-full border border-white/15 bg-white/[0.06] px-5 text-sm font-medium text-white/80 transition-all hover:bg-white/10 hover:text-white"
       >
         ← Back to dashboard
-      </a>
+      </Link>
     </main>
   );
 }

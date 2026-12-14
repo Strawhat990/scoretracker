@@ -148,7 +148,7 @@ export function attachAdminSessionCookie(res: NextResponse, username: string): v
   res.cookies.set(ADMIN_SESSION_COOKIE_NAME, token, {
     httpOnly: true,
     secure: process.env.NODE_ENV === "production",
-    sameSite: "strict",
+    sameSite: "lax",
     path: "/",
     maxAge: ADMIN_SESSION_TTL_SECONDS,
   });
@@ -158,7 +158,7 @@ export function clearAdminSessionCookie(res: NextResponse): void {
   res.cookies.set(ADMIN_SESSION_COOKIE_NAME, "", {
     httpOnly: true,
     secure: process.env.NODE_ENV === "production",
-    sameSite: "strict",
+    sameSite: "lax",
     path: "/",
     maxAge: 0,
   });

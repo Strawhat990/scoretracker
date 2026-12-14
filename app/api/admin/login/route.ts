@@ -6,7 +6,7 @@ import { getAdminEnv } from "@/lib/server/env";
 import { getRequestId, logEvent } from "@/lib/server/logger";
 import { verifyJsonContentType, verifySameOriginStrict } from "@/lib/server/origin";
 import { checkRateLimit } from "@/lib/server/rateLimit";
-import { verifyTotpCode } from "@/lib/server/totp";
+import { verifyTotpCodeAsync } from "@/lib/server/totp";
 import { adminLoginSchema, readJsonBody } from "@/lib/server/validation";
 
 export const dynamic = "force-dynamic";
@@ -78,7 +78,7 @@ export async function POST(req: Request) {
 
     const credentialsOk = verifyAdminCredentials(parsed.data.username, parsed.data.password, adminEnv);
     const totpOk = adminEnv.adminTotpSecret
-      ? verifyTotpCode(adminEnv.adminTotpSecret, parsed.data.totp ?? "", {
+      ? await verifyTotpCodeAsync(adminEnv.adminTotpSecret, parsed.data.totp ?? "", {
           enforceReplay: credentialsOk,
         })
       : true;

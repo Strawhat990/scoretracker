@@ -1,5 +1,7 @@
 "use client";
 
+import Link from "next/link";
+
 export default function Error({
   error,
   reset,
@@ -18,13 +20,21 @@ export default function Error({
           ? "An unexpected error occurred. Please try again."
           : error.message}
       </p>
-      <button
-        type="button"
-        onClick={reset}
-        className="btn-press mt-6 inline-flex h-10 items-center justify-center rounded-full border border-white/15 bg-white/[0.06] px-5 text-sm font-medium text-white/80 transition-all hover:bg-white/10 hover:text-white"
-      >
-        Try again
-      </button>
+      <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
+        <button
+          type="button"
+          onClick={reset}
+          className="btn-press inline-flex h-10 items-center justify-center rounded-full border border-white/15 bg-white/[0.06] px-5 text-sm font-medium text-white/80 transition-all hover:bg-white/10 hover:text-white"
+        >
+          Try again
+        </button>
+        <Link
+          href="/"
+          className="btn-press inline-flex h-10 items-center justify-center rounded-full border border-sky-400/25 bg-sky-500/10 px-5 text-sm font-medium text-sky-200 transition-all hover:bg-sky-500/20"
+        >
+          ← Back to dashboard
+        </Link>
+      </div>
     </main>
   );
 }

@@ -924,7 +924,7 @@ describe("hardening and admin security invariants", () => {
     );
     expect(unauthOverview.status).toBe(401);
 
-    // 2. Valid admin login sets Strict HttpOnly cookie
+    // 2. Valid admin login sets Lax HttpOnly cookie (mutations remain CSRF-protected via verifySameOriginStrict)
     const loginRes = await loginPost(
       new Request("https://scoretracker-lyart.vercel.app/api/admin/login", {
         method: "POST",
@@ -938,7 +938,7 @@ describe("hardening and admin security invariants", () => {
     expect(loginRes.status).toBe(200);
     const setCookie = loginRes.headers.get("set-cookie") ?? "";
     expect(setCookie).toContain("mba_admin_session=");
-    expect(setCookie.toLowerCase()).toContain("samesite=strict");
+    expect(setCookie.toLowerCase()).toContain("samesite=lax");
     const adminCookie = setCookie.split(";")[0];
 
     // 3. Authenticated overview strips all sensitive hashes

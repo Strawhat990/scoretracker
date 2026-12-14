@@ -441,11 +441,13 @@ export default function AdminDashboard({ username }: AdminDashboardProps) {
     setError(null);
     setActionError(null);
     setRefreshing(true);
+    let sessionExpired = false;
     try {
       const res = await fetchWithTimeout("/api/admin/overview", {
         method: "GET",
       });
       if (res.status === 401) {
+        sessionExpired = true;
         router.refresh();
         return;
       }
@@ -457,8 +459,10 @@ export default function AdminDashboard({ username }: AdminDashboardProps) {
     } catch (err: unknown) {
       setError(formatUserError(err, "Failed to load admin dashboard"));
     } finally {
-      setLoading(false);
-      setRefreshing(false);
+      if (!sessionExpired) {
+        setLoading(false);
+        setRefreshing(false);
+      }
     }
   }, [router]);
 

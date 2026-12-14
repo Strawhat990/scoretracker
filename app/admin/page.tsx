@@ -1,11 +1,14 @@
 import type { Metadata } from "next";
 import dynamicImport from "next/dynamic";
+import AdminLogin from "@/components/admin/AdminLogin";
+import { AdminSkeleton } from "@/components/PageSkeletons";
 import { getAdminSessionFromCookiesAsync } from "@/lib/server/adminAuth";
+import { getAdminEnv } from "@/lib/server/env";
 
 const AdminDashboard = dynamicImport(() => import("@/components/admin/AdminDashboard"), {
   ssr: false,
+  loading: () => <AdminSkeleton />,
 });
-const AdminLogin = dynamicImport(() => import("@/components/admin/AdminLogin"));
 
 export const dynamic = "force-dynamic";
 export const fetchCache = "force-no-store";
@@ -26,7 +29,7 @@ export default async function AdminPage() {
   const session = await getAdminSessionFromCookiesAsync();
 
   if (!session) {
-    return <AdminLogin />;
+    return <AdminLogin configured={Boolean(getAdminEnv())} />;
   }
 
   return <AdminDashboard username={session.username} />;
