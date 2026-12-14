@@ -1003,8 +1003,10 @@ describe("hardening and admin security invariants", () => {
     expect(await isValidSubjectCode("MBA236")).toBe(true);
     expect(selectSpy).toHaveBeenCalledTimes(1);
 
-    // Unknown code triggers refresh once
+    // Unknown code triggers refresh once, then uses fresh negative cache
     expect(await isValidSubjectCode("NOPE999")).toBe(false);
+    expect(selectSpy).toHaveBeenCalledTimes(2);
+    expect(await isValidSubjectCode("NOPE888")).toBe(false);
     expect(selectSpy).toHaveBeenCalledTimes(2);
   });
 
@@ -3541,6 +3543,701 @@ describe("wave 3 custom subjects, dynamic marks, and support security invariants
       ]);
     } finally {
       (process.env as Record<string, string | undefined>).NODE_ENV = prevNodeEnv;
+    }
+  });
+});
+
+describe("wave 4 flow, connection, and security hardening invariants", () => {
+  const ADMIN_PASS = "CorrectHorseBatteryStaple99!";
+
+  beforeEach(() => {
+    vi.resetModules();
+    process.env.NEXT_PUBLIC_SUPABASE_URL = "https://example.supabase.co";
+    process.env.SUPABASE_SERVICE_ROLE_KEY = "test-service-role-key";
+    process.env.SESSION_SIGNING_SECRET = TEST_SECRET;
+    process.env.ADMIN_USERNAME = "philip_admin";
+    process.env.ADMIN_PASSWORD_HASH = hashSecretScrypt(ADMIN_PASS);
+  });
+
+  it("fails gracefully 503 when unconfigured and fails closed on support DB/global rate limits", async () => {
+    const { clearMemoryRateLimits } = await import("@/lib/server/rateLimit");
+    clearMemoryRateLimits();
+
+    // 1. Missing SESSION_SIGNING_SECRET returns 503 gracefully before touching DB
+    const prevSecret = process.env.SESSION_SIGNING_SECRET;
+    delete process.env.SESSION_SIGNING_SECRET;
+    try {
+      const { POST: unconfiguredPost } = await import("@/app/api/support/route");
+      const unconfRes = await unconfiguredPost(
+        new Request("http://localhost/api/support", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            sender_email: "student@example.com",
+            category: "bug",
+            subject: "Env check",
+            message: "Testing unconfigured env handling.",
+          }),
+        })
+      );
+      expect(unconfRes.status).toBe(503);
+    } finally {
+      process.env.SESSION_SIGNING_SECRET = prevSecret;
+    }
+
+    // 2. DB RPC failure fails closed (429) on support_submit
+    vi.resetModules();
+    vi.doMock("@/lib/server/supabaseAdmin", () => ({
+      getSupabaseAdmin: () => ({
+        rpc: vi.fn().mockResolvedValue({ data: null, error: { message: "rpc timeout" } }),
+      }),
+    }));
+    const { clearMemoryRateLimits: clearRl2 } = await import("@/lib/server/rateLimit");
+    clearRl2();
+    const { POST: dbFailPost } = await import("@/app/api/support/route");
+    const dbFailRes = await dbFailPost(
+      new Request("http://localhost/api/support", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          sender_email: "student@example.com",
+          category: "bug",
+          subject: "DB failure test",
+          message: "Should fail closed when rate_limits RPC fails.",
+        }),
+      })
+    );
+    expect(dbFailRes.status).toBe(429);
+
+    // 3. Global support cap (support_global) blocks even when per-IP support_submit allows
+    vi.resetModules();
+    vi.doMock("@/lib/server/supabaseAdmin", () => ({
+      getSupabaseAdmin: () => ({
+        rpc: vi.fn(async (_fn: string, args: { p_key: string }) => {
+          if (args.p_key === "support_global") {
+            return {
+              data: [{ allowed: false, remaining: 0, retry_after_seconds: 1200 }],
+              error: null,
+            };
+          }
+          return {
+            data: [{ allowed: true, remaining: 14, retry_after_seconds: 0 }],
+            error: null,
+          };
+        }),
+      }),
+    }));
+    const { clearMemoryRateLimits: clearRl3 } = await import("@/lib/server/rateLimit");
+    clearRl3();
+    const { POST: globalCapPost } = await import("@/app/api/support/route");
+    const globalCapRes = await globalCapPost(
+      new Request("http://localhost/api/support", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          sender_email: "student@example.com",
+          category: "other",
+          subject: "Global cap test",
+          message: "Should enforce support_global limit.",
+        }),
+      })
+    );
+    expect(globalCapRes.status).toBe(429);
+    expect(globalCapRes.headers.get("Retry-After")).toBe("1200");
+  });
+
+  it("respects profiles.has_custom_subjects empty-after-purge, reset cleanup, and reload-error omission", async () => {
+    const deviceId = "11111111-1111-4111-8111-111111111141";
+    const profileId = "22222222-2222-4222-8222-222222222241";
+    let hasCustomSubjects = true;
+    let profileSubjectsRows: any[] = [];
+    let profileFlagMissing = false;
+    let subjectsQueryError: { message: string } | null = null;
+    let profileSubjectsReloadErr: { message: string } | null = null;
+    const deletedCustomMarksCodes: string[] = [];
+    const renameRpcCalls: any[] = [];
+
+    const mockSupabase = {
+      rpc: vi.fn(async (fn: string, params: Record<string, any>) => {
+        if (fn === "ensure_profile_subjects") {
+          hasCustomSubjects = true;
+          return { data: profileSubjectsRows, error: null };
+        }
+        if (fn === "rename_profile_subject") {
+          renameRpcCalls.push(params);
+          const target = profileSubjectsRows.find((r) => r.code === params.p_old_code);
+          if (target) {
+            target.code = params.p_new_code;
+            target.sort_order = params.p_sort_order ?? target.sort_order;
+            target.is_archived = params.p_is_archived ?? target.is_archived;
+          }
+          return { data: null, error: null };
+        }
+        return { data: null, error: null };
+      }),
+      from: vi.fn((table: string) => {
+        if (table === "devices") {
+          return {
+            select: () => ({
+              eq: () => ({
+                maybeSingle: async () => ({
+                  data: { device_id: deviceId, profile_id: profileId, revoked_at: null },
+                  error: null,
+                }),
+              }),
+            }),
+          };
+        }
+        if (table === "profiles") {
+          return {
+            select: () => ({
+              eq: () => ({
+                maybeSingle: async () =>
+                  profileFlagMissing
+                    ? { data: null, error: { code: "42703", message: "column has_custom_subjects does not exist" } }
+                    : { data: { has_custom_subjects: hasCustomSubjects }, error: null },
+              }),
+            }),
+            update: (patch: Record<string, unknown>) => ({
+              eq: async () => {
+                if (typeof patch.has_custom_subjects === "boolean") {
+                  hasCustomSubjects = patch.has_custom_subjects;
+                }
+                return { error: null };
+              },
+            }),
+          };
+        }
+        if (table === "subjects") {
+          return {
+            select: () => ({
+              order: async () =>
+                subjectsQueryError
+                  ? { data: null, error: subjectsQueryError }
+                  : {
+                      data: [
+                        {
+                          code: "MBA131",
+                          short_name: "A/C",
+                          full_name: "Accounting",
+                          sort_order: 1,
+                          trimester: 1,
+                        },
+                      ],
+                      error: null,
+                    },
+            }),
+          };
+        }
+        if (table === "profile_subjects") {
+          return {
+            select: () => ({
+              eq: () => ({
+                eq: (_c2: string, code: string) => ({
+                  maybeSingle: async () => ({
+                    data: profileSubjectsRows.find((r) => r.code === code) ?? null,
+                    error: null,
+                  }),
+                }),
+                limit: () => ({
+                  maybeSingle: async () => ({
+                    data: profileSubjectsRows[0] ?? null,
+                    error: null,
+                  }),
+                }),
+                order: () => ({
+                  order: async () =>
+                    profileSubjectsReloadErr
+                      ? { data: null, error: profileSubjectsReloadErr }
+                      : { data: profileSubjectsRows, error: null },
+                }),
+              }),
+            }),
+            insert: (row: any) => ({
+              select: () => ({
+                single: async () => {
+                  profileSubjectsRows.push(row);
+                  return { data: row, error: null };
+                },
+              }),
+            }),
+            delete: () => ({
+              eq: async () => {
+                profileSubjectsRows = [];
+                return { error: null };
+              },
+            }),
+          };
+        }
+        if (table === "marks") {
+          return {
+            select: () => ({
+              eq: async () => ({
+                data: [{ subject_code: "MBA131" }, { subject_code: "CUST99" }],
+                error: null,
+              }),
+            }),
+            delete: () => ({
+              eq: () => ({
+                in: async (_col: string, codes: string[]) => {
+                  deletedCustomMarksCodes.push(...codes);
+                  return { error: null };
+                },
+              }),
+            }),
+          };
+        }
+        return {};
+      }),
+    };
+
+    vi.doMock("@/lib/server/supabaseAdmin", () => ({
+      getSupabaseAdmin: () => mockSupabase,
+    }));
+
+    const { clearSubjectsCache } = await import("@/lib/server/subjectsCache");
+    const { clearMemoryRateLimits } = await import("@/lib/server/rateLimit");
+    const { loadProfileSubjectsOrDefaults, resolveProfileSubject } = await import(
+      "@/lib/server/marksHelpers"
+    );
+
+    clearSubjectsCache();
+    clearMemoryRateLimits();
+
+    // 1. 0 rows with has_custom_subjects = true returns [] (never resurrects defaults)
+    const emptyCustom = await loadProfileSubjectsOrDefaults(mockSupabase as any, profileId);
+    expect(emptyCustom.error).toBeNull();
+    expect(emptyCustom.customized).toBe(true);
+    expect(emptyCustom.subjects).toEqual([]);
+
+    const resolvedEmpty = await resolveProfileSubject(mockSupabase as any, profileId, "MBA131");
+    expect(resolvedEmpty).toBeNull();
+
+    // 2. Missing column 42703 falls back gracefully to default subjects
+    profileFlagMissing = true;
+    const fallbackDefaults = await loadProfileSubjectsOrDefaults(mockSupabase as any, profileId);
+    expect(fallbackDefaults.customized).toBe(false);
+    expect(fallbackDefaults.subjects.map((s) => s.code)).toEqual(["MBA131"]);
+    profileFlagMissing = false;
+
+    // 3. Reset aborts before deleting profile_subjects if getCachedSubjects() fails
+    profileSubjectsRows = [
+      {
+        profile_id: profileId,
+        code: "CUST99",
+        short_name: "CUST",
+        full_name: "Custom",
+        trimester: 3,
+        sort_order: 1,
+        color_hex: "#60A5FA",
+        split_up: null,
+        is_archived: false,
+      },
+    ];
+    clearSubjectsCache();
+    subjectsQueryError = { message: "subjects lookup failed" };
+    const { PUT: bulkPut, POST: createPost } = await import("@/app/api/subjects/route");
+    const { PATCH: patchSubject } = await import("@/app/api/subjects/[subjectCode]/route");
+    const token = signSessionToken(deviceId, TEST_SECRET);
+
+    const abortedReset = await bulkPut(
+      new Request("http://localhost/api/subjects", {
+        method: "PUT",
+        headers: {
+          "Content-Type": "application/json",
+          cookie: `mba_device_session=${encodeURIComponent(token)}`,
+        },
+        body: JSON.stringify({ action: "reset" }),
+      })
+    );
+    expect(abortedReset.status).toBe(500);
+    expect(profileSubjectsRows).toHaveLength(1);
+    expect(hasCustomSubjects).toBe(true);
+
+    // 4. Successful reset deletes profile_subjects, sets has_custom_subjects=false, purges custom marks
+    subjectsQueryError = null;
+    const okReset = await bulkPut(
+      new Request("http://localhost/api/subjects", {
+        method: "PUT",
+        headers: {
+          "Content-Type": "application/json",
+          cookie: `mba_device_session=${encodeURIComponent(token)}`,
+        },
+        body: JSON.stringify({ action: "reset" }),
+      })
+    );
+    expect(okReset.status).toBe(200);
+    const resetJson = await okReset.json();
+    expect(resetJson.subjects.map((s: any) => s.code)).toEqual(["MBA131"]);
+    expect(hasCustomSubjects).toBe(false);
+    expect(deletedCustomMarksCodes).toEqual(["CUST99"]);
+
+    // 5. Post-write reload failure omits `subjects` instead of sending `subjects: []`
+    profileSubjectsReloadErr = { message: "transient reload failure" };
+    const createWithReloadErr = await createPost(
+      new Request("http://localhost/api/subjects", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          cookie: `mba_device_session=${encodeURIComponent(token)}`,
+        },
+        body: JSON.stringify({
+          code: "MBA950",
+          short_name: "M950",
+          full_name: "Reload Test",
+          trimester: 3,
+          split_up: [
+            { key: "cia1", label: "CIA 1", shortLabel: "CIA1", group: "internal", maxRaw: 40, weight: 40 },
+            { key: "end_sem", label: "End", shortLabel: "END", group: "end", maxRaw: 60, weight: 60 },
+          ],
+        }),
+      })
+    );
+    expect(createWithReloadErr.status).toBe(201);
+    const createJson = await createWithReloadErr.json();
+    expect(createJson.subject.code).toBe("MBA950");
+    expect("subjects" in createJson).toBe(false);
+
+    // 6. PATCH rename passes p_sort_order and p_is_archived atomically into rename_profile_subject
+    profileSubjectsReloadErr = null;
+    const renameRes = await patchSubject(
+      new Request("http://localhost/api/subjects/MBA950", {
+        method: "PATCH",
+        headers: {
+          "Content-Type": "application/json",
+          cookie: `mba_device_session=${encodeURIComponent(token)}`,
+        },
+        body: JSON.stringify({ code: "MBA951", sort_order: 7, is_archived: true }),
+      }),
+      { params: { subjectCode: "MBA950" } }
+    );
+    expect(renameRes.status).toBe(200);
+    expect(renameRpcCalls[0]).toMatchObject({
+      p_old_code: "MBA950",
+      p_new_code: "MBA951",
+      p_sort_order: 7,
+      p_is_archived: true,
+    });
+  });
+
+  it("caps streaming readJsonBody bytes before buffering full payload", async () => {
+    const { readJsonBody, subjectSplitUpComponentSchema } = await import(
+      "@/lib/server/validation"
+    );
+
+    let chunksPulled = 0;
+    let streamCancelled = false;
+    const encoder = new TextEncoder();
+    const oversizedStream = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        chunksPulled++;
+        if (chunksPulled <= 10) {
+          controller.enqueue(encoder.encode("x".repeat(4096)));
+        } else {
+          controller.close();
+        }
+      },
+      cancel() {
+        streamCancelled = true;
+      },
+    });
+
+    const streamReq = new Request("http://localhost/api/subjects", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: oversizedStream,
+      duplex: "half",
+    } as RequestInit);
+
+    const res = await readJsonBody(streamReq, { maxBytes: 10_000 });
+    expect(res).toEqual({ ok: false, status: 413, error: "Payload too large" });
+    expect(chunksPulled).toBeLessThan(10);
+    expect(streamCancelled).toBe(true);
+
+    // Reserves mcq1..mcq5 as parent component keys
+    expect(
+      subjectSplitUpComponentSchema.safeParse({
+        key: "mcq1",
+        label: "MCQ 1",
+        shortLabel: "Q1",
+        group: "internal",
+        maxRaw: 15,
+        weight: 15,
+      }).success
+    ).toBe(false);
+  });
+
+  it("hardens subItems direct-parent writes, rateLimit eviction, admin revocation in prod, TOTP persistence, and overview counts", async () => {
+    // 1. Direct parent write does not override existing subItems or MCQ scores
+    const { reconcileDynamicMarksPatch, reconcileMcqPatch } = await import(
+      "@/lib/server/marksHelpers"
+    );
+    const customSplit = [
+      {
+        key: "lab_work",
+        label: "Lab Work",
+        shortLabel: "LAB",
+        group: "internal" as const,
+        maxRaw: 30,
+        weight: 30,
+        subItems: { count: 2, maxEach: 15, mode: "sum" as const, keyPrefix: "lab" },
+      },
+    ];
+    expect(
+      reconcileDynamicMarksPatch(
+        customSplit,
+        { lab_work: 5 },
+        { custom_marks: { lab1: 10, lab2: 12, lab_work: 22 } }
+      )
+    ).toEqual({ ok: true, patch: { lab_work: 22 } });
+    expect(
+      reconcileMcqPatch("MBA134", { class_participation: 15 }, { mcq1: 10, mcq2: 5 })
+    ).toEqual({ ok: true, patch: { class_participation: 3 } });
+
+    // 2. checkMemoryRateLimit evicts oldest/expired keys without wiping all active keys
+    const { checkMemoryRateLimit, clearMemoryRateLimits, isMemoryRateLimited } = await import(
+      "@/lib/server/rateLimit"
+    );
+    clearMemoryRateLimits();
+    checkMemoryRateLimit("hot-recent-key", 1, 300);
+    for (let i = 0; i < 2050; i++) {
+      checkMemoryRateLimit(`flood-${i}`, 5, 300);
+    }
+    // Re-checking hot key confirms active buckets weren't wiped with clear()
+    checkMemoryRateLimit("flood-2049", 5, 300);
+    expect(isMemoryRateLimited("flood-2049", 2)).toBe(true);
+
+    // 3. isAdminTokenRevoked fails closed on 42P01/PGRST205 when NODE_ENV === "production"
+    vi.doMock("@/lib/server/supabaseAdmin", () => ({
+      getSupabaseAdmin: () => ({
+        from: () => ({
+          select: () => ({
+            eq: () => ({
+              gt: () => ({
+                maybeSingle: async () => ({
+                  data: null,
+                  error: { code: "PGRST205", message: "schema cache miss" },
+                }),
+              }),
+            }),
+          }),
+        }),
+      }),
+    }));
+    const { isAdminTokenRevoked } = await import("@/lib/server/adminAuth");
+    const prevNodeEnv = process.env.NODE_ENV;
+    (process.env as Record<string, string | undefined>).NODE_ENV = "production";
+    try {
+      expect(await isAdminTokenRevoked("jti-prod-missing-table")).toBe(true);
+    } finally {
+      (process.env as Record<string, string | undefined>).NODE_ENV = prevNodeEnv;
+    }
+
+    // 4. TOTP persists accepted step in rate_limits & verifyTotpCodeAsync blocks DB replay
+    vi.resetModules();
+    const rateLimitUpserts: any[] = [];
+    const seenTotpKeys = new Set<string>();
+    vi.doMock("@/lib/server/supabaseAdmin", () => ({
+      getSupabaseAdmin: () => ({
+        from: (table: string) => {
+          if (table === "rate_limits") {
+            return {
+              upsert: async (row: any) => {
+                rateLimitUpserts.push(row);
+                return { error: null };
+              },
+            };
+          }
+          return {};
+        },
+        rpc: vi.fn(async (_fn: string, args: { p_key: string }) => {
+          const alreadySeen = seenTotpKeys.has(args.p_key);
+          seenTotpKeys.add(args.p_key);
+          return {
+            data: [{ allowed: !alreadySeen, remaining: alreadySeen ? 0 : 1, retry_after_seconds: alreadySeen ? 180 : 0 }],
+            error: null,
+          };
+        }),
+      }),
+    }));
+    const { clearTotpReplayCache, encodeBase32, generateTotpCode, verifyTotpCode, verifyTotpCodeAsync } =
+      await import("@/lib/server/totp");
+    clearTotpReplayCache();
+    const secret = encodeBase32(Buffer.from("12345678901234567890", "utf8"));
+    const now = 1_700_000_000_000;
+    const code = generateTotpCode(secret, now)!;
+    expect(verifyTotpCode(secret, code, { nowMs: now })).toBe(true);
+    expect(rateLimitUpserts).toHaveLength(1);
+    expect(rateLimitUpserts[0].key).toMatch(/^admin_totp_step:/);
+
+    clearTotpReplayCache();
+    const nextCode = generateTotpCode(secret, now + 30_000)!;
+    expect(await verifyTotpCodeAsync(secret, nextCode, { nowMs: now + 30_000 })).toBe(true);
+    // Simulate cold start clearing in-memory cache; DB rate_limits still blocks replay!
+    clearTotpReplayCache();
+    expect(await verifyTotpCodeAsync(secret, nextCode, { nowMs: now + 30_000 })).toBe(false);
+
+    // 5. GET /api/admin/overview includes archived profile_subjects & exact support/security counts
+    vi.resetModules();
+    vi.doMock("@/lib/server/supabaseAdmin", () => ({
+      getSupabaseAdmin: () => ({
+        from: (table: string) => {
+          if (table === "admin_revoked_tokens") {
+            return {
+              select: () => ({
+                eq: () => ({
+                  gt: () => ({ maybeSingle: async () => ({ data: null, error: null }) }),
+                }),
+              }),
+            };
+          }
+          if (table === "subjects") {
+            return {
+              select: () => ({
+                order: async () => ({
+                  data: [{ code: "MBA131", short_name: "A/C", full_name: "Accounting", sort_order: 1, trimester: 1 }],
+                  error: null,
+                }),
+              }),
+            };
+          }
+          if (table === "profiles" || table === "marks" || table === "extra_marks" || table === "devices") {
+            return {
+              select: () => ({
+                order: () => ({
+                  order: () => ({ range: async () => ({ data: [], error: null }) }),
+                  range: async () => ({ data: [], error: null }),
+                }),
+              }),
+            };
+          }
+          if (table === "profile_subjects") {
+            return {
+              select: () => ({
+                order: () => ({
+                  order: () => ({
+                    order: () => ({
+                      range: async () => ({
+                        data: [
+                          {
+                            profile_id: "22222222-2222-4222-8222-222222222222",
+                            code: "ARCH101",
+                            short_name: "ARCH",
+                            full_name: "Archived Subject",
+                            trimester: 3,
+                            sort_order: 1,
+                            color_hex: null,
+                            split_up: null,
+                            is_archived: true,
+                          },
+                        ],
+                        error: null,
+                      }),
+                    }),
+                  }),
+                }),
+              }),
+            };
+          }
+          if (table === "security_events") {
+            return {
+              select: (_cols: string, opts?: { count?: string; head?: boolean }) => {
+                if (opts?.head) {
+                  return Promise.resolve({ count: 250, error: null });
+                }
+                return {
+                  order: () => ({
+                    limit: async () => ({ data: [{ id: 1, event_type: "test", profile_id: null, device_id: null, ip_hash: null, metadata: {}, created_at: "2026-12-14T00:00:00Z" }], error: null }),
+                  }),
+                };
+              },
+            };
+          }
+          if (table === "support_queries") {
+            return {
+              select: (_cols: string, opts?: { count?: string; head?: boolean }) => {
+                if (opts?.head) {
+                  const headPromise: any = Promise.resolve({ count: 240, error: null });
+                  headPromise.in = async () => ({ count: 42, error: null });
+                  headPromise.eq = async (_c: string, status: string) => ({
+                    count: status === "open" ? 30 : status === "in_progress" ? 12 : 198,
+                    error: null,
+                  });
+                  return headPromise;
+                }
+                return {
+                  order: () => ({
+                    limit: async () => ({ data: [], error: null }),
+                  }),
+                };
+              },
+            };
+          }
+          return {};
+        },
+      }),
+    }));
+    const { signAdminSessionToken } = await import("@/lib/server/adminAuth");
+    const { clearMemoryRateLimits: clearRl4 } = await import("@/lib/server/rateLimit");
+    clearRl4();
+    const { GET: overviewGet } = await import("@/app/api/admin/overview/route");
+    const adminToken = signAdminSessionToken("philip_admin");
+    const overviewRes = await overviewGet(
+      new Request("https://scoretracker-lyart.vercel.app/api/admin/overview", {
+        headers: { cookie: `mba_admin_session=${encodeURIComponent(adminToken)}` },
+      })
+    );
+    expect(overviewRes.status).toBe(200);
+    const overviewJson = await overviewRes.json();
+    expect(
+      overviewJson.profileSubjects["22222222-2222-4222-8222-222222222222"]
+    ).toHaveLength(1);
+    expect(
+      overviewJson.profileSubjects["22222222-2222-4222-8222-222222222222"][0].is_archived
+    ).toBe(true);
+    expect(overviewJson.openSupportCount).toBe(42);
+    expect(overviewJson.supportStats).toEqual({
+      open: 30,
+      in_progress: 12,
+      resolved: 198,
+      total: 240,
+      truncated: true,
+    });
+    expect(overviewJson.securityEventsTotal).toBe(250);
+
+    // 6. getStaticSubjects does not cache empty [] on error/empty result
+    vi.resetModules();
+    const { getStaticSubjects, clearSubjectsCache: clearSubCache2 } = await import(
+      "@/lib/server/subjectsCache"
+    );
+    clearSubCache2();
+    let staticFetchCall = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => {
+        staticFetchCall++;
+        if (staticFetchCall === 1) {
+          return new Response(JSON.stringify([]), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          });
+        }
+        return new Response(
+          JSON.stringify([
+            { code: "MBA131", short_name: "A/C", full_name: "Accounting", sort_order: 1, trimester: 1 },
+          ]),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
+      })
+    );
+    try {
+      expect(await getStaticSubjects()).toEqual([]);
+      const secondStatic = await getStaticSubjects();
+      expect(secondStatic).toHaveLength(1);
+      expect(secondStatic[0].code).toBe("MBA131");
+      expect(staticFetchCall).toBe(2);
+    } finally {
+      vi.unstubAllGlobals();
     }
   });
 });

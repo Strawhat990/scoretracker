@@ -1,14 +1,54 @@
 import "server-only";
 import crypto from "crypto";
+import { getSupabaseAdmin } from "./supabaseAdmin";
 
 const BASE32_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
 const TOTP_STEP_SECONDS = 30;
 const TOTP_DIGITS = 6;
+const TOTP_REPLAY_TTL_SECONDS = 180;
 
 const lastAcceptedSteps = new Map<string, number>();
 
 export function clearTotpReplayCache(): void {
   lastAcceptedSteps.clear();
+}
+
+function isSupabaseConfigured(): boolean {
+  return Boolean(
+    process.env.NEXT_PUBLIC_SUPABASE_URL && process.env.SUPABASE_SERVICE_ROLE_KEY
+  );
+}
+
+function totpStepKey(secretId: string, step: number): string {
+  return `admin_totp_step:${secretId}:${step}`;
+}
+
+function persistAcceptedTotpStep(secretId: string, step: number): void {
+  if (!isSupabaseConfigured()) return;
+  try {
+    const supabase = getSupabaseAdmin();
+    const table = supabase.from("rate_limits") as unknown as {
+      upsert?: (
+        row: Record<string, unknown>,
+        opts?: Record<string, unknown>
+      ) => PromiseLike<unknown>;
+    };
+    if (typeof table?.upsert !== "function") return;
+    const now = Date.now();
+    Promise.resolve(
+      table.upsert(
+        {
+          key: totpStepKey(secretId, step),
+          count: 1,
+          window_start: new Date(now).toISOString(),
+          expires_at: new Date(now + TOTP_REPLAY_TTL_SECONDS * 1000).toISOString(),
+        },
+        { onConflict: "key" }
+      )
+    ).catch(() => {});
+  } catch {
+    /* non-fatal in unit tests or unconfigured environments */
+  }
 }
 
 export function encodeBase32(buf: Buffer): string {
@@ -76,24 +116,19 @@ export function generateTotpCode(secretBase32: string, nowMs = Date.now()): stri
   return hotp(key, step);
 }
 
-/**
- * Verifies a 6-digit RFC 6238 TOTP code with ±1 window drift tolerance
- * and per-step replay prevention.
- */
-export function verifyTotpCode(
+function matchTotpStep(
   secretBase32: string,
   code: string,
-  options: { windowSteps?: number; nowMs?: number; enforceReplay?: boolean } = {}
-): boolean {
+  options: { windowSteps?: number; nowMs?: number } = {}
+): { secretId: string; step: number } | null {
   const trimmed = code.trim();
-  if (!/^\d{6}$/.test(trimmed)) return false;
+  if (!/^\d{6}$/.test(trimmed)) return null;
 
   const key = decodeBase32(secretBase32);
-  if (!key) return false;
+  if (!key) return null;
 
   const windowSteps = options.windowSteps ?? 1;
   const nowMs = options.nowMs ?? Date.now();
-  const enforceReplay = options.enforceReplay ?? true;
   const currentStep = Math.floor(nowMs / 1000 / TOTP_STEP_SECONDS);
   const actualBuf = Buffer.from(trimmed, "utf8");
 
@@ -108,16 +143,77 @@ export function verifyTotpCode(
     }
   }
 
-  if (matchedStep === null) return false;
+  if (matchedStep === null) return null;
+  const secretId = crypto.createHash("sha256").update(key).digest("hex").slice(0, 16);
+  return { secretId, step: matchedStep };
+}
 
+/**
+ * Verifies a 6-digit RFC 6238 TOTP code with ±1 window drift tolerance
+ * and per-step replay prevention (persisting accepted steps to `rate_limits`
+ * when Supabase is configured).
+ */
+export function verifyTotpCode(
+  secretBase32: string,
+  code: string,
+  options: { windowSteps?: number; nowMs?: number; enforceReplay?: boolean } = {}
+): boolean {
+  const matched = matchTotpStep(secretBase32, code, options);
+  if (!matched) return false;
+
+  const enforceReplay = options.enforceReplay ?? true;
   if (enforceReplay) {
-    const secretId = crypto.createHash("sha256").update(key).digest("hex").slice(0, 16);
-    const lastUsed = lastAcceptedSteps.get(secretId);
-    if (lastUsed !== undefined && matchedStep <= lastUsed) {
+    const lastUsed = lastAcceptedSteps.get(matched.secretId);
+    if (lastUsed !== undefined && matched.step <= lastUsed) {
       return false;
     }
-    lastAcceptedSteps.set(secretId, matchedStep);
+    lastAcceptedSteps.set(matched.secretId, matched.step);
+    persistAcceptedTotpStep(matched.secretId, matched.step);
   }
 
+  return true;
+}
+
+/**
+ * Async TOTP verification that checks and claims the matched step atomically
+ * against `rate_limits` via `consume_rate_limit` when Supabase is configured,
+ * falling back cleanly to in-memory replay protection in unit tests.
+ */
+export async function verifyTotpCodeAsync(
+  secretBase32: string,
+  code: string,
+  options: { windowSteps?: number; nowMs?: number; enforceReplay?: boolean } = {}
+): Promise<boolean> {
+  const matched = matchTotpStep(secretBase32, code, options);
+  if (!matched) return false;
+
+  const enforceReplay = options.enforceReplay ?? true;
+  if (!enforceReplay) return true;
+
+  const lastUsed = lastAcceptedSteps.get(matched.secretId);
+  if (lastUsed !== undefined && matched.step <= lastUsed) {
+    return false;
+  }
+
+  if (isSupabaseConfigured()) {
+    try {
+      const supabase = getSupabaseAdmin();
+      if (typeof supabase?.rpc === "function") {
+        const { data, error } = await supabase.rpc("consume_rate_limit", {
+          p_key: totpStepKey(matched.secretId, matched.step),
+          p_max: 1,
+          p_window_seconds: TOTP_REPLAY_TTL_SECONDS,
+        });
+        if (!error && Array.isArray(data) && data.length > 0) {
+          const allowed = Boolean((data[0] as { allowed?: unknown })?.allowed);
+          if (!allowed) return false;
+        }
+      }
+    } catch {
+      /* fall back to in-memory replay check when DB is unavailable */
+    }
+  }
+
+  lastAcceptedSteps.set(matched.secretId, matched.step);
   return true;
 }

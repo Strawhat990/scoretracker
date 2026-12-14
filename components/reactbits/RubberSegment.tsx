@@ -120,6 +120,8 @@ const RubberSegment: React.FC<RubberSegmentProps> = ({
   const committed = useRef(index);
   const handoff = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const drag = useRef<Drag | null>(null);
+  const pointerHandledRef = useRef(false);
+  const pointerHandledTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const gen = useRef(0);
 
   const edgeL = useMotionValue(0);
@@ -146,36 +148,49 @@ const RubberSegment: React.FC<RubberSegmentProps> = ({
     if (!track) return;
     const rect = track.getBoundingClientRect();
     box.current = rect;
+    itemRefs.current.length = list.length;
     slots.current = list.map((_, i) => {
       const el = itemRefs.current[i];
       if (!el) return { l: 0, r: 0 };
       const r = el.getBoundingClientRect();
       return { l: r.left - rect.left - inset, r: r.right - rect.left - inset };
     });
-    innerW.set(rect.width - inset * 2);
+    innerW.set(Math.max(0, rect.width - inset * 2));
     jumpTo(committed.current);
   };
 
-  const listKey = list.map(item => item.value).join('|');
   useIsomorphicLayoutEffect(() => {
-    measure();
-    const observer = new ResizeObserver(measure);
-    if (trackRef.current) observer.observe(trackRef.current);
-    if (typeof document !== 'undefined' && document.fonts) document.fonts.ready.then(measure);
-    return () => observer.disconnect();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [listKey, size, inset, equalSlots]);
-
-  useEffect(() => {
     if (!drag.current && committed.current !== index) {
       committed.current = index;
       jumpTo(index);
     }
-  });
+  }, [index]);
+
+  const listKey = list.map(item => item.value).join('|');
+  useIsomorphicLayoutEffect(() => {
+    let cancelled = false;
+    if (!drag.current) {
+      committed.current = index;
+    }
+    measure();
+    const observer = new ResizeObserver(measure);
+    if (trackRef.current) observer.observe(trackRef.current);
+    if (typeof document !== 'undefined' && document.fonts) {
+      document.fonts.ready.then(() => {
+        if (!cancelled) measure();
+      });
+    }
+    return () => {
+      cancelled = true;
+      observer.disconnect();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [listKey, size, inset, equalSlots]);
 
   useEffect(
     () => () => {
       clearTimeout(handoff.current);
+      clearTimeout(pointerHandledTimerRef.current);
       edgeL.stop();
       edgeR.stop();
     },
@@ -183,10 +198,14 @@ const RubberSegment: React.FC<RubberSegmentProps> = ({
   );
 
   const commit = (i: number) => {
-    committed.current = i;
-    if (i === index) return;
-    if (value === undefined) setInner(list[i].value);
-    onChange?.(list[i].value, i);
+    if (list.length === 0) return;
+    const safe = clamp(i, 0, list.length - 1);
+    committed.current = safe;
+    if (safe === index) return;
+    const targetItem = list[safe];
+    if (!targetItem) return;
+    if (value === undefined) setInner(targetItem.value);
+    onChange?.(targetItem.value, safe);
   };
 
   const land = (to: number, v: number | null, flick: boolean, withSquash: boolean) => {
@@ -234,6 +253,8 @@ const RubberSegment: React.FC<RubberSegmentProps> = ({
 
   const handlePointerDown = (e: React.PointerEvent<HTMLButtonElement>, i: number) => {
     if (disabled || drag.current || e.button !== 0) return;
+    pointerHandledRef.current = false;
+    clearTimeout(pointerHandledTimerRef.current);
     box.current = trackRef.current?.getBoundingClientRect() ?? null;
     try {
       e.currentTarget.setPointerCapture(e.pointerId);
@@ -296,6 +317,12 @@ const RubberSegment: React.FC<RubberSegmentProps> = ({
     const d = drag.current;
     if (!d || e.pointerId !== d.id) return;
     release();
+    pointerHandledRef.current = true;
+    clearTimeout(pointerHandledTimerRef.current);
+    pointerHandledTimerRef.current = setTimeout(() => {
+      pointerHandledRef.current = false;
+    }, 0);
+    if (list.length === 0) return;
     const x = localX(e);
     if (!d.live) {
       if (Math.abs(x - d.x0) <= SLOP && d.slot !== committed.current) {
@@ -314,6 +341,19 @@ const RubberSegment: React.FC<RubberSegmentProps> = ({
     else land(to, v, flick, flick);
   };
 
+  const handleClick = (i: number) => {
+    if (pointerHandledRef.current) {
+      pointerHandledRef.current = false;
+      clearTimeout(pointerHandledTimerRef.current);
+      return;
+    }
+    if (disabled || list.length === 0 || i === committed.current) return;
+    const from = committed.current;
+    commit(i);
+    if (reduce) jumpTo(i);
+    else travel(from, i);
+  };
+
   const handlePointerCancel = (e: React.PointerEvent<HTMLDivElement>) => {
     const d = drag.current;
     if (!d || e.pointerId !== d.id) return;
@@ -324,7 +364,7 @@ const RubberSegment: React.FC<RubberSegmentProps> = ({
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLButtonElement>) => {
-    if (disabled) return;
+    if (disabled || list.length === 0) return;
     const last = list.length - 1;
     let next: number | null = null;
     if (e.key === 'ArrowRight' || e.key === 'ArrowDown') next = Math.min(last, index + 1);
@@ -384,6 +424,7 @@ const RubberSegment: React.FC<RubberSegmentProps> = ({
           disabled={disabled}
           className="inline-flex h-[calc(var(--rs-h)-var(--rs-inset)*2)] min-w-[var(--rs-min)] items-center justify-center gap-1.5 m-0 border-0 bg-transparent px-[var(--rs-pad)] py-0 rounded-[var(--rs-thumb-radius)] [font:inherit] text-[length:var(--rs-font)] font-medium leading-none whitespace-nowrap outline-none [transition:opacity_160ms_ease,transform_160ms_var(--rs-ease-out)] motion-reduce:[transition:opacity_160ms_ease] cursor-pointer [color:var(--rs-ink)] opacity-70 aria-checked:cursor-default group-data-[draggable]:aria-checked:cursor-grab group-data-[held]:cursor-grabbing data-[pressed]:[transform:scale(0.96)] focus-visible:outline-2 focus-visible:outline-offset-[3px] focus-visible:[outline-color:var(--rs-thumb)] [@media(hover:hover)_and_(pointer:fine)]:[&[aria-checked=false]:hover]:opacity-90"
           onPointerDown={e => handlePointerDown(e, i)}
+          onClick={() => handleClick(i)}
           onKeyDown={handleKeyDown}
         >
           {item.icon}

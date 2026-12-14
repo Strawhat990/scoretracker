@@ -1,6 +1,7 @@
 "use client";
 
 import dynamic from "next/dynamic";
+import Link from "next/link";
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { computeGrade, getDefaultSplitUp, hasEnteredMarks } from "@/lib/grading";
@@ -29,6 +30,26 @@ type TabKey = "students" | "subjects" | "support" | "security";
 type FilterKey = "all" | "active" | "unnamed" | "unprotected" | "legacy";
 type SupportFilterKey = "all" | SupportStatus;
 type SortKey = "avg_desc" | "updated_desc" | "name_asc" | "reg_asc";
+
+interface SupportStatsSummary {
+  open: number;
+  in_progress: number;
+  resolved: number;
+  total: number;
+  truncated: boolean;
+}
+
+type AdminOverviewResponse = AdminOverviewData & {
+  supportStats?: SupportStatsSummary;
+  securityEventsTotal?: number;
+};
+
+interface AggregatedTrimSubject {
+  subject: Subject;
+  isCustom: boolean;
+  archivedCount: number;
+  isArchivedOnly: boolean;
+}
 
 const TEXT_COLLATOR = new Intl.Collator(undefined, { sensitivity: "base" });
 
@@ -95,6 +116,7 @@ interface SupportQueryCardProps {
   onOpenStudent: (profileId: string) => void;
   onUpdated: (updated: SupportQueryRecord) => void;
   onDeleted: (id: string) => void;
+  onUnauthorized: () => void;
 }
 
 function SupportQueryCard({
@@ -103,6 +125,7 @@ function SupportQueryCard({
   onOpenStudent,
   onUpdated,
   onDeleted,
+  onUnauthorized,
 }: SupportQueryCardProps) {
   const [statusDraft, setStatusDraft] = useState<SupportStatus>(query.status);
   const [notesDraft, setNotesDraft] = useState<string>(query.admin_notes ?? "");
@@ -165,6 +188,10 @@ function SupportQueryCard({
           adminNotes: normalizedNotes,
         }),
       });
+      if (res.status === 401) {
+        onUnauthorized();
+        return;
+      }
       const json = await res.json().catch(() => ({}));
       if (!res.ok) {
         setFeedback({ type: "err", text: json?.error ?? "Failed to update query." });
@@ -197,6 +224,11 @@ function SupportQueryCard({
       const res = await fetchWithTimeout(`/api/admin/support/${encodeURIComponent(query.id)}`, {
         method: "DELETE",
       });
+      if (res.status === 401) {
+        setConfirmDelete(false);
+        onUnauthorized();
+        return;
+      }
       const json = await res.json().catch(() => ({}));
       if (!res.ok) {
         setFeedback({ type: "err", text: json?.error ?? "Failed to delete query." });
@@ -311,11 +343,13 @@ function SupportQueryCard({
         </label>
 
         <label className="block">
-          <span className="mb-1 block font-mono text-[10px] uppercase tracking-wider text-white/45">
-            Admin Notes
+          <span className="mb-1 flex items-center justify-between font-mono text-[10px] uppercase tracking-wider text-white/45">
+            <span>Admin Notes</span>
+            <span className="text-white/30">{notesDraft.length}/2000</span>
           </span>
           <textarea
             rows={2}
+            maxLength={2000}
             value={notesDraft}
             onChange={(e) => {
               setNotesDraft(e.target.value);
@@ -386,7 +420,7 @@ function SupportQueryCard({
 
 export default function AdminDashboard({ username }: AdminDashboardProps) {
   const router = useRouter();
-  const [data, setData] = useState<AdminOverviewData | null>(null);
+  const [data, setData] = useState<AdminOverviewResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
@@ -419,7 +453,7 @@ export default function AdminDashboard({ username }: AdminDashboardProps) {
       if (!res.ok) {
         throw new Error(json?.error ?? "Failed to load admin overview");
       }
-      setData(json as AdminOverviewData);
+      setData(json as AdminOverviewResponse);
     } catch (err: unknown) {
       setError(formatUserError(err, "Failed to load admin dashboard"));
     } finally {
@@ -439,6 +473,10 @@ export default function AdminDashboard({ username }: AdminDashboardProps) {
       const res = await fetchWithTimeout("/api/admin/logout", {
         method: "POST",
       });
+      if (res.status === 401) {
+        router.refresh();
+        return;
+      }
       if (!res.ok) {
         throw new Error("Could not sign out cleanly. Try again.");
       }
@@ -449,10 +487,83 @@ export default function AdminDashboard({ username }: AdminDashboardProps) {
     }
   }
 
-  const subjectsForTrim = useMemo(
-    () => (data?.subjects ?? []).filter((s) => s.trimester === trimester),
-    [data?.subjects, trimester]
-  );
+  const aggregatedSubjectsForTrim = useMemo<AggregatedTrimSubject[]>(() => {
+    const defaultCodes = new Set((data?.subjects ?? []).map((s) => s.code));
+    const map = new Map<
+      string,
+      {
+        subject: Subject;
+        isCustom: boolean;
+        hasActive: boolean;
+        isCustomPreferred: boolean;
+        archivedCount: number;
+      }
+    >();
+
+    for (const s of data?.subjects ?? []) {
+      if (s.trimester !== trimester) continue;
+      map.set(s.code, {
+        subject: s,
+        isCustom: Boolean(s.is_custom),
+        hasActive: true,
+        isCustomPreferred: Boolean(s.is_custom),
+        archivedCount: 0,
+      });
+    }
+
+    for (const list of Object.values(data?.profileSubjects ?? {})) {
+      for (const s of list) {
+        if (s.trimester !== trimester) continue;
+        const customFlag = Boolean(s.is_custom) || !defaultCodes.has(s.code);
+        const existing = map.get(s.code);
+        if (!s.is_archived) {
+          if (!existing) {
+            map.set(s.code, {
+              subject: s,
+              isCustom: customFlag,
+              hasActive: true,
+              isCustomPreferred: Boolean(s.is_custom),
+              archivedCount: 0,
+            });
+          } else {
+            if (!existing.hasActive || (Boolean(s.is_custom) && !existing.isCustomPreferred)) {
+              existing.subject = s;
+              existing.hasActive = true;
+              existing.isCustomPreferred = Boolean(s.is_custom);
+            }
+            if (customFlag) existing.isCustom = true;
+          }
+        } else {
+          if (!existing) {
+            map.set(s.code, {
+              subject: s,
+              isCustom: customFlag,
+              hasActive: false,
+              isCustomPreferred: false,
+              archivedCount: 1,
+            });
+          } else {
+            existing.archivedCount += 1;
+            if (customFlag) existing.isCustom = true;
+          }
+        }
+      }
+    }
+
+    return [...map.values()]
+      .map((entry) => ({
+        subject: entry.subject,
+        isCustom: entry.isCustom,
+        archivedCount: entry.archivedCount,
+        isArchivedOnly: !entry.hasActive && entry.archivedCount > 0,
+      }))
+      .sort(
+        (a, b) =>
+          Number(a.isArchivedOnly) - Number(b.isArchivedOnly) ||
+          a.subject.sort_order - b.subject.sort_order ||
+          TEXT_COLLATOR.compare(a.subject.code, b.subject.code)
+      );
+  }, [data?.subjects, data?.profileSubjects, trimester]);
 
   const availableTrimesters = useMemo(() => {
     const set = new Set<number>();
@@ -461,7 +572,7 @@ export default function AdminDashboard({ username }: AdminDashboardProps) {
     }
     for (const list of Object.values(data?.profileSubjects ?? {})) {
       for (const s of list) {
-        if (!s.is_archived) set.add(s.trimester);
+        set.add(s.trimester);
       }
     }
     return [...set].sort((a, b) => a - b);
@@ -651,6 +762,14 @@ export default function AdminDashboard({ username }: AdminDashboardProps) {
   const supportQueries = useMemo(() => data?.supportQueries ?? [], [data?.supportQueries]);
 
   const supportCounts = useMemo(() => {
+    if (data?.supportStats) {
+      return {
+        all: data.supportStats.total,
+        open: data.supportStats.open,
+        in_progress: data.supportStats.in_progress,
+        resolved: data.supportStats.resolved,
+      };
+    }
     let open = 0;
     let inProgress = 0;
     let resolved = 0;
@@ -665,7 +784,7 @@ export default function AdminDashboard({ username }: AdminDashboardProps) {
       in_progress: inProgress,
       resolved,
     };
-  }, [supportQueries]);
+  }, [data?.supportStats, supportQueries]);
 
   const openSupportCount = data?.openSupportCount ?? (supportCounts.open + supportCounts.in_progress);
 
@@ -686,8 +805,8 @@ export default function AdminDashboard({ username }: AdminDashboardProps) {
 
   const subjectStats = useMemo(() => {
     const accMap = new Map<string, { count: number; sum: number; min: number; max: number }>();
-    for (const s of subjectsForTrim) {
-      accMap.set(s.code, { count: 0, sum: 0, min: Infinity, max: -Infinity });
+    for (const entry of aggregatedSubjectsForTrim) {
+      accMap.set(entry.subject.code, { count: 0, sum: 0, min: Infinity, max: -Infinity });
     }
     for (const item of enrichedProfiles) {
       for (const [code, grandTotal] of item.trimEvaluatedTotals) {
@@ -699,17 +818,20 @@ export default function AdminDashboard({ username }: AdminDashboardProps) {
         if (grandTotal < acc.min) acc.min = grandTotal;
       }
     }
-    return subjectsForTrim.map((s) => {
-      const acc = accMap.get(s.code)!;
+    return aggregatedSubjectsForTrim.map((entry) => {
+      const acc = accMap.get(entry.subject.code)!;
       return {
-        subject: s,
+        subject: entry.subject,
+        isCustom: entry.isCustom,
+        archivedCount: entry.archivedCount,
+        isArchivedOnly: entry.isArchivedOnly,
         count: acc.count,
         avg: acc.count > 0 ? acc.sum / acc.count : 0,
         max: acc.count > 0 ? acc.max : 0,
         min: acc.count > 0 ? acc.min : 0,
       };
     });
-  }, [subjectsForTrim, enrichedProfiles]);
+  }, [aggregatedSubjectsForTrim, enrichedProfiles]);
 
   const handleProfilePatched = useCallback(
     (
@@ -830,17 +952,23 @@ export default function AdminDashboard({ username }: AdminDashboardProps) {
       const prevItem = prevQueries.find((q) => q.id === updated.id);
       const nextQueries = prevQueries.map((q) => (q.id === updated.id ? updated : q));
       let nextOpenCount = prev.openSupportCount ?? 0;
-      if (prevItem) {
+      let nextSupportStats = prev.supportStats ? { ...prev.supportStats } : undefined;
+      if (prevItem && prevItem.status !== updated.status) {
         if (prevItem.status !== "resolved" && updated.status === "resolved") {
           nextOpenCount = Math.max(0, nextOpenCount - 1);
         } else if (prevItem.status === "resolved" && updated.status !== "resolved") {
           nextOpenCount += 1;
+        }
+        if (nextSupportStats) {
+          nextSupportStats[prevItem.status] = Math.max(0, nextSupportStats[prevItem.status] - 1);
+          nextSupportStats[updated.status] += 1;
         }
       }
       return {
         ...prev,
         supportQueries: nextQueries,
         openSupportCount: nextOpenCount,
+        ...(nextSupportStats ? { supportStats: nextSupportStats } : {}),
       };
     });
   }, []);
@@ -855,10 +983,17 @@ export default function AdminDashboard({ username }: AdminDashboardProps) {
         removed && removed.status !== "resolved"
           ? Math.max(0, (prev.openSupportCount ?? 0) - 1)
           : (prev.openSupportCount ?? 0);
+      let nextSupportStats = prev.supportStats ? { ...prev.supportStats } : undefined;
+      if (removed && nextSupportStats) {
+        nextSupportStats[removed.status] = Math.max(0, nextSupportStats[removed.status] - 1);
+        nextSupportStats.total = Math.max(0, nextSupportStats.total - 1);
+        nextSupportStats.truncated = nextSupportStats.total > nextQueries.length;
+      }
       return {
         ...prev,
         supportQueries: nextQueries,
         openSupportCount: nextOpenCount,
+        ...(nextSupportStats ? { supportStats: nextSupportStats } : {}),
       };
     });
   }, []);
@@ -870,17 +1005,21 @@ export default function AdminDashboard({ username }: AdminDashboardProps) {
       "Name",
       "Reg No",
       `Trimester ${trimester} Avg`,
-      ...subjectsForTrim.map((s) => `${s.code} (${s.short_name})`),
+      ...aggregatedSubjectsForTrim.map(({ subject: s, isArchivedOnly }) =>
+        isArchivedOnly ? `${s.code} (${s.short_name}) [Archived]` : `${s.code} (${s.short_name})`
+      ),
       "Recovery PIN",
       "Recovery Key",
       "Devices",
     ];
     const rows = filteredProfiles.map((item) => {
-      const subjectScores = subjectsForTrim.map((s) => {
+      const subjectScores = aggregatedSubjectsForTrim.map(({ subject: s }) => {
         const m = item.marksByCode?.get(s.code);
         if (!m) return "";
-        const subj = item.subjectsByCode.get(s.code) ?? s;
-        return computeGrade(m, getEffectiveSplitUp(subj)).percentage.toFixed(1);
+        const subj = item.subjectsByCode.get(s.code);
+        if (subj && subj.trimester !== trimester) return "";
+        const grade = computeGrade(m, getEffectiveSplitUp(subj ?? s));
+        return grade.evaluatedMax > 0 ? grade.percentage.toFixed(1) : "";
       });
       return [
         item.profile.id,
@@ -957,12 +1096,12 @@ export default function AdminDashboard({ username }: AdminDashboardProps) {
           >
             Export CSV
           </button>
-          <a
+          <Link
             href="/"
             className="inline-flex h-8 items-center justify-center rounded-xl border border-white/15 bg-white/5 px-3 font-mono text-xs text-white/80 transition-colors hover:bg-white/10"
           >
             Student View
-          </a>
+          </Link>
           <button
             type="button"
             disabled={loggingOut}
@@ -1029,7 +1168,7 @@ export default function AdminDashboard({ username }: AdminDashboardProps) {
               { key: "students", label: `Students (${filteredProfiles.length})` },
               { key: "subjects", label: "Subjects" },
               { key: "support", label: `Support (${openSupportCount})` },
-              { key: "security", label: `Security Log (${data.securityEvents.length})` },
+              { key: "security", label: `Security Log (${data.securityEventsTotal ?? data.securityEvents.length})` },
             ] as { key: TabKey; label: string }[]
           ).map((t) => {
             const hasAlertBadge = t.key === "support" && openSupportCount > 0;
@@ -1240,15 +1379,34 @@ export default function AdminDashboard({ username }: AdminDashboardProps) {
               No subjects configured for Trimester {trimester}.
             </div>
           )}
-          {subjectStats.map(({ subject, count, avg, max, min }) => {
+          {subjectStats.map(({ subject, isCustom, archivedCount, isArchivedOnly, count, avg, max, min }) => {
             const color = getSubjectColor(subject.code, subject.color_hex);
             return (
-              <div key={subject.code} className="glass-card--static rounded-2xl p-4">
-                <div className="flex items-center justify-between">
-                  <span className="font-mono text-xs font-semibold" style={{ color: color.accent }}>
-                    {subject.code} · {subject.short_name}
-                  </span>
-                  <span className="font-mono text-[11px] text-white/45">{count} entered</span>
+              <div
+                key={subject.code}
+                className={`glass-card--static rounded-2xl p-4 ${isArchivedOnly ? "opacity-75" : ""}`}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+                    <span className="font-mono text-xs font-semibold" style={{ color: color.accent }}>
+                      {subject.code} · {subject.short_name}
+                    </span>
+                    {isCustom && (
+                      <span className="rounded-full bg-sky-500/15 px-1.5 py-0.5 font-mono text-[9px] text-sky-300">
+                        Custom
+                      </span>
+                    )}
+                    {isArchivedOnly ? (
+                      <span className="rounded-full border border-amber-400/25 bg-amber-500/10 px-1.5 py-0.5 font-mono text-[9px] text-amber-200">
+                        Archived
+                      </span>
+                    ) : archivedCount > 0 ? (
+                      <span className="rounded-full border border-amber-400/20 bg-amber-500/10 px-1.5 py-0.5 font-mono text-[9px] text-amber-200/80">
+                        {archivedCount} archived
+                      </span>
+                    ) : null}
+                  </div>
+                  <span className="shrink-0 font-mono text-[11px] text-white/45">{count} entered</span>
                 </div>
                 <h3 className="mt-1 truncate font-serif text-base font-semibold text-white">
                   {subject.full_name}
@@ -1311,6 +1469,14 @@ export default function AdminDashboard({ username }: AdminDashboardProps) {
             ))}
           </div>
 
+          {(data.supportStats?.truncated ||
+            (data.supportStats && data.supportStats.total > supportQueries.length)) && (
+            <div className="rounded-xl border border-amber-400/25 bg-amber-500/10 px-3.5 py-2 font-mono text-[11px] text-amber-200">
+              Showing latest {supportQueries.length} of {data.supportStats.total} support queries (
+              {openSupportCount} open or in progress total).
+            </div>
+          )}
+
           {filteredSupportQueries.length === 0 ? (
             <div className="glass-card--static rounded-2xl border border-dashed border-white/10 py-12 text-center font-mono text-xs text-white/45">
               {supportQueries.length === 0
@@ -1327,6 +1493,7 @@ export default function AdminDashboard({ username }: AdminDashboardProps) {
                   onOpenStudent={(pid) => setSelectedProfileId(pid)}
                   onUpdated={handleSupportUpdated}
                   onDeleted={handleSupportDeleted}
+                  onUnauthorized={() => router.refresh()}
                 />
               ))}
             </div>
@@ -1336,7 +1503,15 @@ export default function AdminDashboard({ username }: AdminDashboardProps) {
 
       {/* TAB 4: SECURITY LOG */}
       {tab === "security" && (
-        <section className="glass-card--static overflow-hidden rounded-2xl">
+        <section className="space-y-3">
+          {typeof data.securityEventsTotal === "number" &&
+            data.securityEventsTotal > data.securityEvents.length && (
+              <div className="rounded-xl border border-white/15 bg-white/[0.04] px-3.5 py-2 font-mono text-[11px] text-white/70">
+                Showing latest {data.securityEvents.length} of {data.securityEventsTotal} security
+                events.
+              </div>
+            )}
+          <div className="glass-card--static overflow-hidden rounded-2xl">
           <div className="overflow-x-auto">
             <table className="w-full text-left font-mono text-xs">
               <thead>
@@ -1398,6 +1573,7 @@ export default function AdminDashboard({ username }: AdminDashboardProps) {
                 )}
               </tbody>
             </table>
+          </div>
           </div>
         </section>
       )}

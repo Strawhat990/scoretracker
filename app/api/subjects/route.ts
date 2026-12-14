@@ -89,7 +89,7 @@ export async function POST(req: Request) {
       logEvent("warn", "csrf_origin_rejected", { requestId, route: "/api/subjects" });
       return NextResponse.json({ error: "Forbidden origin" }, { status: 403 });
     }
-    if (!verifyJsonContentType(req)) {
+    if (!verifyJsonContentType(req, { allowEmptyBody: false })) {
       return NextResponse.json({ error: "Unsupported content type" }, { status: 415 });
     }
 
@@ -120,7 +120,7 @@ export async function POST(req: Request) {
     }
 
     const supabase = getSupabaseAdmin();
-    const ensured = await ensureProfileSubjectsInitialized(supabase, auth.profileId);
+    const ensured = await ensureProfileSubjectsInitialized(supabase, auth.profileId, requestId);
     if (!ensured.ok) {
       return NextResponse.json({ error: ensured.error }, { status: ensured.status });
     }
@@ -176,6 +176,12 @@ export async function POST(req: Request) {
         return NextResponse.json({ error: "Subject code already exists" }, { status: 409 });
       }
       if (isMissingRelationError(insErr)) {
+        logEvent("error", "subject_create_migration_missing", {
+          requestId,
+          route: "/api/subjects",
+          code: insErr.code,
+          error: insErr.message,
+        });
         return NextResponse.json(
           { error: "Custom subjects require the latest database migration." },
           { status: 503 }
@@ -192,12 +198,19 @@ export async function POST(req: Request) {
     const reloaded = await loadProfileSubjectsOrDefaults(supabase, auth.profileId, {
       includeArchived: true,
     });
+    if (reloaded.error) {
+      logEvent("warn", "subject_create_reload_failed", {
+        requestId,
+        route: "/api/subjects",
+        error: reloaded.error.message,
+      });
+    }
 
     return NextResponse.json(
       {
         ok: true,
         subject: mapProfileSubjectRow(inserted as ProfileSubjectDbRow),
-        subjects: reloaded.subjects,
+        ...(reloaded.error ? {} : { subjects: reloaded.subjects }),
       },
       { status: 201, headers: NO_STORE_HEADERS }
     );
@@ -214,7 +227,7 @@ export async function PUT(req: Request) {
       logEvent("warn", "csrf_origin_rejected", { requestId, route: "/api/subjects" });
       return NextResponse.json({ error: "Forbidden origin" }, { status: 403 });
     }
-    if (!verifyJsonContentType(req)) {
+    if (!verifyJsonContentType(req, { allowEmptyBody: false })) {
       return NextResponse.json({ error: "Unsupported content type" }, { status: 415 });
     }
 
@@ -248,6 +261,16 @@ export async function PUT(req: Request) {
     const bulk = parsed.data;
 
     if (bulk.action !== "reorder") {
+      const { data: defaults, error: defErr } = await getCachedSubjects();
+      if (defErr || !defaults || defaults.length === 0) {
+        logEvent("error", "subjects_reset_defaults_failed", {
+          requestId,
+          route: "/api/subjects",
+          error: defErr?.message ?? "Default subjects unavailable",
+        });
+        return NextResponse.json({ error: "Failed to load default subjects" }, { status: 500 });
+      }
+
       const { error: delErr } = await supabase
         .from("profile_subjects")
         .delete()
@@ -255,6 +278,12 @@ export async function PUT(req: Request) {
 
       if (delErr) {
         if (isMissingRelationError(delErr)) {
+          logEvent("error", "subjects_reset_migration_missing", {
+            requestId,
+            route: "/api/subjects",
+            code: delErr.code,
+            error: delErr.message,
+          });
           return NextResponse.json(
             { error: "Custom subjects require the latest database migration." },
             { status: 503 }
@@ -268,21 +297,75 @@ export async function PUT(req: Request) {
         return NextResponse.json({ error: "Failed to reset subjects" }, { status: 500 });
       }
 
-      const { data: defaults, error: defErr } = await getCachedSubjects();
-      if (defErr) {
-        return NextResponse.json({ error: "Failed to load default subjects" }, { status: 500 });
+      const profTable = supabase.from("profiles") as unknown as {
+        update?: (patch: Record<string, unknown>) => {
+          eq: (col: string, val: string) => PromiseLike<{
+            error: { code?: string; message: string } | null;
+          }>;
+        };
+      };
+      if (typeof profTable?.update === "function") {
+        const { error: profResetErr } = await profTable
+          .update({ has_custom_subjects: false, updated_at: new Date().toISOString() })
+          .eq("id", auth.profileId);
+        if (profResetErr && !isMissingRelationError(profResetErr)) {
+          logEvent("error", "subjects_reset_profile_flag_failed", {
+            requestId,
+            route: "/api/subjects",
+            error: profResetErr.message,
+          });
+          return NextResponse.json({ error: "Failed to reset subjects" }, { status: 500 });
+        }
+      }
+
+      const defaultCodes = new Set(defaults.map((d) => d.code));
+      const marksTable = supabase.from("marks") as unknown as {
+        select?: (...args: unknown[]) => any;
+        delete?: (...args: unknown[]) => any;
+      };
+      if (typeof marksTable?.select === "function" && typeof marksTable?.delete === "function") {
+        const { data: markRows, error: marksListErr } = await marksTable
+          .select("subject_code")
+          .eq("profile_id", auth.profileId);
+        if (marksListErr) {
+          logEvent("error", "subjects_reset_marks_lookup_failed", {
+            requestId,
+            route: "/api/subjects",
+            error: marksListErr.message,
+          });
+          return NextResponse.json({ error: "Failed to clean up custom subject marks" }, { status: 500 });
+        }
+        const customCodes = Array.isArray(markRows)
+          ? markRows
+              .map((r: { subject_code?: string }) => r.subject_code)
+              .filter((c): c is string => typeof c === "string" && !defaultCodes.has(c))
+          : [];
+        if (customCodes.length > 0) {
+          const delMarksQuery = marksTable.delete().eq("profile_id", auth.profileId);
+          if (typeof delMarksQuery?.in === "function") {
+            const { error: marksDelErr } = await delMarksQuery.in("subject_code", customCodes);
+            if (marksDelErr) {
+              logEvent("error", "subjects_reset_marks_delete_failed", {
+                requestId,
+                route: "/api/subjects",
+                error: marksDelErr.message,
+              });
+              return NextResponse.json({ error: "Failed to clean up custom subject marks" }, { status: 500 });
+            }
+          }
+        }
       }
 
       return NextResponse.json(
         {
           ok: true,
-          subjects: (defaults ?? []).map(mapDefaultSubject),
+          subjects: defaults.map(mapDefaultSubject),
         },
         { headers: NO_STORE_HEADERS }
       );
     }
 
-    const ensured = await ensureProfileSubjectsInitialized(supabase, auth.profileId);
+    const ensured = await ensureProfileSubjectsInitialized(supabase, auth.profileId, requestId);
     if (!ensured.ok) {
       return NextResponse.json({ error: ensured.error }, { status: ensured.status });
     }
@@ -323,6 +406,18 @@ export async function PUT(req: Request) {
 
     const failed = results.find((r) => r.error);
     if (failed?.error) {
+      if (isMissingRelationError(failed.error)) {
+        logEvent("error", "subjects_reorder_migration_missing", {
+          requestId,
+          route: "/api/subjects",
+          code: failed.error.code,
+          error: failed.error.message,
+        });
+        return NextResponse.json(
+          { error: "Custom subjects require the latest database migration." },
+          { status: 503 }
+        );
+      }
       logEvent("error", "subjects_reorder_failed", {
         requestId,
         route: "/api/subjects",
@@ -334,9 +429,19 @@ export async function PUT(req: Request) {
     const reloaded = await loadProfileSubjectsOrDefaults(supabase, auth.profileId, {
       includeArchived: true,
     });
+    if (reloaded.error) {
+      logEvent("warn", "subjects_reorder_reload_failed", {
+        requestId,
+        route: "/api/subjects",
+        error: reloaded.error.message,
+      });
+    }
 
     return NextResponse.json(
-      { ok: true, subjects: reloaded.subjects },
+      {
+        ok: true,
+        ...(reloaded.error ? {} : { subjects: reloaded.subjects }),
+      },
       { headers: NO_STORE_HEADERS }
     );
   } catch (err) {

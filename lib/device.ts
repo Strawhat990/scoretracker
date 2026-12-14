@@ -575,7 +575,7 @@ export interface SubjectUpdatePayload {
 export interface SubjectMutationResponse {
   ok: true;
   subject: Subject;
-  subjects: Subject[];
+  subjects?: Subject[];
   renamedFrom?: string;
   renamedTo?: string;
 }
@@ -584,7 +584,7 @@ export interface SubjectDeleteResponse {
   ok: true;
   archived?: boolean;
   deleted?: boolean;
-  subjects: Subject[];
+  subjects?: Subject[];
 }
 
 export type SubjectsBulkPayload =
@@ -615,7 +615,7 @@ export function updateCachedSubjectsAndPending(
   renamedTo?: string,
   removedCode?: string
 ): void {
-  if (typeof window === "undefined") return;
+  if (typeof window === "undefined" || !Array.isArray(subjects)) return;
 
   const activeSubjects = subjects.filter((s) => !s.is_archived);
   const activeCodes = new Set(activeSubjects.map((s) => s.code));
@@ -777,15 +777,20 @@ export async function deleteSubject(
     "DELETE"
   );
   if (Array.isArray(data.subjects)) {
-    updateCachedSubjectsAndPending(data.subjects, undefined, undefined, code);
+    updateCachedSubjectsAndPending(
+      data.subjects,
+      undefined,
+      undefined,
+      purgeMarks ? code : undefined
+    );
   }
   return data;
 }
 
 export async function reorderOrResetSubjects(
   payload: SubjectsBulkPayload
-): Promise<{ ok: true; subjects: Subject[] }> {
-  const data = await requestJsonOrThrow<{ ok: true; subjects: Subject[] }>(
+): Promise<{ ok: true; subjects?: Subject[] }> {
+  const data = await requestJsonOrThrow<{ ok: true; subjects?: Subject[] }>(
     "/api/subjects",
     "Failed to update subjects",
     payload,

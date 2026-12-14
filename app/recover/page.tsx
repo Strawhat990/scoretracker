@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
@@ -271,12 +272,12 @@ export default function RecoverPage() {
       </div>
 
       <div className="mt-6 flex flex-col items-center gap-2 text-center">
-        <a
+        <Link
           href="/"
           className="font-mono text-xs text-white/50 transition-colors hover:text-white/80"
         >
           ← Back to Grade Tracker
-        </a>
+        </Link>
         <p className="text-[11px] text-white/35 font-mono">
           No Recovery PIN or Key set? Contact Philip Samuel Rajan A Y
         </p>

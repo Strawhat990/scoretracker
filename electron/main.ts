@@ -33,13 +33,68 @@ import { URL } from "url";
 // ─── Configuration ───────────────────────────────────────────────────────────
 
 const PROD_URL = "https://scoretracker-lyart.vercel.app/";
+const PROD_ORIGIN = new URL(PROD_URL).origin;
 
-/** Origins the renderer may navigate to or open externally. */
-const ALLOWED_ORIGINS = new Set([
-  "https://scoretracker-lyart.vercel.app",
-]);
+function resolveAppTarget(): { appUrl: string; appOrigin: string; allowedOrigins: Set<string> } {
+  const envUrl = !app.isPackaged ? process.env.ELECTRON_APP_URL?.trim() : undefined;
+  if (envUrl) {
+    try {
+      const parsed = new URL(envUrl);
+      if (parsed.protocol === "http:" || parsed.protocol === "https:") {
+        return {
+          appUrl: parsed.toString(),
+          appOrigin: parsed.origin,
+          allowedOrigins: new Set([parsed.origin]),
+        };
+      }
+    } catch {
+      // Ignore malformed ELECTRON_APP_URL and fall back to PROD_URL
+    }
+  }
+  return {
+    appUrl: PROD_URL,
+    appOrigin: PROD_ORIGIN,
+    allowedOrigins: new Set([PROD_ORIGIN]),
+  };
+}
+
+const { appUrl: APP_URL, appOrigin: APP_ORIGIN, allowedOrigins: ALLOWED_ORIGINS } =
+  resolveAppTarget();
 
 const SESSION_PARTITION = "persist:mba-tracker"; // named = survives restarts
+
+function isAllowedOriginUrl(rawUrl: string): boolean {
+  try {
+    const parsed = new URL(rawUrl);
+    if (app.isPackaged) {
+      return parsed.protocol === "https:" && parsed.origin === PROD_ORIGIN;
+    }
+    return (
+      (parsed.protocol === "http:" || parsed.protocol === "https:") &&
+      ALLOWED_ORIGINS.has(parsed.origin)
+    );
+  } catch {
+    return false;
+  }
+}
+
+function isSafeMailtoUrl(rawUrl: unknown): rawUrl is string {
+  if (typeof rawUrl !== "string") return false;
+  if (rawUrl.length <= 7 || rawUrl.length > 2048) return false;
+  if (/[\x00-\x1f\x7f]/.test(rawUrl)) return false;
+  if (!rawUrl.toLowerCase().startsWith("mailto:")) return false;
+  try {
+    const parsed = new URL(rawUrl);
+    return parsed.protocol === "mailto:" && parsed.pathname.trim().length > 0;
+  } catch {
+    return false;
+  }
+}
+
+function resolveWindowIcon(): string | undefined {
+  const candidate = path.join(__dirname, "..", "electron", "resources", "icon.png");
+  return fs.existsSync(candidate) ? candidate : undefined;
+}
 
 interface WindowState {
   width: number;
@@ -52,8 +107,69 @@ interface WindowState {
 
 let mainWindow: BrowserWindow | null = null;
 
+function attachNavigationGuards(
+  contents: Electron.WebContents,
+  ses: Electron.Session,
+  windowIcon: string | undefined
+) {
+  // ── Disallow <webview> attachment ─────────────────────────────────────────
+  contents.on("will-attach-webview", (event) => {
+    event.preventDefault();
+  });
+
+  // ── Block navigation to non-allow-listed origins ──────────────────────────
+  contents.on("will-navigate", (event, url) => {
+    if (!isAllowedOriginUrl(url)) {
+      event.preventDefault();
+    }
+  });
+
+  // ── Keep same-origin popups in-app; open external https/mailto externally ─
+  contents.setWindowOpenHandler(({ url }) => {
+    if (isAllowedOriginUrl(url)) {
+      return {
+        action: "allow",
+        overrideBrowserWindowOptions: {
+          parent: mainWindow ?? undefined,
+          autoHideMenuBar: true,
+          backgroundColor: "#0a0e1a",
+          ...(windowIcon ? { icon: windowIcon } : {}),
+          webPreferences: {
+            contextIsolation: true,
+            nodeIntegration: false,
+            sandbox: true,
+            webSecurity: true,
+            allowRunningInsecureContent: false,
+            experimentalFeatures: false,
+            navigateOnDragDrop: false,
+            session: ses,
+            preload: path.join(__dirname, "preload.js"),
+          },
+        },
+      };
+    }
+
+    try {
+      const parsed = new URL(url);
+      if (parsed.protocol === "https:") {
+        void shell.openExternal(parsed.toString()).catch(() => {});
+      } else if (isSafeMailtoUrl(url)) {
+        void shell.openExternal(url).catch(() => {});
+      }
+    } catch {
+      // ignore invalid URLs
+    }
+    return { action: "deny" };
+  });
+
+  contents.on("did-create-window", (childWindow) => {
+    attachNavigationGuards(childWindow.webContents, ses, windowIcon);
+  });
+}
+
 function createWindow(savedState: WindowState | null) {
   const ses = session.fromPartition(SESSION_PARTITION, { cache: true });
+  const windowIcon = resolveWindowIcon();
 
   // ── Permission handler: deny everything except clipboard-read (nice-to-have)
   ses.setPermissionRequestHandler((_webContents, permission, callback) => {
@@ -65,17 +181,7 @@ function createWindow(savedState: WindowState | null) {
   ses.webRequest.onBeforeRequest(
     { urls: ["http://*/*", "https://*/*"] },
     (details, callback) => {
-      try {
-        const { protocol, hostname } = new URL(details.url);
-        const allowed =
-          protocol === "https:" &&
-          (hostname === "scoretracker-lyart.vercel.app" ||
-            hostname === "vitals.vercel-insights.com" ||
-            hostname === "va.vercel-scripts.com");
-        callback({ cancel: !allowed });
-      } catch {
-        callback({ cancel: true });
-      }
+      callback({ cancel: !isAllowedOriginUrl(details.url) });
     }
   );
 
@@ -88,6 +194,7 @@ function createWindow(savedState: WindowState | null) {
     minWidth: 380,
     minHeight: 540,
     title: "MBA Grade Tracker",
+    ...(windowIcon ? { icon: windowIcon } : {}),
     // macOS: use system title bar so window feels native on all platforms
     titleBarStyle: process.platform === "darwin" ? "hiddenInset" : "default",
     backgroundColor: "#0a0e1a", // matches app background — no white flash on load
@@ -104,51 +211,25 @@ function createWindow(savedState: WindowState | null) {
     },
   });
 
-  // ── Disallow <webview> attachment ─────────────────────────────────────────
-  mainWindow.webContents.on("will-attach-webview", (event) => {
-    event.preventDefault();
-  });
-
-  // ── Block navigation to non-allow-listed origins ──────────────────────────
-  mainWindow.webContents.on("will-navigate", (event, url) => {
-    try {
-      const { origin } = new URL(url);
-      if (!ALLOWED_ORIGINS.has(origin)) {
-        event.preventDefault();
-      }
-    } catch {
-      event.preventDefault();
-    }
-  });
+  attachNavigationGuards(mainWindow.webContents, ses, windowIcon);
 
   // ── Show offline fallback instead of blank screen on load failure ─────────
   mainWindow.webContents.on(
     "did-fail-load",
     (_event, errorCode, _errorDescription, validatedURL, isMainFrame) => {
       if (!isMainFrame || errorCode === -3) return; // ignore ERR_ABORTED
-      if (validatedURL.startsWith("https://scoretracker-lyart.vercel.app")) {
-        mainWindow?.loadFile(path.join(__dirname, "offline.html"));
+      try {
+        if (new URL(validatedURL).origin === APP_ORIGIN) {
+          mainWindow?.loadFile(path.join(__dirname, "offline.html"));
+        }
+      } catch {
+        // ignore invalid validatedURL
       }
     }
   );
 
-  // ── Block new windows / popups ────────────────────────────────────────────
-  mainWindow.webContents.setWindowOpenHandler(({ url }) => {
-    // Open external links in the user's browser, never inside Electron,
-    // and only for https: URLs in the allow-list.
-    try {
-      const parsed = new URL(url);
-      if (parsed.protocol === "https:" && ALLOWED_ORIGINS.has(parsed.origin)) {
-        shell.openExternal(url);
-      }
-    } catch {
-      // ignore
-    }
-    return { action: "deny" };
-  });
-
   // ── Load the app ──────────────────────────────────────────────────────────
-  mainWindow.loadURL(PROD_URL);
+  mainWindow.loadURL(APP_URL);
 
   // ── DevTools: only in development ─────────────────────────────────────────
   if (!app.isPackaged) {
@@ -274,9 +355,26 @@ ipcMain.handle("get-native-theme", () => {
   return { shouldUseDarkColors: nativeTheme.shouldUseDarkColors };
 });
 
-// Retry loading production URL from offline fallback page
+// Retry loading app URL from offline fallback page
 ipcMain.handle("retry-load", () => {
   if (mainWindow && !mainWindow.isDestroyed()) {
-    mainWindow.loadURL(PROD_URL);
+    mainWindow.loadURL(APP_URL);
+  }
+});
+
+// Safely open validated mailto: links in the OS default mail client
+ipcMain.handle("open-external-mail", async (event, mailtoUrl: unknown) => {
+  const senderUrl = event.senderFrame?.url ?? "";
+  if (!isAllowedOriginUrl(senderUrl)) {
+    return false;
+  }
+  if (!isSafeMailtoUrl(mailtoUrl)) {
+    return false;
+  }
+  try {
+    await shell.openExternal(mailtoUrl);
+    return true;
+  } catch {
+    return false;
   }
 });

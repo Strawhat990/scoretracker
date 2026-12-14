@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useRouter } from "next/navigation";
 import {
   EXTRA_ITEM_BY_KEY,
   ExtraKey,
@@ -92,6 +93,7 @@ export default function AdminProfileDrawer({
   onDeviceToggled,
   onDeleted,
 }: AdminProfileDrawerProps) {
+  const router = useRouter();
   const [name, setName] = useState(profile.name ?? "");
   const [regNo, setRegNo] = useState(profile.reg_no ?? "");
   const [newPin, setNewPin] = useState("");
@@ -211,6 +213,10 @@ export default function AdminProfileDrawer({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
       });
+      if (res.status === 401) {
+        router.refresh();
+        return;
+      }
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
         setProfileMsg({ type: "err", text: data?.error ?? "Update failed" });
@@ -222,8 +228,17 @@ export default function AdminProfileDrawer({
       const patch: Partial<Pick<AdminProfile, "name" | "reg_no" | "hasRecoveryPin" | "hasRecoveryKey" | "updated_at">> = {
         updated_at: data.updatedAt ?? new Date().toISOString(),
       };
-      if ("name" in payload) patch.name = (payload.name as string | null) ?? null;
-      if ("reg_no" in payload) patch.reg_no = (payload.reg_no as string | null) ?? null;
+      if ("name" in payload) {
+        const nextName = (payload.name as string | null) ?? null;
+        patch.name = nextName;
+        setName(nextName ?? "");
+      }
+      if ("reg_no" in payload) {
+        const rawReg = (payload.reg_no as string | null) ?? null;
+        const normalizedReg = rawReg ? rawReg.toUpperCase() : null;
+        patch.reg_no = normalizedReg;
+        setRegNo(normalizedReg ?? "");
+      }
       if (payload.clearRecoveryPin) patch.hasRecoveryPin = false;
       else if (payload.recoveryPin) patch.hasRecoveryPin = true;
       if (payload.clearRecoveryKey) patch.hasRecoveryKey = false;
@@ -244,7 +259,7 @@ export default function AdminProfileDrawer({
     await patchProfile(
       {
         name: name.trim() || null,
-        reg_no: regNo.trim() || null,
+        reg_no: regNo.trim() ? regNo.trim().toUpperCase() : null,
         ...(newPin ? { recoveryPin: newPin } : {}),
       },
       "Profile updated"
@@ -259,6 +274,10 @@ export default function AdminProfileDrawer({
         `/api/admin/profiles/${encodeURIComponent(profile.id)}/sync-code`,
         { method: "POST" }
       );
+      if (res.status === 401) {
+        router.refresh();
+        return;
+      }
       const data = await res.json().catch(() => ({}));
       if (!res.ok || !data?.code) {
         setProfileMsg({ type: "err", text: data?.error ?? "Could not generate code" });
@@ -273,6 +292,8 @@ export default function AdminProfileDrawer({
   }
 
   function updateDraftField(code: string, fieldKey: string, val: number | null) {
+    const subj = subjects.find((s) => s.code === code);
+    if (subj?.is_archived) return;
     setDraftMarks((prev) => ({
       ...prev,
       [code]: writeDraftField(prev[code] ?? {}, fieldKey, val),
@@ -287,6 +308,8 @@ export default function AdminProfileDrawer({
     subKey: string,
     val: number | null
   ) {
+    const subj = subjects.find((s) => s.code === code);
+    if (subj?.is_archived) return;
     const sub = comp.subItems;
     if (!sub) return;
     const subKeys = getSubItemKeys(comp);
@@ -314,6 +337,7 @@ export default function AdminProfileDrawer({
   async function handleSaveSubject(code: string): Promise<boolean> {
     const m = draftMarks[code] ?? {};
     const subj = subjects.find((s) => s.code === code);
+    if (subj?.is_archived) return false;
     const splitUp = subj ? getEffectiveSplitUp(subj) : getDefaultSplitUp(code);
     setSavingSubjects((prev) => new Set(prev).add(code));
     setSubjectNotice((prev) => {
@@ -378,6 +402,10 @@ export default function AdminProfileDrawer({
           body: JSON.stringify(payload),
         }
       );
+      if (res.status === 401) {
+        router.refresh();
+        return false;
+      }
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
         setSubjectNotice((prev) => ({
@@ -425,6 +453,10 @@ export default function AdminProfileDrawer({
           body: JSON.stringify({ marks: value }),
         }
       );
+      if (res.status === 401) {
+        router.refresh();
+        return false;
+      }
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
         setExtraNotice({ type: "err", text: data?.error ?? `Failed to save ${label}` });
@@ -473,6 +505,10 @@ export default function AdminProfileDrawer({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ revoked: !device.revoked_at }),
       });
+      if (res.status === 401) {
+        router.refresh();
+        return;
+      }
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
         setDeviceError(data?.error ?? "Failed to update device status.");
@@ -494,6 +530,10 @@ export default function AdminProfileDrawer({
       const res = await fetchWithTimeout(`/api/admin/profiles/${encodeURIComponent(profile.id)}`, {
         method: "DELETE",
       });
+      if (res.status === 401) {
+        router.refresh();
+        return;
+      }
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
         setDeleteError(data?.error ?? "Failed to delete profile.");
@@ -507,20 +547,25 @@ export default function AdminProfileDrawer({
     }
   }
 
-  const activeSubjects = useMemo(
-    () => subjects.filter((s) => !s.is_archived),
-    [subjects]
-  );
-  const displaySubjects = activeSubjects.length > 0 ? activeSubjects : subjects;
   const trimesters = useMemo(
-    () => [...new Set(displaySubjects.map((s) => s.trimester))].sort((a, b) => a - b),
-    [displaySubjects]
+    () => [...new Set(subjects.map((s) => s.trimester))].sort((a, b) => a - b),
+    [subjects]
   );
   const effectiveTrimester =
     trimesters.length === 0 || trimesters.includes(trimesterTab)
       ? trimesterTab
       : trimesters[0];
-  const visibleSubjects = displaySubjects.filter((s) => s.trimester === effectiveTrimester);
+  const visibleSubjects = useMemo(
+    () =>
+      subjects
+        .filter((s) => s.trimester === effectiveTrimester)
+        .sort(
+          (a, b) =>
+            Number(Boolean(a.is_archived)) - Number(Boolean(b.is_archived)) ||
+            a.sort_order - b.sort_order
+        ),
+    [subjects, effectiveTrimester]
+  );
   const visibleExtraItems = getExtraItemsForTrimester(effectiveTrimester);
 
   return (
@@ -730,7 +775,8 @@ export default function AdminProfileDrawer({
                   const splitUp = getEffectiveSplitUp(s);
                   const grade = computeGrade(m, splitUp);
                   const color = getSubjectColor(s.code, s.color_hex);
-                  const isDirty = dirtySubjects.has(s.code);
+                  const isArchived = Boolean(s.is_archived);
+                  const isDirty = !isArchived && dirtySubjects.has(s.code);
                   const notice = subjectNotice[s.code];
                   const subItemComps = splitUp.filter(
                     (comp) => comp.subItems && comp.subItems.count > 0
@@ -740,7 +786,9 @@ export default function AdminProfileDrawer({
                     <div
                       key={s.code}
                       className={`rounded-xl border p-3.5 ${
-                        isDirty
+                        isArchived
+                          ? "border-amber-400/20 bg-white/[0.015] opacity-80"
+                          : isDirty
                           ? "border-amber-400/35 bg-amber-500/[0.03]"
                           : "border-white/10 bg-white/[0.025]"
                       }`}
@@ -756,9 +804,9 @@ export default function AdminProfileDrawer({
                                 Custom
                               </span>
                             )}
-                            {s.is_archived && (
-                              <span className="rounded-full bg-white/10 px-1.5 py-0.5 font-mono text-[9px] text-white/55">
-                                Archived
+                            {isArchived && (
+                              <span className="rounded-full border border-amber-400/25 bg-amber-500/10 px-1.5 py-0.5 font-mono text-[9px] text-amber-200">
+                                Archived · Read-only
                               </span>
                             )}
                             {isDirty && (
@@ -778,14 +826,16 @@ export default function AdminProfileDrawer({
                               </span>
                             )}
                           </span>
-                          <button
-                            type="button"
-                            disabled={savingSubjects.has(s.code)}
-                            onClick={() => handleSaveSubject(s.code)}
-                            className="inline-flex h-7 items-center justify-center rounded-lg border border-sky-400/30 bg-sky-500/15 px-2.5 font-mono text-[11px] font-semibold text-sky-200 hover:bg-sky-500/25 disabled:opacity-40"
-                          >
-                            {savingSubjects.has(s.code) ? "…" : "Save"}
-                          </button>
+                          {!isArchived && (
+                            <button
+                              type="button"
+                              disabled={savingSubjects.has(s.code)}
+                              onClick={() => handleSaveSubject(s.code)}
+                              className="inline-flex h-7 items-center justify-center rounded-lg border border-sky-400/30 bg-sky-500/15 px-2.5 font-mono text-[11px] font-semibold text-sky-200 hover:bg-sky-500/25 disabled:opacity-40"
+                            >
+                              {savingSubjects.has(s.code) ? "…" : "Save"}
+                            </button>
+                          )}
                         </div>
                       </div>
 
@@ -803,7 +853,7 @@ export default function AdminProfileDrawer({
                               </span>
                               <MarkInput
                                 ariaLabel={`${s.code} ${comp.label}`}
-                                disabled={hasSub}
+                                disabled={isArchived || hasSub}
                                 value={readDraftField(m, comp.key)}
                                 max={comp.maxRaw}
                                 step={0.5}
@@ -841,11 +891,12 @@ export default function AdminProfileDrawer({
                                   </span>
                                   <MarkInput
                                     ariaLabel={`${s.code} ${comp.label} ${prefix}${idx + 1}`}
+                                    disabled={isArchived}
                                     value={readDraftField(m, sk)}
                                     max={sub.maxEach}
                                     step={0.5}
                                     onChange={(val) => updateSubItemField(s.code, comp, sk, val)}
-                                    className="glass-input px-1 py-1 text-xs"
+                                    className="glass-input px-1 py-1 text-xs disabled:opacity-60"
                                   />
                                 </label>
                               ))}

@@ -213,7 +213,7 @@ export default function DashboardClient({
   const inFlightKeysRef = useRef<Set<string>>(new Set());
   const inFlightKeepaliveRef = useRef<Set<string>>(new Set());
   const queuedFlushRef = useRef<Set<string>>(new Set());
-  const failedKeysRef = useRef<Record<string, "offline" | "error" | "auth_error">>({});
+  const failedKeysRef = useRef<Record<string, "offline" | "error" | "auth_error" | "rejected">>({});
   const dashboardSnapshotRef = useRef<DashboardResponse | null>(null);
   const serverSyncedOnceRef = useRef(false);
   const reauthPromiseRef = useRef<Promise<boolean> | null>(null);
@@ -251,7 +251,7 @@ export default function DashboardClient({
         setSaveState("offline");
         return;
       }
-      if (failures.includes("error")) {
+      if (failures.includes("error") || failures.includes("rejected")) {
         setSaveState("error");
         return;
       }
@@ -389,7 +389,7 @@ export default function DashboardClient({
             }
           } else if (err.status >= 400 && err.status < 500) {
             onQuarantine();
-            delete failedKeysRef.current[key];
+            failedKeysRef.current[key] = "rejected";
             setSyncNotice(err.message || errorFallback);
           } else {
             failedKeysRef.current[key] = "error";
@@ -470,6 +470,27 @@ export default function DashboardClient({
         writeJsonStorage(PENDING_MARKS_KEY, pendingMarksRef.current);
       };
 
+      const revertAndClearSubject = () => {
+        clearMatchingPending();
+        const snapMark = dashboardSnapshotRef.current?.marks.find(
+          (m) => m.subject_code === subjectCode
+        );
+        const baseMark: Partial<Marks> = snapMark
+          ? {
+              ...EMPTY_MARKS,
+              ...snapMark,
+              custom_marks: { ...(snapMark.custom_marks ?? {}) },
+            }
+          : { ...EMPTY_MARKS, custom_marks: {} };
+        const remainingPending = pendingMarksRef.current[subjectCode];
+        const restored = remainingPending
+          ? mergeMarksPatch(baseMark, remainingPending)
+          : baseMark;
+        const nextMap = { ...marksRef.current, [subjectCode]: restored };
+        marksRef.current = nextMap;
+        setMarks(nextMap);
+      };
+
       await executeQueuedSave(
         subjectCode,
         keepalive,
@@ -478,7 +499,7 @@ export default function DashboardClient({
           clearMatchingPending();
           updateCachedSnapshotMarks(subjectCode, snapshot);
         },
-        clearMatchingPending,
+        revertAndClearSubject,
         () => {
           void flushSubject(subjectCode, false);
         },
@@ -501,6 +522,18 @@ export default function DashboardClient({
         writeJsonStorage(PENDING_EXTRA_KEY, pendingExtraRef.current);
       };
 
+      const revertAndClearExtra = () => {
+        clearMatchingExtra();
+        const snapExtra = dashboardSnapshotRef.current?.extraMarks.find(
+          (r) => r.type === key
+        );
+        const restoredVal =
+          key in pendingExtraRef.current
+            ? (pendingExtraRef.current[key] ?? null)
+            : (snapExtra?.marks ?? null);
+        setExtraMarks((prev) => ({ ...prev, [key]: restoredVal }));
+      };
+
       await executeQueuedSave(
         timerKey,
         keepalive,
@@ -509,7 +542,7 @@ export default function DashboardClient({
           clearMatchingExtra();
           updateCachedSnapshotExtra(key, val);
         },
-        clearMatchingExtra,
+        revertAndClearExtra,
         () => {
           void flushExtra(key, false);
         },
@@ -572,6 +605,12 @@ export default function DashboardClient({
         setIsOffline(false);
         setLoadError(null);
         setLoadErrorIsNetwork(false);
+        for (const k of Object.keys(failedKeysRef.current)) {
+          if (failedKeysRef.current[k] === "rejected" || failedKeysRef.current[k] === "auth_error") {
+            delete failedKeysRef.current[k];
+          }
+        }
+        setSyncNotice(null);
         writeDashboardCache(dashboard);
 
         const promptDismissed =
@@ -774,7 +813,19 @@ export default function DashboardClient({
     (subjectCode: string, patch: Partial<Marks>) => {
       const effectiveProfileId =
         profileId ?? (typeof window !== "undefined" ? localStorage.getItem(PROFILE_ID_KEY) : null);
-      if (!effectiveProfileId) return;
+      if (!effectiveProfileId) {
+        failedKeysRef.current[subjectCode] = "rejected";
+        setSyncNotice("Session not ready yet — tap Retry sync to connect before saving marks.");
+        recomputeSaveState();
+        return;
+      }
+
+      if (failedKeysRef.current[subjectCode] === "rejected") {
+        delete failedKeysRef.current[subjectCode];
+      }
+      if (!Object.values(failedKeysRef.current).includes("rejected")) {
+        setSyncNotice(null);
+      }
 
       const nextMarksMap: MarksMap = {
         ...marksRef.current,
@@ -792,7 +843,7 @@ export default function DashboardClient({
         void flushSubject(subjectCode);
       });
     },
-    [profileId, flushSubject, scheduleDraftFlush]
+    [profileId, flushSubject, recomputeSaveState, scheduleDraftFlush]
   );
 
   const handleMcqChange = useCallback(
@@ -820,19 +871,31 @@ export default function DashboardClient({
       const effectiveProfileId =
         profileId ??
         (typeof window !== "undefined" ? localStorage.getItem(PROFILE_ID_KEY) : null);
-      if (!effectiveProfileId) return;
+      if (!effectiveProfileId) {
+        failedKeysRef.current[`extra_${key}`] = "rejected";
+        setSyncNotice("Session not ready yet — tap Retry sync to connect before saving marks.");
+        recomputeSaveState();
+        return;
+      }
       const extraKey = key as ExtraKey;
+      const timerKey = `extra_${extraKey}`;
+      if (failedKeysRef.current[timerKey] === "rejected") {
+        delete failedKeysRef.current[timerKey];
+      }
+      if (!Object.values(failedKeysRef.current).includes("rejected")) {
+        setSyncNotice(null);
+      }
       setExtraMarks((prev) => ({ ...prev, [extraKey]: val }));
       pendingExtraRef.current = {
         ...pendingExtraRef.current,
         [extraKey]: val,
       };
       writeJsonStorage(PENDING_EXTRA_KEY, pendingExtraRef.current);
-      scheduleDraftFlush(`extra_${extraKey}`, () => {
+      scheduleDraftFlush(timerKey, () => {
         void flushExtra(extraKey);
       });
     },
-    [profileId, flushExtra, scheduleDraftFlush]
+    [profileId, flushExtra, recomputeSaveState, scheduleDraftFlush]
   );
 
   const availableTrimesters = useMemo(
@@ -902,12 +965,12 @@ export default function DashboardClient({
           >
             Retry
           </button>
-          <a
+          <Link
             href="/recover?force=true"
             className="btn-press inline-flex h-9 items-center justify-center rounded-full border border-sky-400/30 bg-sky-500/15 px-4 text-xs font-medium text-sky-300 transition-colors hover:bg-sky-500/25"
           >
             Recover Account
-          </a>
+          </Link>
           {!loadErrorIsNetwork && !resetConfirm && (
             <button
               type="button"
@@ -974,7 +1037,7 @@ export default function DashboardClient({
         {/* ── LEFT COLUMN: header + cards ── */}
         <div className="min-w-0">
       {/* Header */}
-      <header className="relative z-30 mb-6">
+      <header className={`relative mb-6 ${trimesterOpen ? "z-50" : "z-30"}`}>
         <p className="mb-1.5 font-mono text-xs uppercase tracking-widest text-white/40">
           MBA · Trimester {trimester}
         </p>
@@ -1196,26 +1259,30 @@ export default function DashboardClient({
       {/* Ruled divider under header, like the top rule of a mark sheet */}
       <div className="ledger-rule mb-6" />
 
-      {(isOffline || saveState === "offline" || saveState === "auth_error" || syncNotice) && (
+      {(isOffline || saveState === "offline" || saveState === "auth_error" || saveState === "error" || syncNotice) && (
         <div
           role="status"
           className={`mb-5 flex flex-wrap items-center justify-between gap-3 rounded-2xl border px-4 py-3 ${
-            saveState === "auth_error"
+            saveState === "auth_error" || (saveState === "error" && syncNotice)
               ? "border-rose-400/30 bg-rose-500/[0.08]"
               : "border-amber-400/25 bg-amber-500/[0.08]"
           }`}
         >
           <div className="min-w-0 flex-1">
-            <p className={`text-xs font-medium ${saveState === "auth_error" ? "text-rose-100" : "text-amber-100"}`}>
+            <p className={`text-xs font-medium ${saveState === "auth_error" || (saveState === "error" && syncNotice) ? "text-rose-100" : "text-amber-100"}`}>
               {saveState === "auth_error"
                 ? "Session expired or revoked"
                 : syncNotice
                 ? syncNotice
+                : saveState === "error"
+                ? "Sync issue — retrying automatically"
                 : "Offline — showing cached data"}
             </p>
             <p className="text-[11px] text-white/60">
               {saveState === "auth_error"
                 ? "Recover your account to resume syncing marks across devices."
+                : syncNotice
+                ? "The rejected change was not saved. Check the value or retry syncing."
                 : isOffline || saveState === "offline" || saveState === "error"
                 ? "Edits are saved on this device and will sync automatically once connected."
                 : "Please check the entered value and try again."}
@@ -1223,17 +1290,23 @@ export default function DashboardClient({
           </div>
           <div className="flex shrink-0 items-center gap-2">
             {saveState === "auth_error" ? (
-              <a
+              <Link
                 href="/recover?force=true"
                 className="inline-flex h-8 items-center justify-center rounded-full border border-sky-400/35 bg-sky-500/20 px-3 font-mono text-[11px] font-semibold text-sky-200 hover:bg-sky-500/30"
               >
                 Recover
-              </a>
+              </Link>
             ) : (isOffline || saveState === "offline" || saveState === "error" || hasPendingDrafts()) ? (
               <button
                 type="button"
                 onClick={() => {
-                  if (!serverSyncedOnceRef.current) {
+                  for (const k of Object.keys(failedKeysRef.current)) {
+                    if (failedKeysRef.current[k] === "rejected") {
+                      delete failedKeysRef.current[k];
+                    }
+                  }
+                  setSyncNotice(null);
+                  if (!serverSyncedOnceRef.current || !hasPendingDrafts()) {
                     void syncFromServer();
                   } else {
                     flushAllPending(false);
@@ -1247,7 +1320,15 @@ export default function DashboardClient({
             {syncNotice && (
               <button
                 type="button"
-                onClick={() => setSyncNotice(null)}
+                onClick={() => {
+                  setSyncNotice(null);
+                  for (const k of Object.keys(failedKeysRef.current)) {
+                    if (failedKeysRef.current[k] === "rejected") {
+                      delete failedKeysRef.current[k];
+                    }
+                  }
+                  recomputeSaveState();
+                }}
                 className="inline-flex h-8 items-center justify-center rounded-full px-2.5 font-mono text-[11px] text-white/50 hover:bg-white/5 hover:text-white"
               >
                 Dismiss
@@ -1369,7 +1450,7 @@ export default function DashboardClient({
         />
         <span
           className={`font-mono text-[11px] ${
-            saveState === "auth_error"
+            saveState === "auth_error" || (saveState === "error" && syncNotice)
               ? "text-rose-300/85"
               : saveState === "offline" || saveState === "error"
               ? "text-amber-300/80"
@@ -1381,7 +1462,7 @@ export default function DashboardClient({
           {saveState === "saving" && "Saving…"}
           {saveState === "saved" && "All changes saved"}
           {saveState === "offline" && "Offline — saved locally, will sync when online"}
-          {saveState === "error" && "Sync issue — saved locally, retrying…"}
+          {saveState === "error" && (syncNotice ? "Save failed — check notice above" : "Sync issue — saved locally, retrying…")}
           {saveState === "auth_error" && "Session expired — recover account to sync"}
           {saveState === "idle" && "Marks sync automatically across devices"}
         </span>
@@ -1529,7 +1610,7 @@ export default function DashboardClient({
               />
               <span
                 className={`font-mono text-[10px] ${
-                  saveState === "auth_error"
+                  saveState === "auth_error" || (saveState === "error" && syncNotice)
                     ? "text-rose-300/85"
                     : saveState === "offline" || saveState === "error"
                     ? "text-amber-300/80"
@@ -1541,7 +1622,7 @@ export default function DashboardClient({
                 {saveState === "saving" && "Saving…"}
                 {saveState === "saved" && "All changes saved"}
                 {saveState === "offline" && "Offline — saved locally"}
-                {saveState === "error" && "Retrying sync…"}
+                {saveState === "error" && (syncNotice ? "Save failed" : "Retrying sync…")}
                 {saveState === "auth_error" && "Session expired"}
                 {saveState === "idle" && "Auto-synced across devices"}
               </span>
@@ -1615,7 +1696,7 @@ export default function DashboardClient({
       )}
 
       {/* Footer */}
-      <footer className="mt-10 text-center pb-28">
+      <footer className="mt-10 text-center">
         <p className="text-xs text-white/30 font-mono">
           Developed by Philip Samuel Rajan A Y, 1MBA J &copy; {new Date().getFullYear()}. All rights reserved.
         </p>

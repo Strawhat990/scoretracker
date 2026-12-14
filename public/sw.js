@@ -1,5 +1,5 @@
-const CACHE_NAME = "mba-tracker-shell-v3";
-const SHELL_ROUTES = ["/", "/subjects", "/support", "/recover"];
+const CACHE_NAME = "mba-tracker-shell-v4";
+const SHELL_ROUTES = ["/", "/subjects", "/support"];
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
@@ -53,7 +53,7 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  // Full document navigations for / and /recover: network-first, cache fallback when offline
+  // Full document navigations for shell routes: network-first, cache fallback when offline
   const isDocNav = request.mode === "navigate" && !request.headers.get("RSC");
   if (isDocNav && SHELL_ROUTES.includes(url.pathname)) {
     event.respondWith(

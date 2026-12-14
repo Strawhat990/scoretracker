@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { authenticateDevice } from "@/lib/server/auth";
 import { getClientIpHash } from "@/lib/server/crypto";
-import { getSupportEnv } from "@/lib/server/env";
+import { getServerEnv, getSupportEnv } from "@/lib/server/env";
 import { getRequestId, logEvent } from "@/lib/server/logger";
 import { isMissingRelationError } from "@/lib/server/marksHelpers";
 import { verifyJsonContentType, verifySameOrigin } from "@/lib/server/origin";
@@ -35,17 +35,26 @@ export async function POST(req: Request) {
       logEvent("warn", "csrf_origin_rejected", { requestId, route: "/api/support" });
       return NextResponse.json({ error: "Forbidden origin" }, { status: 403 });
     }
-    if (!verifyJsonContentType(req)) {
+    if (!verifyJsonContentType(req, { allowEmptyBody: false })) {
       return NextResponse.json({ error: "Unsupported content type" }, { status: 415 });
     }
 
-    let ipHash: string | null = null;
     try {
-      ipHash = getClientIpHash(req);
-    } catch {
-      ipHash = null;
+      getServerEnv();
+    } catch (envErr) {
+      logEvent("error", "support_server_unconfigured", {
+        requestId,
+        route: "/api/support",
+        error: envErr instanceof Error ? envErr.message : String(envErr),
+      });
+      return NextResponse.json(
+        { error: "Support service is temporarily unavailable." },
+        { status: 503, headers: NO_STORE_HEADERS }
+      );
     }
-    const rlKey = ipHash ?? "local";
+
+    const ipHash = getClientIpHash(req);
+    const rlKey = ipHash;
 
     const memRl = checkMemoryRateLimit(`support_mem:${rlKey}`, 10, 300);
     if (!memRl.allowed) {
@@ -55,11 +64,15 @@ export async function POST(req: Request) {
       );
     }
 
-    const dbRl = await checkRateLimit(`support_submit:${rlKey}`, 15, 3600, false);
-    if (!dbRl.allowed) {
+    const [dbRl, globalRl] = await Promise.all([
+      checkRateLimit(`support_submit:${rlKey}`, 15, 3600, true),
+      checkRateLimit("support_global", 60, 3600, true),
+    ]);
+    if (!dbRl.allowed || !globalRl.allowed) {
+      const retryAfter = Math.max(dbRl.retryAfterSeconds, globalRl.retryAfterSeconds);
       return NextResponse.json(
         { error: "Too many support requests. Please try again later." },
-        { status: 429, headers: { "Retry-After": String(dbRl.retryAfterSeconds) } }
+        { status: 429, headers: { "Retry-After": String(retryAfter) } }
       );
     }
 
@@ -106,6 +119,12 @@ export async function POST(req: Request) {
 
     if (insErr) {
       if (isMissingRelationError(insErr)) {
+        logEvent("error", "support_migration_missing", {
+          requestId,
+          route: "/api/support",
+          code: insErr.code,
+          error: insErr.message,
+        });
         return NextResponse.json(
           { error: "Support inbox is unavailable until the latest database migration runs." },
           { status: 503 }

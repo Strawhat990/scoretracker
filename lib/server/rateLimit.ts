@@ -63,13 +63,16 @@ export function checkMemoryRateLimit(
   windowSeconds: number
 ): RateLimitResult {
   const now = Date.now();
-  if (memoryBuckets.size >= MEMORY_LIMIT_MAX_KEYS) {
+  if (!memoryBuckets.has(key) && memoryBuckets.size >= MEMORY_LIMIT_MAX_KEYS) {
     for (const [k, v] of memoryBuckets.entries()) {
       if (v.resetAt <= now) memoryBuckets.delete(k);
-      if (memoryBuckets.size < MEMORY_LIMIT_MAX_KEYS / 2) break;
     }
     if (memoryBuckets.size >= MEMORY_LIMIT_MAX_KEYS) {
-      memoryBuckets.clear();
+      const targetSize = Math.floor(MEMORY_LIMIT_MAX_KEYS * 0.9);
+      for (const k of memoryBuckets.keys()) {
+        memoryBuckets.delete(k);
+        if (memoryBuckets.size <= targetSize) break;
+      }
     }
   }
 

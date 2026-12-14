@@ -18,4 +18,8 @@ contextBridge.exposeInMainWorld("electronBridge", {
 
   /** Reloads the hosted app URL from the offline fallback screen. */
   retryLoad: (): Promise<void> => ipcRenderer.invoke("retry-load"),
+
+  /** Safely opens a mailto: URI in the user's default mail client. */
+  openExternalMail: (mailtoUrl: string): Promise<boolean> =>
+    ipcRenderer.invoke("open-external-mail", mailtoUrl),
 });

@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import {
   createSyncCode,
@@ -57,6 +58,7 @@ export default function SyncModal({
 
   const offlineNow =
     isOffline || (typeof navigator !== "undefined" && navigator.onLine === false);
+  const actionsBlocked = offlineNow || !hasSession;
 
   const onCloseRef = useRef(onClose);
   const statusRef = useRef(status);
@@ -90,6 +92,11 @@ export default function SyncModal({
   async function handleGenerate() {
     if (offlineNow) {
       setErrorMsg("No internet connection. Sync codes require an internet connection.");
+      setStatus("error");
+      return;
+    }
+    if (!hasSession) {
+      setErrorMsg("Device session not initialized yet. Retry loading first.");
       setStatus("error");
       return;
     }
@@ -133,6 +140,11 @@ export default function SyncModal({
       setStatus("error");
       return;
     }
+    if (!hasSession) {
+      setErrorMsg("Device session not initialized yet. Retry loading first.");
+      setStatus("error");
+      return;
+    }
     setStatus("loading");
     setErrorMsg("");
     try {
@@ -151,6 +163,11 @@ export default function SyncModal({
   async function handleGenerateRecoveryKey() {
     if (offlineNow) {
       setKeyError("No internet connection. Connect online to create a recovery key.");
+      setKeyStatus("error");
+      return;
+    }
+    if (!hasSession) {
+      setKeyError("Device session not initialized yet. Retry loading first.");
       setKeyStatus("error");
       return;
     }
@@ -210,11 +227,11 @@ export default function SyncModal({
           </button>
         </div>
 
-        {(offlineNow || !hasSession) && (
-          <div className="mb-4 rounded-xl border border-amber-400/25 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-200">
+        {actionsBlocked && (
+          <div role="status" className="mb-4 rounded-xl border border-amber-400/25 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-200">
             {offlineNow
-              ? "Offline — syncing devices and creating recovery keys require an internet connection."
-              : "Device session not initialized yet. Connect to the internet and retry loading first."}
+              ? "Offline — sync code generation, device linking, and recovery key creation are disabled until connected."
+              : "Device session not initialized yet — sync actions are disabled until your session loads."}
           </div>
         )}
 
@@ -271,8 +288,9 @@ export default function SyncModal({
                   </span>
                   <button
                     type="button"
+                    disabled={countdown <= 0 && (actionsBlocked || status === "loading")}
                     onClick={countdown > 0 ? handleCopySyncCode : handleGenerate}
-                    className="inline-flex h-7 items-center justify-center rounded-md bg-white/10 px-2.5 font-mono text-[11px] text-white transition-colors hover:bg-white/20"
+                    className="inline-flex h-7 items-center justify-center rounded-md bg-white/10 px-2.5 font-mono text-[11px] text-white transition-colors hover:bg-white/20 disabled:cursor-not-allowed disabled:opacity-40"
                   >
                     {countdown > 0 ? (codeCopied ? "Copied ✓" : "Copy") : "New code"}
                   </button>
@@ -282,8 +300,8 @@ export default function SyncModal({
               <button
                 type="button"
                 onClick={handleGenerate}
-                disabled={status === "loading"}
-                className="btn-press mb-4 inline-flex h-10 w-full items-center justify-center rounded-[10px] text-sm font-medium text-white transition-opacity hover:opacity-90 disabled:opacity-50"
+                disabled={status === "loading" || actionsBlocked}
+                className="btn-press mb-4 inline-flex h-10 w-full items-center justify-center rounded-[10px] text-sm font-medium text-white transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40"
                 style={{ background: ACCENT, color: "#0A0E1A", boxShadow: `0 0 16px ${GLOW}` }}
               >
                 {status === "loading" ? "Generating…" : "Generate code"}
@@ -305,8 +323,8 @@ export default function SyncModal({
                 <button
                   type="button"
                   onClick={handleGenerateRecoveryKey}
-                  disabled={keyStatus === "loading"}
-                  className="inline-flex h-8 shrink-0 items-center justify-center rounded-lg border border-white/15 bg-white/5 px-3 font-mono text-[11px] text-white/80 transition-colors hover:bg-white/10 disabled:opacity-40"
+                  disabled={keyStatus === "loading" || actionsBlocked}
+                  className="inline-flex h-8 shrink-0 items-center justify-center rounded-lg border border-white/15 bg-white/5 px-3 font-mono text-[11px] text-white/80 transition-colors hover:bg-white/10 disabled:cursor-not-allowed disabled:opacity-40"
                 >
                   {keyStatus === "loading" ? "…" : hasRecoveryKey ? "Rotate key" : "Create key"}
                 </button>
@@ -410,9 +428,10 @@ export default function SyncModal({
                 entered.length !== 6 ||
                 status === "loading" ||
                 status === "success" ||
-                flushingEdits
+                flushingEdits ||
+                actionsBlocked
               }
-              className="btn-press inline-flex h-10 w-full items-center justify-center rounded-[10px] text-sm font-medium transition-opacity hover:opacity-90 disabled:opacity-40"
+              className="btn-press inline-flex h-10 w-full items-center justify-center rounded-[10px] text-sm font-medium transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40"
               style={{ background: ACCENT, color: "#0A0E1A", boxShadow: `0 0 16px ${GLOW}` }}
             >
               {status === "loading"
@@ -426,6 +445,19 @@ export default function SyncModal({
             {status === "error" && <p className="mt-2 text-xs text-rose-400">{errorMsg}</p>}
           </form>
         )}
+
+        <div className="mt-5 border-t border-white/10 pt-3.5 text-center">
+          <p className="mb-1.5 text-[11px] text-white/45">
+            Lost access to your old device?
+          </p>
+          <Link
+            href="/recover?force=true"
+            onClick={onClose}
+            className="inline-flex items-center justify-center gap-1 font-mono text-xs font-medium text-sky-300 underline decoration-sky-400/40 underline-offset-4 transition-colors hover:text-sky-200"
+          >
+            Restore existing account (PIN / Recovery Key) →
+          </Link>
+        </div>
       </div>
     </div>
   );

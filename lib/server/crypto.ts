@@ -262,6 +262,8 @@ export function getClientIpHash(req: Request, secret?: string): string {
     }
   }
 
-  const bucketKey = resolvedIp ?? "no-ip:local";
+  const fallbackKey =
+    process.env.NODE_ENV !== "production" ? "no-ip:local" : "no-ip:unproxied";
+  const bucketKey = resolvedIp ?? fallbackKey;
   return hmacHex(bucketKey, "ip", secret);
 }

@@ -71,9 +71,11 @@ const LEGACY_COMP_COLORS: Record<string, string> = {
   end_sem: "#FB923C",
 };
 
-function toStackKey(compKey: string): string {
+export function toStackKey(compKey: string): string {
   if (compKey === "class_participation") return "cp";
   if (compKey === "end_sem") return "end";
+  if (compKey === "cp") return "comp_cp";
+  if (compKey === "end") return "comp_end";
   if (compKey === "subject") return "comp_subject";
   return compKey;
 }
@@ -283,12 +285,27 @@ export function computeOverviewAnalytics(
   const stackedData: StackedRow[] = [];
 
   const trimesterComps = getTrimesterComponents(subjects);
-  const stackComponents: AnalyticsStackKey[] = trimesterComps.map((c) => ({
-    key: toStackKey(c.key),
-    compKey: c.key,
-    label: c.shortLabel,
-    color: c.color,
-  }));
+  const usedStackKeys = new Set<string>(["subject"]);
+  const stackKeyByCompKey = new Map<string, string>();
+  const stackComponents: AnalyticsStackKey[] = trimesterComps.map((c) => {
+    const base = toStackKey(c.key);
+    let uniqueKey = base;
+    if (usedStackKeys.has(uniqueKey)) {
+      let suffix = 2;
+      while (usedStackKeys.has(`${base}_${suffix}`)) {
+        suffix++;
+      }
+      uniqueKey = `${base}_${suffix}`;
+    }
+    usedStackKeys.add(uniqueKey);
+    stackKeyByCompKey.set(c.key, uniqueKey);
+    return {
+      key: uniqueKey,
+      compKey: c.key,
+      label: c.shortLabel,
+      color: c.color,
+    };
+  });
 
   const subjectGrades = subjects.map((s) => {
     const m = marks[s.code] ?? {};
@@ -350,7 +367,8 @@ export function computeOverviewAnalytics(
           ? Number(((scaled / grade.totalMax) * 100).toFixed(2))
           : 0
         : Number(scaled.toFixed(2));
-      stackedRow[toStackKey(comp.key)] = value;
+      const stackKey = stackKeyByCompKey.get(comp.key) ?? toStackKey(comp.key);
+      stackedRow[stackKey] = value;
     }
     stackedData.push(stackedRow);
 

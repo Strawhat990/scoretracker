@@ -30,7 +30,7 @@ export async function PATCH(
       });
       return NextResponse.json({ error: "Forbidden origin" }, { status: 403 });
     }
-    if (!verifyJsonContentType(req)) {
+    if (!verifyJsonContentType(req, { allowEmptyBody: false })) {
       return NextResponse.json({ error: "Unsupported content type" }, { status: 415 });
     }
     const admin = await requireAdminAsync(req);
@@ -78,6 +78,12 @@ export async function PATCH(
 
     if (updErr) {
       if (isMissingRelationError(updErr)) {
+        logEvent("error", "admin_support_patch_migration_missing", {
+          requestId,
+          route: "/api/admin/support/[id]",
+          code: updErr.code,
+          error: updErr.message,
+        });
         return NextResponse.json(
           { error: "Support queries table requires the latest database migration." },
           { status: 503 }
@@ -150,6 +156,12 @@ export async function DELETE(
 
     if (delErr) {
       if (isMissingRelationError(delErr)) {
+        logEvent("error", "admin_support_delete_migration_missing", {
+          requestId,
+          route: "/api/admin/support/[id]",
+          code: delErr.code,
+          error: delErr.message,
+        });
         return NextResponse.json(
           { error: "Support queries table requires the latest database migration." },
           { status: 503 }

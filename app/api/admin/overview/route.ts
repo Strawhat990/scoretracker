@@ -67,14 +67,49 @@ async function loadAllMarksSafe(supabase: ReturnType<typeof getSupabaseAdmin>) {
   }
 }
 
+interface SupportOverviewResult {
+  supportQueries: SupportQueryRecord[];
+  openSupportCount: number;
+  supportStats: {
+    open: number;
+    in_progress: number;
+    resolved: number;
+    total: number;
+    truncated: boolean;
+  };
+}
+
+async function resolveExactCount(
+  maybeQuery: unknown,
+  fallback: number
+): Promise<number> {
+  if (!maybeQuery || typeof (maybeQuery as PromiseLike<unknown>).then !== "function") {
+    return fallback;
+  }
+  try {
+    const res = (await (maybeQuery as PromiseLike<{
+      count?: number | null;
+      error?: { code?: string; message: string } | null;
+    }>)) ?? {};
+    if (res.error) {
+      if (isMissingRelationError(res.error)) return 0;
+      return fallback;
+    }
+    return typeof res.count === "number" ? res.count : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
 async function loadSupportQueriesSafe(
   supabase: ReturnType<typeof getSupabaseAdmin>
-): Promise<SupportQueryRecord[]> {
+): Promise<SupportOverviewResult> {
+  const emptyStats = { open: 0, in_progress: 0, resolved: 0, total: 0, truncated: false };
   const table = supabase.from("support_queries") as unknown as {
     select?: (...args: unknown[]) => any;
   };
   if (typeof table?.select !== "function") {
-    return [];
+    return { supportQueries: [], openSupportCount: 0, supportStats: emptyStats };
   }
 
   const { data, error } = await table
@@ -84,11 +119,73 @@ async function loadSupportQueriesSafe(
 
   if (error) {
     if (isMissingRelationError(error)) {
-      return [];
+      return { supportQueries: [], openSupportCount: 0, supportStats: emptyStats };
     }
     throw error;
   }
-  return (data ?? []) as SupportQueryRecord[];
+
+  const supportQueries = (data ?? []) as SupportQueryRecord[];
+  const listOpen = supportQueries.filter((q) => q.status === "open").length;
+  const listInProgress = supportQueries.filter((q) => q.status === "in_progress").length;
+  const listResolved = supportQueries.filter((q) => q.status === "resolved").length;
+  const listOpenTotal = listOpen + listInProgress;
+
+  const headTotalQuery = table.select("id", { count: "exact", head: true });
+  const headOpenInProgressQuery = table.select("id", { count: "exact", head: true });
+  const headOpenQuery = table.select("id", { count: "exact", head: true });
+  const headInProgressQuery = table.select("id", { count: "exact", head: true });
+  const headResolvedQuery = table.select("id", { count: "exact", head: true });
+
+  const [total, openSupportCount, open, in_progress, resolved] = await Promise.all([
+    resolveExactCount(headTotalQuery, supportQueries.length),
+    resolveExactCount(
+      typeof headOpenInProgressQuery?.in === "function"
+        ? headOpenInProgressQuery.in("status", ["open", "in_progress"])
+        : null,
+      listOpenTotal
+    ),
+    resolveExactCount(
+      typeof headOpenQuery?.eq === "function" ? headOpenQuery.eq("status", "open") : null,
+      listOpen
+    ),
+    resolveExactCount(
+      typeof headInProgressQuery?.eq === "function"
+        ? headInProgressQuery.eq("status", "in_progress")
+        : null,
+      listInProgress
+    ),
+    resolveExactCount(
+      typeof headResolvedQuery?.eq === "function"
+        ? headResolvedQuery.eq("status", "resolved")
+        : null,
+      listResolved
+    ),
+  ]);
+
+  return {
+    supportQueries,
+    openSupportCount,
+    supportStats: {
+      open,
+      in_progress,
+      resolved,
+      total,
+      truncated: total > supportQueries.length,
+    },
+  };
+}
+
+async function loadSecurityEventsTotalSafe(
+  supabase: ReturnType<typeof getSupabaseAdmin>,
+  fallbackCount: number
+): Promise<number> {
+  const table = supabase.from("security_events") as unknown as {
+    select?: (...args: unknown[]) => any;
+  };
+  if (typeof table?.select !== "function") {
+    return fallbackCount;
+  }
+  return resolveExactCount(table.select("id", { count: "exact", head: true }), fallbackCount);
 }
 
 async function loadProfileSubjectsSafe(
@@ -121,9 +218,7 @@ async function loadProfileSubjectsSafe(
       if (!byProfile[row.profile_id]) {
         byProfile[row.profile_id] = [];
       }
-      if (!row.is_archived) {
-        byProfile[row.profile_id].push(mapProfileSubjectRow(row));
-      }
+      byProfile[row.profile_id].push(mapProfileSubjectRow(row));
     }
     return byProfile;
   } catch (err) {
@@ -169,7 +264,7 @@ export async function GET(req: Request) {
       extraMarks,
       devices,
       { data: events, error: eventsErr },
-      supportQueries,
+      supportOverview,
       profileSubjects,
     ] = await Promise.all([
       getCachedSubjects(),
@@ -245,7 +340,10 @@ export async function GET(req: Request) {
       created_at: ev.created_at,
     }));
 
-    const openSupportCount = supportQueries.filter((q) => q.status !== "resolved").length;
+    const securityEventsTotal = await loadSecurityEventsTotalSafe(
+      supabase,
+      sanitizedEvents.length
+    );
 
     return NextResponse.json(
       {
@@ -256,8 +354,10 @@ export async function GET(req: Request) {
         extraMarks,
         devices: sanitizedDevices,
         securityEvents: sanitizedEvents,
-        supportQueries,
-        openSupportCount,
+        securityEventsTotal,
+        supportQueries: supportOverview.supportQueries,
+        openSupportCount: supportOverview.openSupportCount,
+        supportStats: supportOverview.supportStats,
         profileSubjects,
       },
       {

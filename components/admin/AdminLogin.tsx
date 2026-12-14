@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { fetchWithTimeout, formatUserError } from "@/lib/device";
@@ -141,12 +142,12 @@ export default function AdminLogin() {
         </form>
       </div>
 
-      <a
+      <Link
         href="/"
         className="mt-6 font-mono text-xs text-white/40 transition-colors hover:text-white/75"
       >
         ← Back to Grade Tracker
-      </a>
+      </Link>
     </main>
   );
 }

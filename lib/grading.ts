@@ -115,15 +115,34 @@ export function getSubItemKeys(comp: SubjectComponent): string[] {
 export function computeSubItemsScore(
   values: Record<string, number | null | undefined>,
   subItems: SubjectSubItemsConfig,
-  weight: number
+  weight: number,
+  compKey?: string
 ): number | null {
-  const { count, maxEach } = subItems;
+  const { count, maxEach, mode } = subItems;
   if (count <= 0 || maxEach <= 0 || weight <= 0) return null;
 
   const targetKeys =
     Array.isArray(subItems.keys) && subItems.keys.length > 0
-      ? subItems.keys.slice(0, count)
-      : Object.keys(values).slice(0, count);
+      ? getSubItemKeys({
+          key: compKey ?? "",
+          label: "",
+          shortLabel: "",
+          group: "internal",
+          maxRaw: weight,
+          weight,
+          subItems,
+        })
+      : subItems.keyPrefix || compKey
+        ? getSubItemKeys({
+            key: compKey ?? "",
+            label: "",
+            shortLabel: "",
+            group: "internal",
+            maxRaw: weight,
+            weight,
+            subItems,
+          })
+        : Object.keys(values).slice(0, count);
 
   let totalRaw = 0;
   let anyAnswered = false;
@@ -138,6 +157,12 @@ export function computeSubItemsScore(
   }
 
   if (!anyAnswered) return null;
+
+  if (mode === "sum") {
+    const capped = Math.min(totalRaw, weight);
+    return Number(capped.toFixed(1));
+  }
+
   const capacity = count * maxEach;
   const scaled = (totalRaw / capacity) * weight;
   return Number(scaled.toFixed(1));
@@ -152,8 +177,9 @@ export function computeMcqClassParticipation(marks: Partial<Marks>): number | nu
   let anyAnswered = false;
   for (const field of MCQ_FIELDS) {
     const score = marks[field];
-    if (score != null) {
-      total += score / 5;
+    if (typeof score === "number" && Number.isFinite(score)) {
+      const clamped = Math.max(0, Math.min(score, MAX.class_participation));
+      total += clamped / 5;
       anyAnswered = true;
     }
   }
@@ -213,12 +239,11 @@ function inspectComponentState(
       const computed = computeSubItemsScore(
         subValues,
         { ...comp.subItems, keys: subKeys },
-        comp.maxRaw
+        comp.maxRaw,
+        comp.key
       );
-      const raw =
-        comp.key === "class_participation" && parentRaw != null ? parentRaw : computed;
       return {
-        raw,
+        raw: computed,
         evaluatedWeight: (subEnteredCount / comp.subItems.count) * comp.weight,
       };
     }
@@ -248,32 +273,49 @@ export function getComponentScaledValue(
   return clamped * (comp.weight / comp.maxRaw);
 }
 
+function clampLegacy(val: number | null | undefined, max: number): number | null {
+  if (typeof val !== "number" || !Number.isFinite(val)) return null;
+  return Math.max(0, Math.min(val, max));
+}
+
 export function computeGrade(
   marks: Partial<Marks>,
   splitUp?: SubjectComponent[]
 ): GradeBreakdown {
   if (!Array.isArray(splitUp)) {
-    const cia1 = marks.cia1 ?? 0;
-    const cia2 = marks.cia2 ?? 0;
-    const cp = marks.class_participation ?? 0;
-    const cia3 = marks.cia3 ?? 0;
+    const cia1Val = clampLegacy(marks.cia1, MAX.cia1);
+    const cia2Val = clampLegacy(marks.cia2, MAX.cia2);
+    const cia3Val = clampLegacy(marks.cia3, MAX.cia3);
+    const endSemVal = clampLegacy(marks.end_sem, MAX.end_sem_raw);
+
+    let mcqCount = 0;
+    let mcqSum = 0;
+    for (const field of MCQ_FIELDS) {
+      const clampedMcq = clampLegacy(marks[field], MAX.class_participation);
+      if (clampedMcq != null) {
+        mcqCount++;
+        mcqSum += clampedMcq / 5;
+      }
+    }
+
+    const cpVal =
+      mcqCount > 0
+        ? Math.min(Number(mcqSum.toFixed(1)), MAX.class_participation)
+        : clampLegacy(marks.class_participation, MAX.class_participation);
 
     let evaluatedMax = 0;
-    if (marks.cia1 != null) evaluatedMax += MAX.cia1;
-    if (marks.cia2 != null) evaluatedMax += MAX.cia2;
-    if (marks.class_participation != null) {
-      let mcqCount = 0;
-      for (const field of MCQ_FIELDS) {
-        if (marks[field] != null) mcqCount++;
-      }
-      evaluatedMax +=
-        mcqCount > 0 ? (mcqCount / 5) * MAX.class_participation : MAX.class_participation;
+    if (cia1Val != null) evaluatedMax += MAX.cia1;
+    if (cia2Val != null) evaluatedMax += MAX.cia2;
+    if (mcqCount > 0) {
+      evaluatedMax += (mcqCount / 5) * MAX.class_participation;
+    } else if (cpVal != null) {
+      evaluatedMax += MAX.class_participation;
     }
-    if (marks.cia3 != null) evaluatedMax += MAX.cia3;
-    if (marks.end_sem != null) evaluatedMax += MAX.end_sem_scaled;
+    if (cia3Val != null) evaluatedMax += MAX.cia3;
+    if (endSemVal != null) evaluatedMax += MAX.end_sem_scaled;
 
-    const internalTotal = cia1 + cia2 + cp + cia3;
-    const endSemScaled = scaleEndSem(marks.end_sem ?? null);
+    const internalTotal = (cia1Val ?? 0) + (cia2Val ?? 0) + (cpVal ?? 0) + (cia3Val ?? 0);
+    const endSemScaled = scaleEndSem(endSemVal);
     const grandTotal = internalTotal + endSemScaled;
 
     return {
@@ -342,6 +384,23 @@ export function hasEnteredMarks(
   splitUpOrIndex?: SubjectComponent[] | number
 ): boolean {
   if (!marks) return false;
+
+  if (Array.isArray(splitUpOrIndex)) {
+    for (const comp of splitUpOrIndex) {
+      if (readRawFieldValue(marks, comp.key) != null) {
+        return true;
+      }
+      if (comp.subItems && comp.subItems.count > 0) {
+        for (const sk of getSubItemKeys(comp)) {
+          if (readRawFieldValue(marks, sk) != null) {
+            return true;
+          }
+        }
+      }
+    }
+    return false;
+  }
+
   if (
     marks.cia1 != null ||
     marks.cia2 != null ||
@@ -355,14 +414,6 @@ export function hasEnteredMarks(
     marks.mcq5 != null
   ) {
     return true;
-  }
-
-  if (Array.isArray(splitUpOrIndex)) {
-    for (const comp of splitUpOrIndex) {
-      if (inspectComponentState(marks, comp).raw != null) {
-        return true;
-      }
-    }
   }
 
   if (marks.custom_marks && typeof marks.custom_marks === "object") {

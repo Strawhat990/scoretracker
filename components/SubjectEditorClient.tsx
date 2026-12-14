@@ -6,6 +6,9 @@ import { Subject, SubjectComponent } from "@/types";
 import { getDefaultSplitUp } from "@/lib/grading";
 import { getSubjectColor, SUBJECT_COLOR_PRESETS } from "@/lib/subjectColors";
 import {
+  DASHBOARD_CACHE_KEY,
+  DEVICE_ID_KEY,
+  PROFILE_ID_KEY,
   clearLocalSession,
   createSubject,
   deleteSubject,
@@ -195,8 +198,8 @@ function parseAndValidateRows(rows: SplitUpRowDraft[]):
   if (rows.length === 0) {
     return { ok: false, error: "Add at least one grading component." };
   }
-  if (rows.length > 20) {
-    return { ok: false, error: "Maximum 20 components per subject." };
+  if (rows.length > 16) {
+    return { ok: false, error: "Maximum 16 components per subject." };
   }
 
   const seenKeys = new Set<string>();
@@ -217,8 +220,8 @@ function parseAndValidateRows(rows: SplitUpRowDraft[]):
     }
 
     const maxRaw = parsePositiveNum(row.maxRawText);
-    if (maxRaw === null || maxRaw > 1000) {
-      return { ok: false, error: `Row ${rowNum} (${shortLabel}): Max Raw must be between 0.1 and 1000.` };
+    if (maxRaw === null || maxRaw > 999) {
+      return { ok: false, error: `Row ${rowNum} (${shortLabel}): Max Raw must be between 0.1 and 999.` };
     }
 
     const weight = parsePositiveNum(row.weightText);
@@ -243,10 +246,10 @@ function parseAndValidateRows(rows: SplitUpRowDraft[]):
         };
       }
       const maxEach = parsePositiveNum(row.subMaxEachText);
-      if (maxEach === null || maxEach > 1000) {
+      if (maxEach === null || maxEach > 999) {
         return {
           ok: false,
-          error: `Row ${rowNum} (${shortLabel}): Sub-item Max Each must be between 0.1 and 1000.`,
+          error: `Row ${rowNum} (${shortLabel}): Sub-item Max Each must be between 0.1 and 999.`,
         };
       }
       const labelPrefix = row.subLabelPrefix.trim().slice(0, 12) || "Q";
@@ -387,7 +390,7 @@ function SplitUpBuilder({
   };
 
   const addRow = () => {
-    if (rows.length >= 20) return;
+    if (rows.length >= 16) return;
     const taken = new Set(rows.map((r) => r.key.toLowerCase()));
     const idx = rows.length + 1;
     const key = generateUniqueComponentKey(`component_${idx}`, taken);
@@ -698,12 +701,12 @@ function SplitUpBuilder({
         <button
           type="button"
           onClick={addRow}
-          disabled={rows.length >= 20}
+          disabled={rows.length >= 16}
           className="btn-press inline-flex h-9 items-center gap-1.5 rounded-xl border border-sky-400/30 bg-sky-500/15 px-3.5 font-mono text-xs font-semibold text-sky-200 transition-colors hover:bg-sky-500/25 disabled:opacity-40"
         >
           + Add Component
         </button>
-        <span className="font-mono text-[11px] text-white/40">{rows.length}/20 components</span>
+        <span className="font-mono text-[11px] text-white/40">{rows.length}/16 components</span>
       </div>
 
       {error && (
@@ -729,6 +732,7 @@ export default function SubjectEditorClient({
   const [extraTrimesters, setExtraTrimesters] = useState<number[]>([]);
   const [activeTrimester, setActiveTrimester] = useState<number>(1);
   const [hydrating, setHydrating] = useState<boolean>(true);
+  const [hasSession, setHasSession] = useState<boolean>(true);
   const [isOffline, setIsOffline] = useState<boolean>(false);
   const [authError, setAuthError] = useState<string | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -777,23 +781,37 @@ export default function SubjectEditorClient({
   const [resetStatus, setResetStatus] = useState<StatusMarkStatus>("pending");
   const [resetError, setResetError] = useState<string | null>(null);
 
+  const persistTrimester = useCallback((t: number) => {
+    try {
+      localStorage.setItem(TRIMESTER_KEY, String(t));
+    } catch {
+      /* ignore storage quota errors */
+    }
+  }, []);
+
   const syncFromServer = useCallback(async () => {
     setHydrating(true);
     setLoadError(null);
     setAuthError(null);
     try {
-      await ensureSession();
+      const session = await ensureSession();
+      setHasSession(Boolean(session?.profileId));
       const res = await fetchSubjects(true);
-      setSubjects(res.subjects);
-      updateCachedSubjectsAndPending(res.subjects);
+      if (Array.isArray(res.subjects)) {
+        setSubjects(res.subjects);
+        updateCachedSubjectsAndPending(res.subjects);
+      }
       setIsOffline(false);
     } catch (err: unknown) {
       if (isAuthRejectionError(err)) {
+        setHasSession(false);
         setAuthError(formatUserError(err, "Device session expired or revoked."));
       } else if (isNetworkError(err)) {
         setIsOffline(true);
+        setHasSession(Boolean(localStorage.getItem(PROFILE_ID_KEY)));
       } else {
         setLoadError(formatUserError(err, "Failed to load custom subjects."));
+        setHasSession(Boolean(localStorage.getItem(PROFILE_ID_KEY)));
       }
     } finally {
       setHydrating(false);
@@ -805,6 +823,7 @@ export default function SubjectEditorClient({
     if (cached && cached.data.subjects.length > 0) {
       setSubjects(cached.data.subjects);
     }
+    setHasSession(Boolean(localStorage.getItem(PROFILE_ID_KEY)));
     const savedTrimesterRaw = localStorage.getItem(TRIMESTER_KEY);
     const savedTrimester = savedTrimesterRaw ? Number(savedTrimesterRaw) : 1;
     if (Number.isInteger(savedTrimester) && savedTrimester >= 1 && savedTrimester <= 12) {
@@ -823,11 +842,31 @@ export default function SubjectEditorClient({
       void syncFromServer();
     };
     const onOffline = () => setIsOffline(true);
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === TRIMESTER_KEY && e.newValue) {
+        const parsed = Number(e.newValue);
+        if (Number.isInteger(parsed) && parsed >= 1 && parsed <= 12) {
+          setActiveTrimester(parsed);
+        }
+      } else if (e.key === null || e.key === DEVICE_ID_KEY || e.key === PROFILE_ID_KEY) {
+        if (e.key === null || e.oldValue !== e.newValue) {
+          setHasSession(Boolean(localStorage.getItem(PROFILE_ID_KEY)));
+          void syncFromServer();
+        }
+      } else if (e.key === DASHBOARD_CACHE_KEY) {
+        const latest = readDashboardCache();
+        if (latest && Array.isArray(latest.data.subjects)) {
+          setSubjects(latest.data.subjects);
+        }
+      }
+    };
     window.addEventListener("online", onOnline);
     window.addEventListener("offline", onOffline);
+    window.addEventListener("storage", onStorage);
     return () => {
       window.removeEventListener("online", onOnline);
       window.removeEventListener("offline", onOffline);
+      window.removeEventListener("storage", onStorage);
     };
   }, [syncFromServer]);
 
@@ -871,10 +910,13 @@ export default function SubjectEditorClient({
   }, [subjects, extraTrimesters]);
 
   useEffect(() => {
+    if (hydrating) return;
     if (trimesters.length > 0 && !trimesters.includes(activeTrimester)) {
-      setActiveTrimester(trimesters[0]);
+      const next = trimesters[0];
+      setActiveTrimester(next);
+      persistTrimester(next);
     }
-  }, [trimesters, activeTrimester]);
+  }, [hydrating, trimesters, activeTrimester, persistTrimester]);
 
   const activeSubjects = useMemo(
     () =>
@@ -911,16 +953,20 @@ export default function SubjectEditorClient({
   const refreshSubjectsList = useCallback(async (fallbackList?: Subject[]) => {
     try {
       const full = await fetchSubjects(true);
-      setSubjects(full.subjects);
-      updateCachedSubjectsAndPending(full.subjects);
-      return full.subjects;
-    } catch {
-      if (fallbackList) {
-        setSubjects(fallbackList);
-        updateCachedSubjectsAndPending(fallbackList);
+      if (Array.isArray(full.subjects)) {
+        setSubjects(full.subjects);
+        updateCachedSubjectsAndPending(full.subjects);
+        return full.subjects;
       }
-      return fallbackList ?? [];
+    } catch {
+      /* fall through to fallbackList */
     }
+    if (Array.isArray(fallbackList)) {
+      setSubjects(fallbackList);
+      updateCachedSubjectsAndPending(fallbackList);
+      return fallbackList;
+    }
+    return [];
   }, []);
 
   const handleAddTrimester = () => {
@@ -930,6 +976,7 @@ export default function SubjectEditorClient({
     );
     setActiveTrimester(nextAvailableTrimester);
     setNewTrimester(nextAvailableTrimester);
+    persistTrimester(nextAvailableTrimester);
     playTick();
   };
 
@@ -997,9 +1044,16 @@ export default function SubjectEditorClient({
       setWizardStep(2);
       return;
     }
-    if (isOffline || (typeof navigator !== "undefined" && navigator.onLine === false)) {
+    const offlineNow =
+      isOffline || (typeof navigator !== "undefined" && navigator.onLine === false);
+    if (offlineNow) {
       setCreateStatus("failed");
       setCreateError("No internet connection. Reconnect to save a new subject.");
+      return;
+    }
+    if (!hasSession || authError) {
+      setCreateStatus("failed");
+      setCreateError("Device session not initialized yet. Retry loading or recover your account first.");
       return;
     }
 
@@ -1016,10 +1070,12 @@ export default function SubjectEditorClient({
         color_hex: newColorHex,
         split_up: parsedSplit.components,
       });
-      updateCachedSubjectsAndPending(res.subjects);
-      await refreshSubjectsList(res.subjects);
+      if (Array.isArray(res.subjects)) {
+        updateCachedSubjectsAndPending(res.subjects);
+      }
+      await refreshSubjectsList(Array.isArray(res.subjects) ? res.subjects : undefined);
       setActiveTrimester(newTrimester);
-      localStorage.setItem(TRIMESTER_KEY, String(newTrimester));
+      persistTrimester(newTrimester);
       const finalCode = res.subject?.code ?? code;
       setCreatedCode(finalCode);
       setCreateStatus("done");
@@ -1123,6 +1179,11 @@ export default function SubjectEditorClient({
       setEditStatus("failed");
       return;
     }
+    if (!hasSession || authError) {
+      setEditError("Device session not initialized yet. Retry loading or recover your account first.");
+      setEditStatus("failed");
+      return;
+    }
 
     setEditStatus("running");
     setEditError(null);
@@ -1136,13 +1197,16 @@ export default function SubjectEditorClient({
         color_hex: editColorHex,
         split_up: parsedSplit.components,
       });
-      updateCachedSubjectsAndPending(
-        res.subjects,
-        res.renamedFrom ?? editingSubject.code,
-        res.renamedTo ?? res.subject?.code ?? trimmedCode
-      );
-      await refreshSubjectsList(res.subjects);
+      if (Array.isArray(res.subjects)) {
+        updateCachedSubjectsAndPending(
+          res.subjects,
+          res.renamedFrom ?? editingSubject.code,
+          res.renamedTo ?? res.subject?.code ?? trimmedCode
+        );
+      }
+      await refreshSubjectsList(Array.isArray(res.subjects) ? res.subjects : undefined);
       setActiveTrimester(editTrimester);
+      persistTrimester(editTrimester);
       setEditStatus("done");
       playTap();
       setBannerStatus({
@@ -1161,11 +1225,17 @@ export default function SubjectEditorClient({
       setBannerStatus({ status: "failed", text: "Offline — cannot archive subject." });
       return;
     }
+    if (!hasSession || authError) {
+      setBannerStatus({ status: "failed", text: "Session unavailable — retry loading or recover first." });
+      return;
+    }
     setBannerStatus({ status: "running", text: `Archiving ${subject.code}…` });
     try {
       const res = await deleteSubject(subject.code, false);
-      updateCachedSubjectsAndPending(res.subjects, undefined, undefined, subject.code);
-      await refreshSubjectsList(res.subjects);
+      if (Array.isArray(res.subjects)) {
+        updateCachedSubjectsAndPending(res.subjects);
+      }
+      await refreshSubjectsList(Array.isArray(res.subjects) ? res.subjects : undefined);
       playTap();
       setBannerStatus({
         status: "done",
@@ -1189,12 +1259,19 @@ export default function SubjectEditorClient({
       setBannerStatus({ status: "failed", text: "Offline — cannot restore subject." });
       return;
     }
+    if (!hasSession || authError) {
+      setBannerStatus({ status: "failed", text: "Session unavailable — retry loading or recover first." });
+      return;
+    }
     setBannerStatus({ status: "running", text: `Restoring ${subject.code}…` });
     try {
       const res = await updateSubject(subject.code, { is_archived: false });
-      updateCachedSubjectsAndPending(res.subjects);
-      await refreshSubjectsList(res.subjects);
+      if (Array.isArray(res.subjects)) {
+        updateCachedSubjectsAndPending(res.subjects);
+      }
+      await refreshSubjectsList(Array.isArray(res.subjects) ? res.subjects : undefined);
       setActiveTrimester(subject.trimester);
+      persistTrimester(subject.trimester);
       playTap();
       setBannerStatus({ status: "done", text: `Restored ${subject.code} to Trimester ${subject.trimester}` });
     } catch (err: unknown) {
@@ -1210,12 +1287,18 @@ export default function SubjectEditorClient({
       setBannerStatus({ status: "failed", text: "Offline — cannot delete subject." });
       return;
     }
+    if (!hasSession || authError) {
+      setBannerStatus({ status: "failed", text: "Session unavailable — retry loading or recover first." });
+      return;
+    }
     setPurgeBusy(true);
     setBannerStatus({ status: "running", text: `Deleting ${subject.code}…` });
     try {
       const res = await deleteSubject(subject.code, true);
-      updateCachedSubjectsAndPending(res.subjects, undefined, undefined, subject.code);
-      await refreshSubjectsList(res.subjects);
+      if (Array.isArray(res.subjects)) {
+        updateCachedSubjectsAndPending(res.subjects, undefined, undefined, subject.code);
+      }
+      await refreshSubjectsList(Array.isArray(res.subjects) ? res.subjects : undefined);
       playTap();
       setBannerStatus({ status: "done", text: `Permanently deleted ${subject.code}` });
       setPurgeTarget(null);
@@ -1240,15 +1323,22 @@ export default function SubjectEditorClient({
       setResetError("No internet connection. Reconnect to reset your curriculum.");
       return;
     }
+    if (!hasSession || authError) {
+      setResetStatus("failed");
+      setResetError("Device session not initialized yet. Retry loading or recover your account first.");
+      return;
+    }
     setResetStatus("running");
     setResetError(null);
     try {
       const res = await reorderOrResetSubjects({ action: "reset" });
-      updateCachedSubjectsAndPending(res.subjects);
-      await refreshSubjectsList(res.subjects);
+      if (Array.isArray(res.subjects)) {
+        updateCachedSubjectsAndPending(res.subjects);
+      }
+      await refreshSubjectsList(Array.isArray(res.subjects) ? res.subjects : undefined);
       setExtraTrimesters([]);
       setActiveTrimester(1);
-      localStorage.setItem(TRIMESTER_KEY, "1");
+      persistTrimester(1);
       setResetStatus("done");
       playTap();
       setBannerStatus({ status: "done", text: "Restored default MBA curriculum" });
@@ -1263,6 +1353,8 @@ export default function SubjectEditorClient({
     () => parseAndValidateRows(wizardRows),
     [wizardRows]
   );
+
+  const mutationsBlocked = isOffline || (!hydrating && !hasSession) || Boolean(authError);
 
   return (
     <main className="mx-auto min-h-screen max-w-4xl px-4 pb-28 pt-6 sm:px-6">
@@ -1367,18 +1459,24 @@ export default function SubjectEditorClient({
         </div>
       )}
 
-      {(isOffline || loadError) && !authError && (
+      {(isOffline || loadError || (!hydrating && !hasSession)) && !authError && (
         <div
           role="status"
           className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-400/25 bg-amber-500/[0.08] px-4 py-3"
         >
           <div>
             <p className="text-xs font-medium text-amber-100">
-              {isOffline ? "Offline — showing cached curriculum" : loadError}
+              {isOffline
+                ? "Offline — showing cached curriculum"
+                : !hasSession
+                ? "Device session not initialized yet"
+                : loadError}
             </p>
             <p className="text-[11px] text-white/60">
               {isOffline
                 ? "Connect to the internet to add, edit, archive, or reset subjects."
+                : !hasSession
+                ? "Retry loading to initialize your session before adding or editing subjects."
                 : "Try refreshing your curriculum list."}
             </p>
           </div>
@@ -1426,6 +1524,7 @@ export default function SubjectEditorClient({
             onChange={(val) => {
               const num = Number(val);
               setActiveTrimester(num);
+              persistTrimester(num);
               playTick();
             }}
             trackColor="#27272a"
@@ -1461,6 +1560,34 @@ export default function SubjectEditorClient({
       {/* Add Subject Wizard (React Bits Stepper) */}
       {wizardOpen && (
         <section aria-label="Add Subject Wizard" className="mb-8">
+          {mutationsBlocked && (
+            <div
+              role="alert"
+              className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-400/30 bg-amber-500/10 px-4 py-3 text-xs text-amber-100"
+            >
+              <div>
+                <p className="font-semibold">
+                  {authError || (!hydrating && !hasSession)
+                    ? "Session required to create subjects"
+                    : "You are offline"}
+                </p>
+                <p className="mt-0.5 text-[11px] text-white/70">
+                  {authError || (!hydrating && !hasSession)
+                    ? "Your device session is not active. Retry loading or recover your account before creating a subject."
+                    : "You can preview the wizard fields, but saving a new subject requires an internet connection."}
+                </p>
+              </div>
+              {!isOffline && !authError && (
+                <button
+                  type="button"
+                  onClick={() => void syncFromServer()}
+                  className="btn-press inline-flex h-8 items-center rounded-full border border-amber-300/35 bg-amber-500/20 px-3 font-mono text-[11px] font-semibold text-amber-100 hover:bg-amber-500/30"
+                >
+                  Retry Session
+                </button>
+              )}
+            </div>
+          )}
           <Stepper
             key={wizardKey}
             indicator="numbers"
@@ -1493,7 +1620,7 @@ export default function SubjectEditorClient({
             nextButtonText="Continue"
             completeButtonText={createStatus === "running" ? "Saving…" : "Create Subject"}
             nextButtonProps={{
-              disabled: wizardStep === 3 && createStatus === "running",
+              disabled: wizardStep === 3 && (createStatus === "running" || mutationsBlocked),
               onClick: (e) => {
                 if (wizardStep === 1) {
                   const err = validateStep1();
@@ -1885,8 +2012,9 @@ export default function SubjectEditorClient({
                       </button>
                       <button
                         type="button"
+                        disabled={mutationsBlocked}
                         onClick={() => void handleArchiveSubject(subject)}
-                        className="btn-press inline-flex h-8 items-center rounded-xl border border-white/10 bg-white/[0.03] px-3 font-mono text-[11px] text-white/60 transition-colors hover:border-amber-400/30 hover:bg-amber-500/10 hover:text-amber-200"
+                        className="btn-press inline-flex h-8 items-center rounded-xl border border-white/10 bg-white/[0.03] px-3 font-mono text-[11px] text-white/60 transition-colors hover:border-amber-400/30 hover:bg-amber-500/10 hover:text-amber-200 disabled:cursor-not-allowed disabled:opacity-40"
                       >
                         Archive
                       </button>
@@ -1956,15 +2084,17 @@ export default function SubjectEditorClient({
                       <div className="flex shrink-0 items-center gap-2">
                         <button
                           type="button"
+                          disabled={mutationsBlocked}
                           onClick={() => void handleRestoreSubject(subject)}
-                          className="btn-press inline-flex h-8 items-center rounded-xl border border-emerald-400/30 bg-emerald-500/15 px-3 font-mono text-[11px] font-semibold text-emerald-200 hover:bg-emerald-500/25"
+                          className="btn-press inline-flex h-8 items-center rounded-xl border border-emerald-400/30 bg-emerald-500/15 px-3 font-mono text-[11px] font-semibold text-emerald-200 hover:bg-emerald-500/25 disabled:cursor-not-allowed disabled:opacity-40"
                         >
                           Restore
                         </button>
                         <button
                           type="button"
+                          disabled={mutationsBlocked}
                           onClick={() => setPurgeTarget(subject)}
-                          className="btn-press inline-flex h-8 items-center rounded-xl border border-rose-400/25 bg-rose-500/10 px-3 font-mono text-[11px] font-semibold text-rose-200 hover:bg-rose-500/20"
+                          className="btn-press inline-flex h-8 items-center rounded-xl border border-rose-400/25 bg-rose-500/10 px-3 font-mono text-[11px] font-semibold text-rose-200 hover:bg-rose-500/20 disabled:cursor-not-allowed disabled:opacity-40"
                         >
                           Delete Forever
                         </button>
@@ -2140,17 +2270,17 @@ export default function SubjectEditorClient({
                   <div className="flex flex-wrap items-center gap-2">
                     <button
                       type="button"
-                      disabled={editStatus === "running"}
+                      disabled={editStatus === "running" || mutationsBlocked}
                       onClick={() => void handleArchiveSubject(editingSubject)}
-                      className="btn-press rounded-lg border border-amber-400/30 bg-amber-500/10 px-3 py-1.5 font-mono text-[11px] font-semibold text-amber-200 hover:bg-amber-500/20"
+                      className="btn-press rounded-lg border border-amber-400/30 bg-amber-500/10 px-3 py-1.5 font-mono text-[11px] font-semibold text-amber-200 hover:bg-amber-500/20 disabled:cursor-not-allowed disabled:opacity-40"
                     >
                       Archive Subject
                     </button>
                     <button
                       type="button"
-                      disabled={editStatus === "running"}
+                      disabled={editStatus === "running" || mutationsBlocked}
                       onClick={() => setConfirmPurgeInModal((v) => !v)}
-                      className="btn-press rounded-lg border border-rose-400/30 bg-rose-500/10 px-3 py-1.5 font-mono text-[11px] font-semibold text-rose-200 hover:bg-rose-500/20"
+                      className="btn-press rounded-lg border border-rose-400/30 bg-rose-500/10 px-3 py-1.5 font-mono text-[11px] font-semibold text-rose-200 hover:bg-rose-500/20 disabled:cursor-not-allowed disabled:opacity-40"
                     >
                       Delete Forever
                     </button>
@@ -2214,8 +2344,8 @@ export default function SubjectEditorClient({
                   </button>
                   <button
                     type="submit"
-                    disabled={editStatus === "running"}
-                    className="btn-press h-9 rounded-xl border border-sky-400/35 bg-sky-500/25 px-4 font-mono text-xs font-semibold text-sky-100 hover:bg-sky-500/35 disabled:opacity-50"
+                    disabled={editStatus === "running" || mutationsBlocked}
+                    className="btn-press h-9 rounded-xl border border-sky-400/35 bg-sky-500/25 px-4 font-mono text-xs font-semibold text-sky-100 hover:bg-sky-500/35 disabled:cursor-not-allowed disabled:opacity-50"
                   >
                     {editStatus === "running" ? "Saving…" : "Save Changes"}
                   </button>
@@ -2323,9 +2453,9 @@ export default function SubjectEditorClient({
                 </button>
                 <button
                   type="button"
-                  disabled={resetStatus === "running"}
+                  disabled={resetStatus === "running" || mutationsBlocked}
                   onClick={() => void handleResetCurriculum()}
-                  className="btn-press h-9 rounded-xl border border-rose-400/35 bg-rose-500/30 px-4 font-mono text-xs font-semibold text-rose-100 hover:bg-rose-500/45 disabled:opacity-50"
+                  className="btn-press h-9 rounded-xl border border-rose-400/35 bg-rose-500/30 px-4 font-mono text-xs font-semibold text-rose-100 hover:bg-rose-500/45 disabled:cursor-not-allowed disabled:opacity-50"
                 >
                   {resetStatus === "running" ? "Resetting…" : "Confirm Reset"}
                 </button>

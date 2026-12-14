@@ -13,6 +13,7 @@ import {
 import { SUBJECT_COLORS } from "@/lib/subjectColors";
 import { Marks, Subject, SubjectComponent } from "@/types";
 import { generateSixDigitCode, hmacHex } from "./crypto";
+import { logEvent } from "./logger";
 import { getCachedSubjects, isValidSubjectCode } from "./subjectsCache";
 
 const MARK_FIELDS = [
@@ -173,9 +174,50 @@ export function matchesDefaultSplitUp(
   return true;
 }
 
+async function checkProfileHasCustomSubjects(
+  supabase: SupabaseClient,
+  profileId: string
+): Promise<{
+  hasCustom: boolean;
+  known: boolean;
+  error: { message: string } | null;
+}> {
+  const profTable = supabase.from("profiles") as unknown as {
+    select?: (...args: unknown[]) => any;
+  };
+  if (typeof profTable?.select !== "function") {
+    return { hasCustom: false, known: false, error: null };
+  }
+
+  const query = profTable.select("has_custom_subjects").eq("id", profileId);
+  let res: { data?: { has_custom_subjects?: unknown } | null; error?: { code?: string; message: string } | null } | null = null;
+  if (typeof query?.maybeSingle === "function") {
+    res = await query.maybeSingle();
+  } else if (typeof query?.single === "function") {
+    res = await query.single();
+  } else {
+    return { hasCustom: false, known: false, error: null };
+  }
+
+  if (res?.error) {
+    if (isMissingRelationError(res.error)) {
+      return { hasCustom: false, known: false, error: null };
+    }
+    return { hasCustom: false, known: false, error: { message: res.error.message } };
+  }
+
+  if (typeof res?.data?.has_custom_subjects === "boolean") {
+    return { hasCustom: res.data.has_custom_subjects, known: true, error: null };
+  }
+
+  return { hasCustom: false, known: false, error: null };
+}
+
 /**
  * Loads active (and optionally archived) subjects for a profile, falling back to
  * global defaults if the profile has not customized subjects or migration is pending.
+ * When `profiles.has_custom_subjects` is true and 0 rows exist (all subjects purged),
+ * returns `[]` instead of resurrecting defaults.
  */
 export async function loadProfileSubjectsOrDefaults(
   supabase: SupabaseClient,
@@ -203,12 +245,22 @@ export async function loadProfileSubjectsOrDefaults(
       if (!isMissingRelationError(error)) {
         return { subjects: [], customized: false, error: { message: error.message } };
       }
-    } else if (Array.isArray(data) && data.length > 0) {
-      const mapped = (data as ProfileSubjectDbRow[]).map(mapProfileSubjectRow);
-      const filtered = options.includeArchived
-        ? mapped
-        : mapped.filter((s) => !s.is_archived);
-      return { subjects: filtered, customized: true, error: null };
+    } else if (Array.isArray(data)) {
+      if (data.length > 0) {
+        const mapped = (data as ProfileSubjectDbRow[]).map(mapProfileSubjectRow);
+        const filtered = options.includeArchived
+          ? mapped
+          : mapped.filter((s) => !s.is_archived);
+        return { subjects: filtered, customized: true, error: null };
+      }
+
+      const customState = await checkProfileHasCustomSubjects(supabase, profileId);
+      if (customState.error) {
+        return { subjects: [], customized: false, error: customState.error };
+      }
+      if (customState.hasCustom) {
+        return { subjects: [], customized: true, error: null };
+      }
     }
   }
 
@@ -228,7 +280,8 @@ export async function loadProfileSubjectsOrDefaults(
  */
 export async function ensureProfileSubjectsInitialized(
   supabase: SupabaseClient,
-  profileId: string
+  profileId: string,
+  requestId?: string
 ): Promise<
   | { ok: true; rows: ProfileSubjectDbRow[] }
   | { ok: false; status: 500 | 503; error: string }
@@ -239,6 +292,11 @@ export async function ensureProfileSubjectsInitialized(
 
   if (error) {
     if (isMissingRelationError(error)) {
+      logEvent("error", "profile_subjects_migration_missing", {
+        requestId,
+        code: error.code,
+        error: error.message,
+      });
       return {
         ok: false,
         status: 503,
@@ -290,6 +348,14 @@ export async function resolveProfileSubject(
         isCustomized: true,
       };
     } else {
+      const customState = await checkProfileHasCustomSubjects(supabase, profileId);
+      if (customState.error) {
+        throw new Error(customState.error.message);
+      }
+      if (customState.hasCustom) {
+        return null;
+      }
+
       const { data: anyRow, error: anyErr } = await psTable
         .select("id")
         .eq("profile_id", profileId)
@@ -385,6 +451,19 @@ export function reconcileMcqPatch(
   existing: MarkValues | null | undefined
 ): { ok: true; patch: MarkValues } | { ok: false; error: string } {
   if (!hasMcqPatchFields(patch)) {
+    if (
+      isMcqSubject(subjectCode) &&
+      Object.prototype.hasOwnProperty.call(patch, "class_participation") &&
+      MCQ_FIELDS.some((field) => existing?.[field] != null)
+    ) {
+      return {
+        ok: true,
+        patch: {
+          ...patch,
+          class_participation: computeMcqClassParticipation(existing ?? {}),
+        },
+      };
+    }
     return { ok: true, patch };
   }
   if (!isMcqSubject(subjectCode)) {
@@ -524,13 +603,21 @@ export function reconcileDynamicMarksPatch(
     if (!comp.subItems || comp.subItems.count <= 0) continue;
     const subKeys = getSubItemKeys(comp);
     const touchesSubKey = subKeys.some((sk) => Object.prototype.hasOwnProperty.call(flatPatch, sk));
-    if (!touchesSubKey) continue;
+    const touchesParentKey = Object.prototype.hasOwnProperty.call(flatPatch, comp.key);
+    if (!touchesSubKey && !touchesParentKey) continue;
 
     const mergedSubValues: Record<string, number | null> = {};
+    let hasAnySubValue = false;
     for (const sk of subKeys) {
-      mergedSubValues[sk] = Object.prototype.hasOwnProperty.call(flatPatch, sk)
+      const val = Object.prototype.hasOwnProperty.call(flatPatch, sk)
         ? flatPatch[sk]
         : readExistingDynamicField(existing, sk);
+      mergedSubValues[sk] = val;
+      if (val !== null) hasAnySubValue = true;
+    }
+
+    if (!touchesSubKey && !hasAnySubValue) {
+      continue;
     }
 
     const rollup = computeSubItemsScore(

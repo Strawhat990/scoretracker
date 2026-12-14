@@ -207,6 +207,10 @@ export async function isAdminTokenRevoked(jti: string | undefined): Promise<bool
 
     if (error) {
       if (error.code === "42P01" || error.code === "PGRST205") {
+        if (process.env.NODE_ENV === "production") {
+          console.error("admin_revoked_tokens table missing in production; failing closed");
+          return true;
+        }
         console.warn("admin_revoked_tokens table missing; run 20261211 migration");
         return false;
       }

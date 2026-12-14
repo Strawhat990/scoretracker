@@ -6,6 +6,7 @@ import {
   fmt,
   getComponentAnalyticsValue,
   getTrimesterComponents,
+  toStackKey,
 } from "@/lib/analytics";
 import { Marks, Subject } from "@/types";
 
@@ -263,5 +264,77 @@ describe("heterogeneous split-up analytics", () => {
     expect(labAvg.applicableCount).toBe(1);
     expect(labAvg.notEntered).toBe(0);
     expect(labAvg.avg).toBe(9);
+  });
+
+  it("avoids stackKey collisions between legacy cp/end aliases and custom cp/end/subject keys", () => {
+    expect(toStackKey("class_participation")).toBe("cp");
+    expect(toStackKey("end_sem")).toBe("end");
+    expect(toStackKey("cp")).toBe("comp_cp");
+    expect(toStackKey("end")).toBe("comp_end");
+    expect(toStackKey("subject")).toBe("comp_subject");
+    expect(new Set([
+      toStackKey("class_participation"),
+      toStackKey("cp"),
+      toStackKey("end_sem"),
+      toStackKey("end"),
+      toStackKey("subject"),
+    ]).size).toBe(5);
+
+    const collisionSubjects: Subject[] = [
+      {
+        code: "MBA201",
+        short_name: "LEG",
+        full_name: "Legacy Aliased",
+        sort_order: 1,
+        trimester: 1,
+        split_up: [
+          { key: "class_participation", label: "Class Part", shortLabel: "CP", group: "internal", maxRaw: 40, weight: 40 },
+          { key: "end_sem", label: "End Sem", shortLabel: "END", group: "end", maxRaw: 60, weight: 60 },
+        ],
+      },
+      {
+        code: "MBA202",
+        short_name: "CUST",
+        full_name: "Custom Colliding Keys",
+        sort_order: 2,
+        trimester: 1,
+        split_up: [
+          { key: "cp", label: "Case Paper", shortLabel: "CASE", group: "internal", maxRaw: 30, weight: 30 },
+          { key: "comp_cp", label: "Comp CP", shortLabel: "CCP", group: "internal", maxRaw: 20, weight: 20 },
+          { key: "end", label: "End Viva", shortLabel: "VIVA", group: "end", maxRaw: 50, weight: 50 },
+        ],
+      },
+    ];
+
+    const res = computeOverviewAnalytics(collisionSubjects, {
+      MBA201: { class_participation: 32, end_sem: 48 },
+      MBA202: { custom_marks: { cp: 24, comp_cp: 15, end: 40 } },
+    });
+
+    const stackKeys = res.stackComponents.map((s) => s.key);
+    expect(new Set(stackKeys).size).toBe(stackKeys.length);
+    expect(res.stackComponents.map((s) => s.compKey)).toEqual([
+      "class_participation",
+      "cp",
+      "comp_cp",
+      "end_sem",
+      "end",
+    ]);
+
+    expect(res.stackedData[0]).toMatchObject({
+      subject: "LEG",
+      cp: 32,
+      end: 48,
+      comp_cp: 0,
+      comp_end: 0,
+    });
+    expect(res.stackedData[1]).toMatchObject({
+      subject: "CUST",
+      cp: 0,
+      end: 0,
+      comp_cp: 24,
+      comp_cp_2: 15,
+      comp_end: 40,
+    });
   });
 });

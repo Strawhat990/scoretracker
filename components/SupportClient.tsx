@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { CSSProperties, useEffect, useState } from "react";
+import { CSSProperties, useCallback, useEffect, useState } from "react";
 import { SupportCategory, SupportConfigResponse } from "@/types";
 import {
   fetchSupportConfig,
@@ -26,6 +26,13 @@ const CATEGORY_ITEMS: RubberSegmentItem[] = [
 ];
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+
+interface ElectronWindow extends Window {
+  electronBridge?: {
+    isElectron?: boolean;
+    openExternalMail?: (mailtoUrl: string) => Promise<boolean>;
+  };
+}
 
 interface FormErrors {
   senderEmail?: string;
@@ -94,12 +101,34 @@ export default function SupportClient() {
 
   const [supportConfig, setSupportConfig] = useState<SupportConfigResponse | null>(null);
   const [configLoaded, setConfigLoaded] = useState(false);
+  const [configError, setConfigError] = useState<string | null>(null);
   const [copiedEmail, setCopiedEmail] = useState<"idle" | "copied" | "failed">("idle");
+  const [mailNotice, setMailNotice] = useState<string | null>(null);
   const [isOffline, setIsOffline] = useState(false);
+
+  const loadConfig = useCallback(async () => {
+    setConfigError(null);
+    try {
+      const cfg = await fetchSupportConfig();
+      setSupportConfig(cfg);
+      setConfigError(null);
+    } catch (err: unknown) {
+      if (isNetworkError(err) || (typeof navigator !== "undefined" && navigator.onLine === false)) {
+        setConfigError("Offline or unreachable — could not load direct contact email.");
+      } else {
+        setConfigError(formatUserError(err, "Could not load direct contact email."));
+      }
+    } finally {
+      setConfigLoaded(true);
+    }
+  }, []);
 
   useEffect(() => {
     setIsOffline(typeof navigator !== "undefined" && navigator.onLine === false);
-    const onOnline = () => setIsOffline(false);
+    const onOnline = () => {
+      setIsOffline(false);
+      void loadConfig();
+    };
     const onOffline = () => setIsOffline(true);
     window.addEventListener("online", onOnline);
     window.addEventListener("offline", onOffline);
@@ -110,26 +139,13 @@ export default function SupportClient() {
       if (cached.data.profile.reg_no) setRegNo(cached.data.profile.reg_no);
     }
 
-    let cancelled = false;
-    fetchSupportConfig()
-      .then((cfg) => {
-        if (!cancelled) {
-          setSupportConfig(cfg);
-        }
-      })
-      .catch(() => {
-        /* fallback gracefully when offline or endpoint unavailable */
-      })
-      .finally(() => {
-        if (!cancelled) setConfigLoaded(true);
-      });
+    void loadConfig();
 
     return () => {
-      cancelled = true;
       window.removeEventListener("online", onOnline);
       window.removeEventListener("offline", onOffline);
     };
-  }, []);
+  }, [loadConfig]);
 
   const errors = validateSupportForm({ senderEmail, subject, message });
   const visibleErrors: FormErrors = {
@@ -211,8 +227,28 @@ export default function SupportClient() {
       : submitStatus === "done" && submittedTicket
       ? `Ticket logged · Ref #${submittedTicket.id.slice(0, 8)}`
       : submitStatus === "failed"
-      ? "Check details and try again"
+      ? submitError ?? "Check highlighted fields and try again"
       : "Ready to send";
+
+  async function handleOpenMail(e: React.MouseEvent<HTMLAnchorElement>) {
+    if (!mailtoHref) return;
+    const bridge = (window as ElectronWindow).electronBridge;
+    if (!bridge?.isElectron) return;
+    e.preventDefault();
+    setMailNotice(null);
+    if (typeof bridge.openExternalMail === "function") {
+      try {
+        const opened = await bridge.openExternalMail(mailtoHref);
+        if (!opened) {
+          setMailNotice("Desktop app couldn't launch a mail client — use Copy Email instead.");
+        }
+      } catch {
+        setMailNotice("Desktop app couldn't launch a mail client — use Copy Email instead.");
+      }
+    } else {
+      setMailNotice("Mail app launch isn't supported in this desktop build — use Copy Email instead.");
+    }
+  }
 
   return (
     <main className="mx-auto min-h-screen max-w-3xl px-4 pb-28 pt-6 sm:px-6">
@@ -288,7 +324,7 @@ export default function SupportClient() {
                 Include your email so we can follow up directly.
               </p>
             </div>
-            <div className="inline-flex items-center gap-2 rounded-full border border-white/10 bg-white/[0.04] px-3 py-1.5">
+            <div className="inline-flex max-w-full items-center gap-2 rounded-2xl border border-white/10 bg-white/[0.04] px-3 py-1.5">
               <StatusMark
                 status={submitStatus}
                 strike={false}
@@ -296,8 +332,15 @@ export default function SupportClient() {
                 color="rgba(255,255,255,0.6)"
                 doneColor="#4ADE80"
                 errorColor="#F87171"
+                className="shrink-0"
               />
-              <span className="font-mono text-[11px] text-white/75">{statusText}</span>
+              <span
+                className={`font-mono text-[11px] break-words ${
+                  submitStatus === "failed" && submitError ? "text-rose-200" : "text-white/75"
+                }`}
+              >
+                {statusText}
+              </span>
             </div>
           </div>
 
@@ -367,6 +410,20 @@ export default function SupportClient() {
                 aria-label="Support query category"
               />
             </div>
+
+            {category === "sync_recovery" && (
+              <div className="mt-3 flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-sky-400/25 bg-sky-500/10 px-3.5 py-2.5">
+                <p className="text-xs text-sky-100">
+                  Have your Registration No. + Recovery PIN or Backup Recovery Key?
+                </p>
+                <Link
+                  href="/recover?force=true"
+                  className="btn-press inline-flex h-8 shrink-0 items-center justify-center rounded-lg border border-sky-400/35 bg-sky-500/20 px-3 font-mono text-[11px] font-semibold text-sky-200 transition-colors hover:bg-sky-500/30"
+                >
+                  Restore existing account (PIN / Recovery Key) →
+                </Link>
+              </div>
+            )}
           </div>
 
           <div className="grid gap-5 sm:grid-cols-2">
@@ -560,15 +617,31 @@ export default function SupportClient() {
             ) : contactEmail ? (
               <>
                 <p className="mt-1 text-xs text-white/55">
-                  Copy the address below or open your default mail app. In desktop app mode where{" "}
-                  <code className="font-mono text-white/75">mailto:</code> links are blocked, use Copy Email.
+                  Copy the address below or open your default mail app. If your system blocks{" "}
+                  <code className="font-mono text-white/75">mailto:</code> links, use Copy Email.
                 </p>
                 <div className="mt-2.5 inline-flex max-w-full items-center gap-2 rounded-xl border border-white/10 bg-white/[0.04] px-3 py-1.5">
                   <span className="select-all truncate font-mono text-xs text-sky-200">
                     {contactEmail}
                   </span>
                 </div>
+                {mailNotice && (
+                  <p role="status" className="mt-2 text-[11px] text-amber-200">
+                    {mailNotice}
+                  </p>
+                )}
               </>
+            ) : configError ? (
+              <div className="mt-1.5 flex flex-wrap items-center gap-2.5">
+                <p className="text-xs text-amber-200/90">{configError}</p>
+                <button
+                  type="button"
+                  onClick={() => void loadConfig()}
+                  className="btn-press inline-flex h-7 items-center rounded-lg border border-amber-300/30 bg-amber-500/15 px-2.5 font-mono text-[11px] font-semibold text-amber-200 hover:bg-amber-500/25"
+                >
+                  Retry
+                </button>
+              </div>
             ) : (
               <p className="mt-1 text-xs text-white/55">
                 Direct email address isn&apos;t configured on this deployment — use the ticket form above and we&apos;ll reply to your entered email.
@@ -592,6 +665,7 @@ export default function SupportClient() {
               {mailtoHref && (
                 <a
                   href={mailtoHref}
+                  onClick={(e) => void handleOpenMail(e)}
                   className="btn-press inline-flex h-9 items-center justify-center gap-1.5 rounded-xl border border-white/15 bg-white/[0.05] px-3.5 font-mono text-xs font-medium text-white/85 transition-colors hover:bg-white/10"
                 >
                   Open Mail App ↗
@@ -599,6 +673,18 @@ export default function SupportClient() {
               )}
             </div>
           )}
+        </div>
+
+        <div className="mt-4 border-t border-white/[0.08] pt-3 flex flex-wrap items-center justify-between gap-2">
+          <span className="text-[11px] text-white/45">
+            Lost access to your browser session?
+          </span>
+          <Link
+            href="/recover?force=true"
+            className="font-mono text-[11px] font-medium text-sky-300 underline decoration-sky-400/40 underline-offset-4 transition-colors hover:text-sky-200"
+          >
+            Restore existing account (PIN / Recovery Key) →
+          </Link>
         </div>
       </SpotlightCard>
     </main>

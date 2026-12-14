@@ -267,5 +267,125 @@ describe("grading calculations", () => {
     expect(hasEnteredMarks({ custom_marks: { lab: 0 } }, customSplit)).toBe(true);
     expect(hasEnteredMarks({ custom_marks: { lab_s1: 6 } }, customSplit)).toBe(true);
     expect(hasEnteredMarks({ custom_marks: { orphan_key: 5 } })).toBe(true);
+
+    // Ignores removed legacy columns and orphaned custom_marks when splitUp is provided
+    expect(
+      hasEnteredMarks(
+        { cia1: 12, mcq1: 10, custom_marks: { orphan_key: 9 } },
+        customSplit
+      )
+    ).toBe(false);
+    expect(
+      hasEnteredMarks(
+        { cia1: 12, custom_marks: { lab: 4, orphan_key: 9 } },
+        customSplit
+      )
+    ).toBe(true);
+  });
+
+  it("honors subItems.mode sum vs avg when maxRaw differs from count*maxEach and resolves keys via keyPrefix", () => {
+    const sumCappedComp: SubjectComponent = {
+      key: "quizzes",
+      label: "Quizzes",
+      shortLabel: "QZ",
+      group: "internal",
+      maxRaw: 20,
+      weight: 20,
+      subItems: {
+        count: 3,
+        maxEach: 10,
+        mode: "sum",
+        keyPrefix: "quiz",
+      },
+    };
+    const avgComp: SubjectComponent = {
+      ...sumCappedComp,
+      subItems: {
+        count: 3,
+        maxEach: 10,
+        mode: "avg",
+        keyPrefix: "quiz",
+      },
+    };
+
+    // Resolves quiz1..quiz3 via getSubItemKeys when subItems.keys is omitted and ignores unrelated keys
+    expect(
+      computeSubItemsScore(
+        { unrelated: 99, quiz1: 10, quiz2: 10 },
+        sumCappedComp.subItems!,
+        sumCappedComp.maxRaw
+      )
+    ).toBe(20);
+    expect(
+      computeSubItemsScore(
+        { unrelated: 99, quiz1: 10, quiz2: 10, quiz3: 8 },
+        sumCappedComp.subItems!,
+        sumCappedComp.maxRaw
+      )
+    ).toBe(20); // capped at comp.maxRaw = 20
+    expect(
+      computeSubItemsScore(
+        { unrelated: 99, quiz1: 10, quiz2: 10 },
+        avgComp.subItems!,
+        avgComp.maxRaw
+      )
+    ).toBe(13.3); // (20 / 30) * 20
+  });
+
+  it("uses computed sub-item score over stale parent class_participation when subEnteredCount > 0", () => {
+    const editedMcqSplit: SubjectComponent[] = [
+      {
+        key: "class_participation",
+        label: "Class Participation",
+        shortLabel: "CP",
+        group: "internal",
+        maxRaw: 30,
+        weight: 30,
+        subItems: {
+          count: 3,
+          maxEach: 10,
+          mode: "sum",
+          keyPrefix: "mcq",
+        },
+      },
+    ];
+
+    const marksWithStaleParent = {
+      class_participation: 15,
+      mcq1: 9,
+      mcq2: 8,
+      mcq3: 7,
+    };
+
+    expect(getComponentRawValue(marksWithStaleParent, editedMcqSplit[0])).toBe(24);
+    const grade = computeGrade(marksWithStaleParent, editedMcqSplit);
+    expect(grade.internalTotal).toBe(24);
+    expect(grade.evaluatedMax).toBe(30);
+
+    // Falls back to parent class_participation only when subEnteredCount === 0
+    expect(getComponentRawValue({ class_participation: 15 }, editedMcqSplit[0])).toBe(15);
+  });
+
+  it("clamps legacy fields and MCQ values when computeGrade is called without splitUp", () => {
+    const overBounds = computeGrade({
+      cia1: 99,
+      cia2: 99,
+      class_participation: 99,
+      cia3: 99,
+      end_sem: 99,
+    });
+    expect(overBounds.internalTotal).toBe(70);
+    expect(overBounds.endSemScaled).toBe(30);
+    expect(overBounds.grandTotal).toBe(100);
+    expect(overBounds.percentage).toBe(100);
+
+    const mcqOverBounds = computeGrade({
+      class_participation: 99,
+      mcq1: 30,
+      mcq2: 30,
+      cia1: -5,
+    });
+    expect(mcqOverBounds.internalTotal).toBe(6); // cia1 clamped to 0, mcq1..2 clamped to 15 -> (15+15)/5 = 6
+    expect(mcqOverBounds.evaluatedMax).toBe(21); // 15 (cia1) + 6 (2/5 of 15)
   });
 });

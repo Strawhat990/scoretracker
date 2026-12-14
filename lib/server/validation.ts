@@ -7,6 +7,7 @@ export { EXTRA_MAX, isExtraKey } from "@/lib/extraMarks";
 export const uuidSchema = z.string().uuid();
 
 const FORBIDDEN_JSON_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+const RESERVED_PARENT_COMPONENT_KEYS = new Set<string>(MCQ_FIELDS);
 const RESERVED_MARK_META_KEYS = new Set([
   "__proto__",
   "constructor",
@@ -52,14 +53,36 @@ export async function readJsonBody(
   }
 
   let text: string;
-  try {
-    text = await req.text();
-  } catch {
-    return { ok: false, status: 400, error: "Invalid JSON" };
-  }
-
-  if (Buffer.byteLength(text, "utf8") > maxBytes) {
-    return { ok: false, status: 413, error: "Payload too large" };
+  if (req.body && typeof req.body.getReader === "function") {
+    const reader = req.body.getReader();
+    const chunks: Uint8Array[] = [];
+    let totalBytes = 0;
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (value && value.byteLength > 0) {
+          totalBytes += value.byteLength;
+          if (totalBytes > maxBytes) {
+            await reader.cancel().catch(() => {});
+            return { ok: false, status: 413, error: "Payload too large" };
+          }
+          chunks.push(value);
+        }
+      }
+    } catch {
+      return { ok: false, status: 400, error: "Invalid JSON" };
+    }
+    text = Buffer.concat(chunks, totalBytes).toString("utf8");
+  } else {
+    try {
+      text = await req.text();
+    } catch {
+      return { ok: false, status: 400, error: "Invalid JSON" };
+    }
+    if (Buffer.byteLength(text, "utf8") > maxBytes) {
+      return { ok: false, status: 413, error: "Payload too large" };
+    }
   }
 
   if (!text.trim()) {
@@ -285,7 +308,7 @@ const optionalHexColorUndefField = z
 export const subjectSubItemsSchema = z
   .object({
     count: z.number().int().min(1).max(20),
-    maxEach: z.number().finite().gt(0, "Sub-item max must be greater than 0").max(1000),
+    maxEach: z.number().finite().gt(0, "Sub-item max must be greater than 0").max(999),
     mode: z.enum(["avg", "sum"]),
     labelPrefix: z
       .union([
@@ -355,7 +378,10 @@ export const subjectSplitUpComponentSchema = z
           .string()
           .regex(COMPONENT_KEY_RE, "Component key must be 1–32 lowercase alphanumeric/underscore characters")
       )
-      .refine((k) => !RESERVED_MARK_META_KEYS.has(k), "Reserved component key"),
+      .refine(
+        (k) => !RESERVED_MARK_META_KEYS.has(k) && !RESERVED_PARENT_COMPONENT_KEYS.has(k),
+        "Reserved component key"
+      ),
     label: z
       .string()
       .max(96)
@@ -367,7 +393,7 @@ export const subjectSplitUpComponentSchema = z
       .transform(normalizeDisplayText)
       .pipe(z.string().min(1, "Short label is required").max(16)),
     group: z.enum(["internal", "end"]),
-    maxRaw: z.number().finite().gt(0, "Max marks must be greater than 0").max(1000),
+    maxRaw: z.number().finite().gt(0, "Max marks must be greater than 0").max(999),
     weight: z.number().finite().gt(0, "Weight must be greater than 0").max(1000),
     color: optionalHexColorUndefField,
     subItems: subjectSubItemsSchema.nullable().optional().transform((v) => v ?? undefined),

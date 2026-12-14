@@ -104,10 +104,24 @@ const DISALLOWED_FORM_MIME_RE =
 /**
  * Blocks simple-request HTML form MIME types on JSON mutation endpoints so
  * browsers cannot submit cross-site forms even without preflight.
+ * When `Content-Type` is omitted, allows only empty-body requests (unless
+ * `allowEmptyBody: false` is specified).
  */
-export function verifyJsonContentType(req: Request): boolean {
+export function verifyJsonContentType(
+  req: Request,
+  options: { allowEmptyBody?: boolean } = {}
+): boolean {
   const rawType = req.headers.get("content-type")?.trim();
-  if (!rawType) return true;
+  if (!rawType) {
+    if (options.allowEmptyBody === false) return false;
+    const contentLen = req.headers.get("content-length");
+    const parsedLen = contentLen !== null ? Number(contentLen) : NaN;
+    const hasBody =
+      req.body !== null ||
+      (Number.isFinite(parsedLen) && parsedLen > 0) ||
+      req.headers.has("transfer-encoding");
+    return !hasBody;
+  }
   if (DISALLOWED_FORM_MIME_RE.test(rawType)) return false;
   const baseType = rawType.split(";")[0]?.trim().toLowerCase() ?? "";
   return baseType === "application/json" || baseType.endsWith("+json");

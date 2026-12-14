@@ -275,6 +275,9 @@ const PillNav = ({
   const introRef = useRef(intro);
   const slideRef = useRef(false);
   const pendingRef = useRef<boolean | null>(null);
+  const wasOpenRef = useRef(false);
+  const onMenuToggleRef = useRef(onMenuToggle);
+  onMenuToggleRef.current = onMenuToggle;
   const [selected, setSelected] = useState(defaultActiveIndex);
   const [collapsed, setCollapsed] = useState(collapse === 'always');
   const [open, setOpen] = useState(false);
@@ -757,16 +760,71 @@ const PillNav = ({
   }, [open, panelShown, joined, drawerDirection]);
 
   useEffect(() => {
+    if (open && panelShown) {
+      if (!wasOpenRef.current) {
+        wasOpenRef.current = true;
+        const firstItem = panelRef.current?.querySelector<HTMLElement>(
+          'a[href], button:not([disabled]), [tabindex]:not([tabindex="-1"])'
+        );
+        (firstItem ?? toggleRef.current)?.focus({ preventScroll: true });
+      }
+      return;
+    }
+    if (!open && wasOpenRef.current) {
+      wasOpenRef.current = false;
+      const active = document.activeElement;
+      if (
+        toggleRef.current &&
+        active instanceof Node &&
+        (panelRef.current?.contains(active) || active === document.body)
+      ) {
+        toggleRef.current.focus({ preventScroll: true });
+      }
+    }
+  }, [open, panelShown]);
+
+  useEffect(() => {
     if (!open) return undefined;
+    const getDrawerFocusables = () => {
+      const panelFocusables = Array.from(
+        panelRef.current?.querySelectorAll<HTMLElement>(
+          'a[href], button:not([disabled]), [tabindex]:not([tabindex="-1"])'
+        ) ?? []
+      );
+      const toggleEl = toggleRef.current;
+      return toggleEl && !toggleEl.disabled ? [...panelFocusables, toggleEl] : panelFocusables;
+    };
     const onPointerDown = (event: PointerEvent) => {
       const target = event.target;
       if (target instanceof Node && rootRef.current?.contains(target)) return;
       setOpen(false);
+      onMenuToggleRef.current?.(false);
     };
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape') return;
-      setOpen(false);
-      toggleRef.current?.focus();
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        setOpen(false);
+        onMenuToggleRef.current?.(false);
+        toggleRef.current?.focus({ preventScroll: true });
+        return;
+      }
+      if (event.key === 'Tab') {
+        const focusables = getDrawerFocusables();
+        if (focusables.length === 0) {
+          event.preventDefault();
+          return;
+        }
+        const currentIndex = focusables.indexOf(document.activeElement as HTMLElement);
+        if (event.shiftKey) {
+          if (currentIndex <= 0) {
+            event.preventDefault();
+            focusables[focusables.length - 1]?.focus();
+          }
+        } else if (currentIndex === -1 || currentIndex >= focusables.length - 1) {
+          event.preventDefault();
+          focusables[0]?.focus();
+        }
+      }
     };
     document.addEventListener('pointerdown', onPointerDown);
     document.addEventListener('keydown', onKeyDown);

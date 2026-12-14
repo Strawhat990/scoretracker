@@ -196,7 +196,7 @@ BEGIN
     v_con := v_cons[i];
     IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = v_con) THEN
       EXECUTE format(
-        'ALTER TABLE public.marks ADD CONSTRAINT %I CHECK (%I IS NULL OR (%I >= 0 AND %I <= 1000)) NOT VALID',
+        'ALTER TABLE public.marks ADD CONSTRAINT %I CHECK (%I IS NULL OR (%I >= 0 AND %I <= 999)) NOT VALID',
         v_con, v_col, v_col, v_col
       );
       EXECUTE format('ALTER TABLE public.marks VALIDATE CONSTRAINT %I', v_con);

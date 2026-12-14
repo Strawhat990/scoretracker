@@ -17,7 +17,8 @@ export const dynamic = "force-dynamic";
 export const fetchCache = "force-no-store";
 export const revalidate = 0;
 
-const SUBJECT_CODE_PARAM_RE = /^[A-Za-z0-9_-]{2,20}$/;
+const SUBJECT_CODE_PARAM_RE = /^[A-Za-z0-9_-]{2,16}$/;
+const LEGACY_SUBJECT_CODE_PARAM_RE = /^[A-Za-z0-9_-]{1,20}$/;
 const NO_STORE_HEADERS = {
   "Cache-Control": "private, no-store, no-cache, must-revalidate",
 };
@@ -35,7 +36,7 @@ export async function PATCH(
       });
       return NextResponse.json({ error: "Forbidden origin" }, { status: 403 });
     }
-    if (!verifyJsonContentType(req)) {
+    if (!verifyJsonContentType(req, { allowEmptyBody: false })) {
       return NextResponse.json({ error: "Unsupported content type" }, { status: 415 });
     }
 
@@ -45,7 +46,7 @@ export async function PATCH(
     }
 
     const subjectCode = canonicalizeIdentifier(context.params.subjectCode ?? "");
-    if (!subjectCode || !SUBJECT_CODE_PARAM_RE.test(subjectCode)) {
+    if (!subjectCode || !LEGACY_SUBJECT_CODE_PARAM_RE.test(subjectCode)) {
       return NextResponse.json({ error: "Invalid subject code" }, { status: 400 });
     }
 
@@ -71,13 +72,16 @@ export async function PATCH(
     }
 
     const supabase = getSupabaseAdmin();
-    const ensured = await ensureProfileSubjectsInitialized(supabase, auth.profileId);
+    const ensured = await ensureProfileSubjectsInitialized(supabase, auth.profileId, requestId);
     if (!ensured.ok) {
       return NextResponse.json({ error: ensured.error }, { status: ensured.status });
     }
 
     const existing = ensured.rows.find((r) => r.code === subjectCode);
     if (!existing) {
+      if (!SUBJECT_CODE_PARAM_RE.test(subjectCode)) {
+        return NextResponse.json({ error: "Invalid subject code" }, { status: 400 });
+      }
       return NextResponse.json({ error: "Subject not found" }, { status: 404 });
     }
 
@@ -117,6 +121,8 @@ export async function PATCH(
         p_trimester: nextTrimester,
         p_color_hex: nextColorHex,
         p_split_up: nextSplitUp,
+        p_sort_order: nextSortOrder,
+        p_is_archived: nextIsArchived,
       });
 
       if (renameErr) {
@@ -124,6 +130,12 @@ export async function PATCH(
           return NextResponse.json({ error: "Subject code already exists" }, { status: 409 });
         }
         if (isMissingRelationError(renameErr)) {
+          logEvent("error", "subject_rename_migration_missing", {
+            requestId,
+            route: "/api/subjects/[subjectCode]",
+            code: renameErr.code,
+            error: renameErr.message,
+          });
           return NextResponse.json(
             { error: "Custom subjects require the latest database migration." },
             { status: 503 }
@@ -135,27 +147,6 @@ export async function PATCH(
           error: renameErr.message,
         });
         return NextResponse.json({ error: "Failed to update subject" }, { status: 500 });
-      }
-
-      if (parsed.data.sort_order !== undefined || parsed.data.is_archived !== undefined) {
-        const { error: followErr } = await supabase
-          .from("profile_subjects")
-          .update({
-            sort_order: nextSortOrder,
-            is_archived: nextIsArchived,
-            updated_at: now,
-          })
-          .eq("profile_id", auth.profileId)
-          .eq("code", nextCode);
-
-        if (followErr) {
-          logEvent("error", "subject_post_rename_update_failed", {
-            requestId,
-            route: "/api/subjects/[subjectCode]",
-            error: followErr.message,
-          });
-          return NextResponse.json({ error: "Failed to finalize subject update" }, { status: 500 });
-        }
       }
     } else {
       const { error: updErr } = await supabase
@@ -175,6 +166,12 @@ export async function PATCH(
 
       if (updErr) {
         if (isMissingRelationError(updErr)) {
+          logEvent("error", "subject_update_migration_missing", {
+            requestId,
+            route: "/api/subjects/[subjectCode]",
+            code: updErr.code,
+            error: updErr.message,
+          });
           return NextResponse.json(
             { error: "Custom subjects require the latest database migration." },
             { status: 503 }
@@ -192,13 +189,22 @@ export async function PATCH(
     const reloaded = await loadProfileSubjectsOrDefaults(supabase, auth.profileId, {
       includeArchived: true,
     });
-    const updatedSubject = reloaded.subjects.find((s) => s.code === nextCode);
+    if (reloaded.error) {
+      logEvent("warn", "subject_patch_reload_failed", {
+        requestId,
+        route: "/api/subjects/[subjectCode]",
+        error: reloaded.error.message,
+      });
+    }
+    const updatedSubject = reloaded.error
+      ? undefined
+      : reloaded.subjects.find((s) => s.code === nextCode);
 
     return NextResponse.json(
       {
         ok: true,
-        subject: updatedSubject,
-        subjects: reloaded.subjects,
+        ...(updatedSubject ? { subject: updatedSubject } : {}),
+        ...(reloaded.error ? {} : { subjects: reloaded.subjects }),
         ...(renamed ? { renamedFrom: subjectCode, renamedTo: nextCode } : {}),
       },
       { headers: NO_STORE_HEADERS }
@@ -233,7 +239,7 @@ export async function DELETE(
     }
 
     const subjectCode = canonicalizeIdentifier(context.params.subjectCode ?? "");
-    if (!subjectCode || !SUBJECT_CODE_PARAM_RE.test(subjectCode)) {
+    if (!subjectCode || !LEGACY_SUBJECT_CODE_PARAM_RE.test(subjectCode)) {
       return NextResponse.json({ error: "Invalid subject code" }, { status: 400 });
     }
 
@@ -250,13 +256,16 @@ export async function DELETE(
     const purgeMarks = purgeParam === "1" || purgeParam === "true";
 
     const supabase = getSupabaseAdmin();
-    const ensured = await ensureProfileSubjectsInitialized(supabase, auth.profileId);
+    const ensured = await ensureProfileSubjectsInitialized(supabase, auth.profileId, requestId);
     if (!ensured.ok) {
       return NextResponse.json({ error: ensured.error }, { status: ensured.status });
     }
 
     const existing = ensured.rows.find((r) => r.code === subjectCode);
     if (!existing) {
+      if (!SUBJECT_CODE_PARAM_RE.test(subjectCode)) {
+        return NextResponse.json({ error: "Invalid subject code" }, { status: 400 });
+      }
       return NextResponse.json({ error: "Subject not found" }, { status: 404 });
     }
 
@@ -283,6 +292,18 @@ export async function DELETE(
         .eq("code", subjectCode);
 
       if (subjDelErr) {
+        if (isMissingRelationError(subjDelErr)) {
+          logEvent("error", "subject_delete_migration_missing", {
+            requestId,
+            route: "/api/subjects/[subjectCode]",
+            code: subjDelErr.code,
+            error: subjDelErr.message,
+          });
+          return NextResponse.json(
+            { error: "Custom subjects require the latest database migration." },
+            { status: 503 }
+          );
+        }
         logEvent("error", "subject_delete_failed", {
           requestId,
           route: "/api/subjects/[subjectCode]",
@@ -294,9 +315,20 @@ export async function DELETE(
       const reloaded = await loadProfileSubjectsOrDefaults(supabase, auth.profileId, {
         includeArchived: true,
       });
+      if (reloaded.error) {
+        logEvent("warn", "subject_delete_reload_failed", {
+          requestId,
+          route: "/api/subjects/[subjectCode]",
+          error: reloaded.error.message,
+        });
+      }
 
       return NextResponse.json(
-        { ok: true, deleted: true, subjects: reloaded.subjects },
+        {
+          ok: true,
+          deleted: true,
+          ...(reloaded.error ? {} : { subjects: reloaded.subjects }),
+        },
         { headers: NO_STORE_HEADERS }
       );
     }
@@ -308,6 +340,18 @@ export async function DELETE(
       .eq("code", subjectCode);
 
     if (archErr) {
+      if (isMissingRelationError(archErr)) {
+        logEvent("error", "subject_archive_migration_missing", {
+          requestId,
+          route: "/api/subjects/[subjectCode]",
+          code: archErr.code,
+          error: archErr.message,
+        });
+        return NextResponse.json(
+          { error: "Custom subjects require the latest database migration." },
+          { status: 503 }
+        );
+      }
       logEvent("error", "subject_archive_failed", {
         requestId,
         route: "/api/subjects/[subjectCode]",
@@ -319,9 +363,20 @@ export async function DELETE(
     const reloaded = await loadProfileSubjectsOrDefaults(supabase, auth.profileId, {
       includeArchived: true,
     });
+    if (reloaded.error) {
+      logEvent("warn", "subject_archive_reload_failed", {
+        requestId,
+        route: "/api/subjects/[subjectCode]",
+        error: reloaded.error.message,
+      });
+    }
 
     return NextResponse.json(
-      { ok: true, archived: true, subjects: reloaded.subjects },
+      {
+        ok: true,
+        archived: true,
+        ...(reloaded.error ? {} : { subjects: reloaded.subjects }),
+      },
       { headers: NO_STORE_HEADERS }
     );
   } catch (err) {
