@@ -107,6 +107,7 @@ import {
   hasEnteredMarks,
 } from "@/lib/grading";
 import { getSubjectColor } from "@/lib/subjectColors";
+import type { ProfileModalMode, ProfileStep } from "@/components/ProfileModal";
 import SubjectCard from "@/components/SubjectCard";
 import ExtraMarkCard from "@/components/ExtraMarkCard";
 import { AnalyticsModalSkeleton, DashboardSkeleton } from "@/components/PageSkeletons";
@@ -200,6 +201,10 @@ export default function DashboardClient({
   const [extraMarks, setExtraMarks] = useState<ExtraMarksMap>(() => createEmptyExtraMarksMap());
   const [syncOpen, setSyncOpen] = useState(false);
   const [profileModalOpen, setProfileModalOpen] = useState(false);
+  const [profileModalConfig, setProfileModalConfig] = useState<{
+    mode: ProfileModalMode;
+    initialStep: ProfileStep;
+  }>({ mode: "onboarding", initialStep: 1 });
   const [analyticsOpen, setAnalyticsOpen] = useState(false);
   const [profileName, setProfileName] = useState<string | null>(null);
   const [profileRegNo, setProfileRegNo] = useState<string | null>(null);
@@ -705,6 +710,7 @@ export default function DashboardClient({
           localStorage.getItem(PROFILE_PROMPT_DISMISSED_KEY) === "true";
         const hasDraft = Boolean(readJsonStorage(PROFILE_DRAFT_KEY, null));
         if (!dashboard.profile.name && !dashboard.profile.reg_no && !promptDismissed && !hasDraft) {
+          setProfileModalConfig({ mode: "onboarding", initialStep: 1 });
           setProfileModalOpen(true);
         }
       }
@@ -801,6 +807,16 @@ export default function DashboardClient({
       setLoading(false);
     }
   }, [applyDashboardSnapshot, flushAllPending, hasPendingDrafts, recomputeSaveState]);
+
+  const openProfileModal = useCallback(
+    (initialStep: ProfileStep = 1, explicitMode?: ProfileModalMode) => {
+      const mode: ProfileModalMode =
+        explicitMode ?? (!profileName && !profileRegNo ? "onboarding" : "edit");
+      setProfileModalConfig({ mode, initialStep });
+      setProfileModalOpen(true);
+    },
+    [profileName, profileRegNo]
+  );
 
   function switchTrimester(t: number) {
     setTrimester(t);
@@ -1252,7 +1268,7 @@ export default function DashboardClient({
             type="button"
             onClick={() => {
               playTap();
-              setProfileModalOpen(true);
+              openProfileModal(1);
             }}
             title={
               profileName || profileRegNo
@@ -1551,7 +1567,10 @@ export default function DashboardClient({
           <div className="flex shrink-0 items-center gap-2">
             <button
               type="button"
-              onClick={() => setProfileModalOpen(true)}
+              onClick={() => {
+                playTap();
+                openProfileModal(3);
+              }}
               className="inline-flex h-8 items-center justify-center rounded-full border border-[#C81E32]/50 bg-[#C81E32] px-3.5 font-mono text-[11px] font-semibold text-white hover:bg-[#B91C1C]"
             >
               Set PIN
@@ -1785,7 +1804,7 @@ export default function DashboardClient({
                   type="button"
                   onClick={() => {
                     playTap();
-                    setProfileModalOpen(true);
+                    openProfileModal(1);
                   }}
                   className="btn-press flex h-10 w-full items-center gap-2.5 rounded-xl border border-[#C81E32]/25 bg-white/[0.03] px-3 text-left transition-colors hover:border-[#C81E32]/50 hover:bg-[#C81E32]/15"
                 >
@@ -1856,6 +1875,8 @@ export default function DashboardClient({
           hasRecoveryPin={hasRecoveryPin}
           hasSession={Boolean(profileId)}
           isOffline={isOffline}
+          mode={profileModalConfig.mode}
+          initialStep={profileModalConfig.initialStep}
           onClose={() => {
             if (!profileName && !profileRegNo) {
               localStorage.setItem(PROFILE_PROMPT_DISMISSED_KEY, "true");

@@ -1,11 +1,74 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import Stepper, { Step } from "@/components/reactbits/Stepper";
+import StatusMark from "@/components/reactbits/StatusMark";
 import {
+  ApiError,
   PROFILE_DRAFT_KEY,
   formatUserError,
   updateProfileDetails,
 } from "@/lib/device";
+import { useUiSound } from "@/lib/sounds/useUiSound";
+
+export type ProfileModalMode = "onboarding" | "edit";
+export type ProfileStep = 1 | 2 | 3;
+
+export const PROFILE_NAME_MAX = 100;
+export const PROFILE_REG_NO_MAX = 40;
+export const PROFILE_PIN_RE = /^\d{4,6}$/;
+
+export interface ProfileStepValidationInput {
+  name: string;
+  regNo: string;
+  recoveryPin: string;
+  canClearExisting?: boolean;
+}
+
+export function validateProfileStep(
+  step: ProfileStep,
+  input: ProfileStepValidationInput
+): { ok: true } | { ok: false; error: string } {
+  const trimmedName = input.name.trim();
+  const trimmedRegNo = input.regNo.trim();
+  const trimmedPin = input.recoveryPin.trim();
+
+  if (step === 1) {
+    if (trimmedName.length > PROFILE_NAME_MAX) {
+      return {
+        ok: false,
+        error: `Name must be ${PROFILE_NAME_MAX} characters or fewer.`,
+      };
+    }
+    return { ok: true };
+  }
+
+  if (step === 2) {
+    if (trimmedRegNo.length > PROFILE_REG_NO_MAX) {
+      return {
+        ok: false,
+        error: `Registration No. must be ${PROFILE_REG_NO_MAX} characters or fewer.`,
+      };
+    }
+    return { ok: true };
+  }
+
+  if (trimmedPin !== "" && !PROFILE_PIN_RE.test(trimmedPin)) {
+    return { ok: false, error: "Recovery PIN must be 4 to 6 digits." };
+  }
+
+  const hasPayload = Boolean(
+    trimmedName || trimmedRegNo || trimmedPin || input.canClearExisting
+  );
+  if (!hasPayload) {
+    return {
+      ok: false,
+      error: "Enter your name, registration number, or a Recovery PIN to save.",
+    };
+  }
+
+  return { ok: true };
+}
 
 interface ProfileModalProps {
   defaultName?: string;
@@ -13,6 +76,8 @@ interface ProfileModalProps {
   hasRecoveryPin?: boolean;
   hasSession?: boolean;
   isOffline?: boolean;
+  mode?: ProfileModalMode;
+  initialStep?: ProfileStep;
   onClose: () => void;
   onSaved: (name: string, regNo: string, hasRecoveryPin?: boolean) => void;
 }
@@ -38,7 +103,12 @@ function readProfileDraft(): ProfileDraft | null {
   }
 }
 
-function writeProfileDraft(name: string, regNo: string, defaultName: string, defaultRegNo: string) {
+function writeProfileDraft(
+  name: string,
+  regNo: string,
+  defaultName: string,
+  defaultRegNo: string
+) {
   if (typeof window === "undefined") return;
   try {
     if (name === defaultName && regNo === defaultRegNo) {
@@ -57,9 +127,17 @@ export default function ProfileModal({
   hasRecoveryPin = false,
   hasSession = true,
   isOffline = false,
+  mode,
+  initialStep = 1,
   onClose,
   onSaved,
 }: ProfileModalProps) {
+  const resolvedMode: ProfileModalMode =
+    mode ?? (!defaultName && !defaultRegNo ? "onboarding" : "edit");
+  const isOnboarding = resolvedMode === "onboarding";
+  const clampedInitialStep: ProfileStep =
+    initialStep === 3 ? 3 : initialStep === 2 ? 2 : 1;
+
   const initialDraft = readProfileDraft();
   const hasRestoredDraft = Boolean(
     initialDraft &&
@@ -68,24 +146,62 @@ export default function ProfileModal({
   );
 
   const [name, setName] = useState(
-    hasRestoredDraft && typeof initialDraft?.name === "string" ? initialDraft.name : defaultName
+    hasRestoredDraft && typeof initialDraft?.name === "string"
+      ? initialDraft.name
+      : defaultName
   );
   const [regNo, setRegNo] = useState(
-    hasRestoredDraft && typeof initialDraft?.regNo === "string" ? initialDraft.regNo : defaultRegNo
+    hasRestoredDraft && typeof initialDraft?.regNo === "string"
+      ? initialDraft.regNo
+      : defaultRegNo
   );
   const [draftRestored, setDraftRestored] = useState(hasRestoredDraft);
   const [recoveryPin, setRecoveryPin] = useState("");
+  const [activeStep, setActiveStep] = useState<number>(clampedInitialStep);
   const [status, setStatus] = useState<"idle" | "loading" | "error" | "success">("idle");
   const [errorMsg, setErrorMsg] = useState("");
+
+  const { playTap, playTick } = useUiSound();
+
   const closeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const savedPayloadRef = useRef<{
+    name: string;
+    regNo: string;
+    hasRecoveryPin: boolean;
+  } | null>(null);
+  const committedRef = useRef(false);
+  const statusRef = useRef(status);
   const onCloseRef = useRef(onClose);
+  const onSavedRef = useRef(onSaved);
+  statusRef.current = status;
   onCloseRef.current = onClose;
+  onSavedRef.current = onSaved;
+
+  function commitSavedIfPending() {
+    if (committedRef.current || !savedPayloadRef.current) return;
+    committedRef.current = true;
+    const saved = savedPayloadRef.current;
+    onSavedRef.current(saved.name, saved.regNo, saved.hasRecoveryPin);
+  }
+
+  function handleDismiss() {
+    if (statusRef.current === "loading") return;
+    if (statusRef.current === "success") {
+      if (closeTimerRef.current) clearTimeout(closeTimerRef.current);
+      commitSavedIfPending();
+      return;
+    }
+    playTap();
+    onCloseRef.current();
+  }
 
   useEffect(() => {
     const prevOverflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onCloseRef.current();
+      if (e.key !== "Escape") return;
+      if (statusRef.current === "loading" || statusRef.current === "success") return;
+      onCloseRef.current();
     };
     window.addEventListener("keydown", onKeyDown);
     return () => {
@@ -95,23 +211,41 @@ export default function ProfileModal({
     };
   }, []);
 
-  const pinValid = recoveryPin === "" || /^\d{4,6}$/.test(recoveryPin);
+  const pinValid = recoveryPin === "" || PROFILE_PIN_RE.test(recoveryPin);
   const canClearExisting = Boolean(defaultName || defaultRegNo);
-  const hasPayload = Boolean(name.trim() || regNo.trim() || recoveryPin || canClearExisting);
+  const hasPayload = Boolean(
+    name.trim() || regNo.trim() || recoveryPin || canClearExisting
+  );
+  const isDirty = Boolean(
+    name !== defaultName || regNo !== defaultRegNo || recoveryPin !== ""
+  );
   const offlineNow =
     isOffline || (typeof navigator !== "undefined" && navigator.onLine === false);
 
+  function clearError() {
+    if (errorMsg) setErrorMsg("");
+    if (status === "error") setStatus("idle");
+  }
+
   function updateName(val: string) {
     setName(val);
+    clearError();
     writeProfileDraft(val, regNo, defaultName, defaultRegNo);
   }
 
   function updateRegNo(val: string) {
     setRegNo(val);
+    clearError();
     writeProfileDraft(name, val, defaultName, defaultRegNo);
   }
 
+  function updateRecoveryPin(val: string) {
+    setRecoveryPin(val.replace(/\D/g, ""));
+    clearError();
+  }
+
   function discardDraft() {
+    playTap();
     setName(defaultName);
     setRegNo(defaultRegNo);
     setDraftRestored(false);
@@ -124,14 +258,45 @@ export default function ProfileModal({
     }
   }
 
-  async function handleSave(e?: React.FormEvent) {
-    e?.preventDefault();
-    if (status === "loading" || status === "success") return;
-    if (!pinValid) {
-      setErrorMsg("Recovery PIN must be 4 to 6 digits.");
+  function validateStepAt(step: ProfileStep): boolean {
+    const result = validateProfileStep(step, {
+      name,
+      regNo,
+      recoveryPin,
+      canClearExisting,
+    });
+    if (!result.ok) {
+      setErrorMsg(result.error);
       setStatus("error");
+      return false;
+    }
+    return true;
+  }
+
+  function advanceFromStep(current: 1 | 2) {
+    if (!validateStepAt(current)) return;
+    setErrorMsg("");
+    if (status === "error") setStatus("idle");
+    playTick();
+    setActiveStep(current + 1);
+  }
+
+  async function handleSave() {
+    if (status === "loading" || status === "success") return;
+
+    if (!validateStepAt(1)) {
+      setActiveStep(1);
       return;
     }
+    if (!validateStepAt(2)) {
+      setActiveStep(2);
+      return;
+    }
+    if (!validateStepAt(3)) {
+      setActiveStep(3);
+      return;
+    }
+
     if (offlineNow || !hasSession) {
       setErrorMsg(
         offlineNow
@@ -139,10 +304,14 @@ export default function ProfileModal({
           : "Device session not initialized yet. Reconnect to save profile details."
       );
       setStatus("error");
+      setActiveStep(3);
       return;
     }
+
+    playTap();
     setStatus("loading");
     setErrorMsg("");
+
     try {
       const res = await updateProfileDetails({
         name,
@@ -155,48 +324,88 @@ export default function ProfileModal({
       } catch {
         /* ignore */
       }
+
+      const nextHasPin = res.hasRecoveryPin ?? hasRecoveryPin;
+      savedPayloadRef.current = {
+        name,
+        regNo,
+        hasRecoveryPin: nextHasPin,
+      };
       setDraftRestored(false);
       setStatus("success");
+      setActiveStep(4);
       closeTimerRef.current = setTimeout(() => {
-        onSaved(name, regNo, res.hasRecoveryPin ?? hasRecoveryPin);
-      }, 450);
+        commitSavedIfPending();
+      }, 650);
     } catch (err: unknown) {
+      if (err instanceof ApiError && err.status === 409) {
+        setActiveStep(2);
+      } else {
+        setActiveStep(3);
+      }
       setErrorMsg(formatUserError(err, "Couldn't save details. Try again."));
       setStatus("error");
     }
   }
 
+  const trimmedNamePreview = name.trim();
+  const trimmedRegNoPreview = regNo.trim();
+
   return (
     <div className="fixed inset-0 z-50 flex items-end justify-center sm:items-center sm:p-4">
-      <div className="absolute inset-0 bg-black/60 backdrop-blur-sm" onClick={onClose} />
+      <div
+        className="absolute inset-0 bg-black/60 backdrop-blur-sm"
+        onClick={handleDismiss}
+      />
       <div
         role="dialog"
         aria-modal="true"
         aria-labelledby="profile-modal-title"
-        className="glass-panel relative max-h-[90dvh] w-full overflow-y-auto rounded-t-card p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] sm:max-w-sm sm:rounded-card sm:pb-5"
+        className="glass-panel relative max-h-[90dvh] w-full overflow-y-auto rounded-t-card p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] sm:max-w-md sm:rounded-card sm:pb-5"
         style={{ boxShadow: `0 0 40px 4px ${GLOW}, 0 20px 60px rgba(0,0,0,0.5)` }}
       >
-        <div className="mb-4 flex items-center justify-between gap-2">
-          <h2 id="profile-modal-title" className="font-serif text-lg font-semibold text-white">
-            Your Details
-          </h2>
+        <div className="mb-3 flex items-center justify-between gap-2">
+          <div>
+            <p className="font-mono text-[10px] uppercase tracking-widest text-white/40">
+              {isOnboarding ? "Quick Setup" : "Profile Settings"}
+            </p>
+            <h2
+              id="profile-modal-title"
+              className="font-serif text-lg font-semibold text-white"
+            >
+              {isOnboarding ? "Set Up Your Profile" : "Edit Profile"}
+            </h2>
+          </div>
           <button
             type="button"
             aria-label="Close"
-            onClick={onClose}
-            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-white/55 transition-colors hover:bg-white/10 hover:text-white"
+            disabled={status === "loading"}
+            onClick={handleDismiss}
+            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-white/55 transition-colors hover:bg-white/10 hover:text-white disabled:opacity-30"
           >
-            <svg className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-              <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
+            <svg
+              className="h-5 w-5"
+              fill="none"
+              viewBox="0 0 24 24"
+              stroke="currentColor"
+              strokeWidth={2}
+            >
+              <path
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                d="M6 18L18 6M6 6l12 12"
+              />
             </svg>
           </button>
         </div>
 
-        <p className="mb-4 text-sm text-white/55">
-          Add your name and registration number. This will sync across your devices.
+        <p className="mb-4 text-xs leading-relaxed text-white/55">
+          {isOnboarding
+            ? "Add your name, registration number, and an optional Recovery PIN. Everything stays synced across your devices."
+            : "Jump to any step to update your details or set a new Recovery PIN across your synced devices."}
         </p>
 
-        {draftRestored && (
+        {draftRestored && status !== "success" && (
           <div className="mb-3 flex items-center justify-between gap-2 rounded-xl border border-[#C81E32]/40 bg-[#C81E32]/15 px-3 py-2 text-[11px] text-white">
             <span>Restored unsaved draft</span>
             <button
@@ -209,80 +418,278 @@ export default function ProfileModal({
           </div>
         )}
 
-        {offlineNow && (
+        {offlineNow && status !== "success" && (
           <div className="mb-3 rounded-xl border border-amber-400/25 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-200">
-            Offline — Name &amp; Reg No edits stay saved locally until you reconnect and Save.
+            Offline — Name &amp; Reg No. edits stay saved locally until you reconnect and Save.
           </div>
         )}
 
-        <form onSubmit={handleSave}>
-          <label className="mb-3 block">
-            <span className="mb-1 block text-[11px] font-medium text-white/50">Name</span>
-            <input
-              type="text"
-              className="glass-input px-3 py-2 text-left"
-              style={{ textAlign: "left", ["--accent" as any]: ACCENT, ["--glow" as any]: GLOW }}
-              value={name}
-              onChange={(e) => updateName(e.target.value)}
-              placeholder="John Doe"
-            />
-          </label>
-
-          <label className="mb-3 block">
-            <span className="mb-1 block text-[11px] font-medium text-white/50">Registration No.</span>
-            <input
-              type="text"
-              className="glass-input px-3 py-2 text-left"
-              style={{ textAlign: "left", ["--accent" as any]: ACCENT, ["--glow" as any]: GLOW }}
-              value={regNo}
-              onChange={(e) => updateRegNo(e.target.value)}
-              placeholder="e.g. 23MBA001"
-            />
-          </label>
-
-          <label className="mb-5 block">
-            <span className="mb-1 flex items-center justify-between gap-2 text-[11px] font-medium text-white/50">
-              <span>Recovery PIN (optional, 4–6 digits)</span>
-              {hasRecoveryPin && (
-                <span className="shrink-0 font-mono text-[10px] text-emerald-400/85">PIN set ✓</span>
-              )}
-            </span>
-            <input
-              type="password"
-              inputMode="numeric"
-              maxLength={6}
-              className="glass-input px-3 py-2 text-left tracking-widest"
-              style={{ textAlign: "left", ["--accent" as any]: ACCENT, ["--glow" as any]: GLOW }}
-              value={recoveryPin}
-              onChange={(e) => setRecoveryPin(e.target.value.replace(/\D/g, ""))}
-              placeholder={hasRecoveryPin ? "•••• (enter to change)" : "Protects account recovery"}
-            />
-          </label>
-
-          <div className="flex gap-3">
-            <button
-              type="button"
-              onClick={onClose}
-              className="btn-press inline-flex h-10 flex-1 items-center justify-center rounded-[10px] border border-white/12 bg-white/[0.04] text-sm font-medium text-white/75 transition-colors hover:bg-white/[0.08] hover:text-white"
-            >
-              Cancel
-            </button>
-            <button
-              type="submit"
-              disabled={
-                status === "loading" ||
-                status === "success" ||
-                !hasPayload ||
-                !pinValid
+        <Stepper
+          step={activeStep}
+          linear={isOnboarding && clampedInitialStep === 1}
+          indicator="numbers"
+          orientation="horizontal"
+          transition="slide"
+          frame={false}
+          width="100%"
+          theme="dark"
+          accentColor={ACCENT}
+          disableStepIndicators={status === "loading" || status === "success"}
+          backButtonText="Back"
+          nextButtonText="Continue"
+          completeButtonText={
+            status === "loading"
+              ? "Saving…"
+              : status === "success"
+                ? "Saved ✓"
+                : "Save"
+          }
+          backButtonProps={{
+            disabled: status === "loading" || status === "success",
+            onClick: () => {
+              setErrorMsg("");
+              if (status === "error") setStatus("idle");
+              playTick();
+            },
+          }}
+          nextButtonProps={{
+            disabled:
+              status === "loading" ||
+              status === "success" ||
+              (activeStep === 3 && (!hasPayload || !pinValid)),
+            onClick: (e) => {
+              if (activeStep === 1 || activeStep === 2) {
+                if (!validateStepAt(activeStep)) {
+                  e.preventDefault();
+                }
+                return;
               }
-              className="btn-press inline-flex h-10 flex-1 items-center justify-center rounded-[10px] text-sm font-medium transition-opacity hover:opacity-90 disabled:opacity-40"
-              style={{ background: ACCENT, color: "#FFFFFF", boxShadow: `0 0 16px ${GLOW}` }}
-            >
-              {status === "loading" ? "Saving…" : status === "success" ? "Saved ✓" : "Save"}
-            </button>
+              if (activeStep === 3) {
+                e.preventDefault();
+                void handleSave();
+              }
+            },
+          }}
+          onStepChange={(next) => {
+            if (next > activeStep && (activeStep === 1 || activeStep === 2)) {
+              if (!validateStepAt(activeStep)) return;
+            }
+            setErrorMsg("");
+            if (status === "error") setStatus("idle");
+            setActiveStep(next);
+            playTick();
+          }}
+          onFinalStepCompleted={() => {
+            void handleSave();
+          }}
+          completedContent={
+            <div className="flex flex-col items-center justify-center py-4 text-center">
+              <StatusMark
+                status="done"
+                strike={false}
+                size={36}
+                doneColor="#34d399"
+                className="mb-3"
+              />
+              <p className="font-serif text-base font-semibold text-white">
+                Profile Saved
+              </p>
+              <p className="mt-1 font-mono text-xs text-white/60">
+                {trimmedNamePreview || "Anonymous"}
+                {trimmedRegNoPreview ? ` · ${trimmedRegNoPreview}` : ""}
+              </p>
+              {(recoveryPin || hasRecoveryPin) && (
+                <p className="mt-1.5 font-mono text-[10px] text-emerald-300/85">
+                  Recovery PIN active ✓
+                </p>
+              )}
+            </div>
+          }
+        >
+          <Step title="Name">
+            <label className="block">
+              <span className="mb-1.5 flex items-center justify-between text-[11px] font-medium text-white/55">
+                <span>Your Name (optional)</span>
+                <span className="font-mono text-[10px] text-white/35">
+                  {name.trim().length}/{PROFILE_NAME_MAX}
+                </span>
+              </span>
+              <input
+                type="text"
+                autoComplete="name"
+                className="glass-input px-3 py-2.5 text-left"
+                style={{
+                  textAlign: "left",
+                  ["--accent" as string]: ACCENT,
+                  ["--glow" as string]: GLOW,
+                }}
+                value={name}
+                onChange={(e) => updateName(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    e.preventDefault();
+                    advanceFromStep(1);
+                  }
+                }}
+                placeholder="John Doe"
+              />
+            </label>
+            <p className="mt-2 text-[11px] text-white/40">
+              Shown in your header badge and pre-filled if you contact support.
+            </p>
+          </Step>
+
+          <Step title="Reg No.">
+            <label className="block">
+              <span className="mb-1.5 flex items-center justify-between text-[11px] font-medium text-white/55">
+                <span>Registration No. (optional)</span>
+                <span className="font-mono text-[10px] text-white/35">
+                  {regNo.trim().length}/{PROFILE_REG_NO_MAX}
+                </span>
+              </span>
+              <input
+                type="text"
+                autoComplete="off"
+                spellCheck={false}
+                className="glass-input px-3 py-2.5 text-left"
+                style={{
+                  textAlign: "left",
+                  ["--accent" as string]: ACCENT,
+                  ["--glow" as string]: GLOW,
+                }}
+                value={regNo}
+                onChange={(e) => updateRegNo(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    e.preventDefault();
+                    advanceFromStep(2);
+                  }
+                }}
+                placeholder="e.g. 23MBA001"
+              />
+            </label>
+            <p className="mt-2 text-[11px] text-white/40">
+              Unique per profile — paired with your Recovery PIN to restore marks on another device.
+            </p>
+          </Step>
+
+          <Step title="PIN">
+            <label className="block">
+              <span className="mb-1.5 flex items-center justify-between gap-2 text-[11px] font-medium text-white/55">
+                <span>Recovery PIN (optional, 4–6 digits)</span>
+                {hasRecoveryPin && (
+                  <span className="shrink-0 font-mono text-[10px] text-emerald-400/85">
+                    PIN set ✓
+                  </span>
+                )}
+              </span>
+              <input
+                type="password"
+                inputMode="numeric"
+                autoComplete="new-password"
+                maxLength={6}
+                className="glass-input px-3 py-2.5 text-left tracking-widest"
+                style={{
+                  textAlign: "left",
+                  ["--accent" as string]: ACCENT,
+                  ["--glow" as string]: GLOW,
+                }}
+                value={recoveryPin}
+                onChange={(e) => updateRecoveryPin(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    e.preventDefault();
+                    void handleSave();
+                  }
+                }}
+                placeholder={
+                  hasRecoveryPin ? "•••• (enter to change)" : "Protects account recovery"
+                }
+              />
+            </label>
+
+            {recoveryPin !== "" && !pinValid && (
+              <p className="mt-1.5 text-[11px] text-amber-300/90">
+                Enter {4 - recoveryPin.length} more{" "}
+                {4 - recoveryPin.length === 1 ? "digit" : "digits"} (4–6 digits total).
+              </p>
+            )}
+
+            {(recoveryPin !== "" || hasRecoveryPin) && !trimmedRegNoPreview && (
+              <div className="mt-2.5 flex items-center justify-between gap-2 rounded-lg border border-amber-400/20 bg-amber-500/[0.08] px-2.5 py-1.5 text-[11px] text-amber-200/90">
+                <span>Add a Reg No. to restore via PIN later.</span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    playTick();
+                    setActiveStep(2);
+                  }}
+                  className="shrink-0 font-mono text-[10px] underline hover:text-white"
+                >
+                  Add Reg No.
+                </button>
+              </div>
+            )}
+
+            <div className="mt-3 rounded-xl border border-white/10 bg-white/[0.03] px-3 py-2">
+              <p className="font-mono text-[10px] uppercase tracking-wider text-white/40">
+                Summary
+              </p>
+              <p className="mt-0.5 truncate text-xs text-white/80">
+                {trimmedNamePreview || (
+                  <span className="text-white/35">No name</span>
+                )}
+                <span className="mx-1.5 text-white/25">·</span>
+                <span className="font-mono">
+                  {trimmedRegNoPreview || (
+                    <span className="text-white/35">No reg no.</span>
+                  )}
+                </span>
+              </p>
+            </div>
+          </Step>
+        </Stepper>
+
+        {status === "error" && errorMsg && (
+          <p role="alert" className="mt-3 text-xs text-rose-400">
+            {errorMsg}
+          </p>
+        )}
+
+        {status !== "success" && (
+          <div className="mt-3 flex items-center justify-between gap-2 border-t border-white/[0.07] pt-3">
+            {isOnboarding ? (
+              <button
+                type="button"
+                disabled={status === "loading"}
+                onClick={handleDismiss}
+                className="font-mono text-[11px] text-white/45 transition-colors hover:text-white/80 disabled:opacity-40"
+              >
+                Skip for now
+              </button>
+            ) : (
+              <button
+                type="button"
+                disabled={status === "loading"}
+                onClick={handleDismiss}
+                className="font-mono text-[11px] text-white/45 transition-colors hover:text-white/80 disabled:opacity-40"
+              >
+                Cancel
+              </button>
+            )}
+
+            {!isOnboarding && activeStep < 3 && isDirty && (
+              <button
+                type="button"
+                disabled={status === "loading" || !hasPayload || !pinValid}
+                onClick={() => void handleSave()}
+                className="inline-flex h-8 items-center justify-center rounded-lg border border-[#C81E32]/45 bg-[#C81E32]/20 px-3 font-mono text-[11px] font-medium text-white transition-colors hover:bg-[#C81E32]/35 disabled:opacity-40"
+              >
+                {status === "loading" ? "Saving…" : "Save changes now"}
+              </button>
+            )}
           </div>
-          {status === "error" && <p className="mt-2 text-xs text-rose-400">{errorMsg}</p>}
-        </form>
+        )}
       </div>
     </div>
   );

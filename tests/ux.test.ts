@@ -2,6 +2,11 @@ import fs from "fs";
 import path from "path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { normalizeNavHref } from "@/components/BottomPillNav";
+import {
+  PROFILE_NAME_MAX,
+  PROFILE_REG_NO_MAX,
+  validateProfileStep,
+} from "@/components/ProfileModal";
 import { getExtraItemsForTrimester } from "@/lib/extraMarks";
 import { parseMarkDraft } from "@/lib/grading";
 import { SUBJECT_COLORS, colorFromHex, getSubjectColor, isValidHexColor } from "@/lib/subjectColors";
@@ -556,5 +561,84 @@ describe("wave 4-6 client resilience, cache filtering, and session hygiene", () 
     );
     expect(src).toContain("onFlushPending?: () => Promise<{ ok: boolean; error?: string } | void>");
     expect(src).toContain("flushRes && flushRes.ok === false");
+  });
+});
+
+describe("profile modal Stepper validation and wiring", () => {
+  it("validates profile fields per step matching server limits", () => {
+    expect(
+      validateProfileStep(1, { name: "", regNo: "", recoveryPin: "" })
+    ).toEqual({ ok: true });
+    expect(
+      validateProfileStep(1, {
+        name: "A".repeat(PROFILE_NAME_MAX + 1),
+        regNo: "",
+        recoveryPin: "",
+      }).ok
+    ).toBe(false);
+
+    expect(
+      validateProfileStep(2, { name: "", regNo: "23MBA001", recoveryPin: "" })
+    ).toEqual({ ok: true });
+    expect(
+      validateProfileStep(2, {
+        name: "",
+        regNo: "R".repeat(PROFILE_REG_NO_MAX + 1),
+        recoveryPin: "",
+      }).ok
+    ).toBe(false);
+
+    expect(
+      validateProfileStep(3, { name: "", regNo: "", recoveryPin: "" }).ok
+    ).toBe(false);
+    expect(
+      validateProfileStep(3, {
+        name: "",
+        regNo: "",
+        recoveryPin: "",
+        canClearExisting: true,
+      })
+    ).toEqual({ ok: true });
+    expect(
+      validateProfileStep(3, {
+        name: "Alex",
+        regNo: "",
+        recoveryPin: "12",
+      }).ok
+    ).toBe(false);
+    expect(
+      validateProfileStep(3, {
+        name: "Alex",
+        regNo: "23MBA001",
+        recoveryPin: "4829",
+      })
+    ).toEqual({ ok: true });
+  });
+
+  it("wires React Bits Stepper in ProfileModal, DashboardClient, and components.json", () => {
+    const modalSrc = fs.readFileSync(
+      path.join(process.cwd(), "components", "ProfileModal.tsx"),
+      "utf8"
+    );
+    expect(modalSrc).toContain('import Stepper, { Step } from "@/components/reactbits/Stepper"');
+    expect(modalSrc).toContain("linear={isOnboarding && clampedInitialStep === 1}");
+    expect(modalSrc).toContain("err.status === 409");
+    expect(modalSrc).toContain("setActiveStep(2)");
+    expect(modalSrc).toContain("JSON.stringify({ name, regNo })");
+
+    const dashboardSrc = fs.readFileSync(
+      path.join(process.cwd(), "components", "DashboardClient.tsx"),
+      "utf8"
+    );
+    expect(dashboardSrc).toContain("mode={profileModalConfig.mode}");
+    expect(dashboardSrc).toContain("initialStep={profileModalConfig.initialStep}");
+    expect(dashboardSrc).toContain("openProfileModal(3)");
+
+    const componentsJson = JSON.parse(
+      fs.readFileSync(path.join(process.cwd(), "components.json"), "utf8")
+    );
+    expect(componentsJson.registries?.["@react-bits"]).toBe(
+      "https://reactbits.dev/r/{name}.json"
+    );
   });
 });
