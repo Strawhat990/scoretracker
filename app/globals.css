@@ -213,6 +213,10 @@
     100% { background-position: -200% 0; }
   }
 
+  @keyframes sm-breathe {
+    50% { opacity: 0.45; }
+  }
+
   /* ── Reduced motion: gentler, not zero (animate skill) ── */
   @media (prefers-reduced-motion: reduce) {
     .card-enter,

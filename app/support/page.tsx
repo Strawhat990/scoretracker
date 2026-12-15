@@ -1,7 +1,8 @@
 import type { Metadata } from "next";
 import SupportClient from "@/components/SupportClient";
 
-export const revalidate = 3600;
+// Dynamic shell for per-request CSP nonce
+export const dynamic = "force-dynamic";
 
 export const metadata: Metadata = {
   title: "Support — MBA Grade Tracker",

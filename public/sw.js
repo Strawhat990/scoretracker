@@ -1,4 +1,4 @@
-const CACHE_NAME = "mba-tracker-shell-v6";
+const CACHE_NAME = "mba-tracker-shell-v7";
 const SHELL_ROUTES = ["/", "/subjects", "/support", "/recover"];
 const MAX_STATIC_ASSETS = 120;
 

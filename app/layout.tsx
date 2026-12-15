@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { headers } from "next/headers";
 import { Inter, Source_Serif_4, IBM_Plex_Mono } from "next/font/google";
 import SwRegister from "@/components/SwRegister";
 import WebVitalsReporter from "@/components/WebVitalsReporter";
@@ -56,7 +57,11 @@ export const metadata: Metadata = {
   },
 };
 
-export default function RootLayout({ children }: { children: React.ReactNode }) {
+export default async function RootLayout({ children }: { children: React.ReactNode }) {
+  // Opt into dynamic rendering so Next.js reads the middleware Content-Security-Policy
+  // header and attaches its per-request nonce to internal script tags.
+  await headers();
+
   return (
     <html lang="en" className={`${inter.variable} ${serif.variable} ${mono.variable}`}>
       <body>

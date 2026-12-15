@@ -1,25 +1,3 @@
-const isDev = process.env.NODE_ENV !== "production";
-
-const csp = [
-  "default-src 'self'",
-  `script-src 'self' 'unsafe-inline'${isDev ? " 'unsafe-eval'" : ""}`,
-  "style-src 'self' 'unsafe-inline'",
-  "img-src 'self' data: blob:",
-  "font-src 'self' data:",
-  "connect-src 'self'" + (isDev ? " ws: wss:" : ""),
-  "worker-src 'self'",
-  "manifest-src 'self'",
-  "media-src 'none'",
-  "frame-src 'none'",
-  "object-src 'none'",
-  "frame-ancestors 'none'",
-  "base-uri 'self'",
-  "form-action 'self'",
-  "report-uri /api/csp-report",
-  "report-to csp-endpoint",
-  ...(isDev ? [] : ["upgrade-insecure-requests"]),
-].join("; ");
-
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   reactStrictMode: true,
@@ -49,6 +27,10 @@ const nextConfig = {
           { key: "Vary", value: "Cookie, Origin" },
           { key: "X-Robots-Tag", value: "noindex, nofollow" },
           { key: "Cross-Origin-Resource-Policy", value: "same-origin" },
+          {
+            key: "Content-Security-Policy",
+            value: "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+          },
         ],
       },
       {
@@ -58,6 +40,10 @@ const nextConfig = {
           { key: "Vary", value: "Cookie" },
           { key: "X-Robots-Tag", value: "noindex, nofollow" },
           { key: "Cross-Origin-Resource-Policy", value: "same-origin" },
+          {
+            key: "Content-Security-Policy",
+            value: "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+          },
         ],
       },
       {
@@ -67,6 +53,10 @@ const nextConfig = {
           { key: "Vary", value: "Cookie" },
           { key: "X-Robots-Tag", value: "noindex, nofollow" },
           { key: "Cross-Origin-Resource-Policy", value: "same-origin" },
+          {
+            key: "Content-Security-Policy",
+            value: "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+          },
         ],
       },
       {
@@ -76,6 +66,10 @@ const nextConfig = {
           { key: "Vary", value: "Cookie" },
           { key: "X-Robots-Tag", value: "noindex, nofollow" },
           { key: "Cross-Origin-Resource-Policy", value: "same-origin" },
+          {
+            key: "Content-Security-Policy",
+            value: "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+          },
         ],
       },
       {
@@ -85,6 +79,10 @@ const nextConfig = {
           { key: "Vary", value: "Cookie" },
           { key: "X-Robots-Tag", value: "noindex, nofollow" },
           { key: "Cross-Origin-Resource-Policy", value: "same-origin" },
+          {
+            key: "Content-Security-Policy",
+            value: "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+          },
         ],
       },
       {
@@ -140,12 +138,15 @@ const nextConfig = {
         headers: [
           { key: "Cache-Control", value: "no-cache, no-store, must-revalidate" },
           { key: "Service-Worker-Allowed", value: "/" },
+          {
+            key: "Content-Security-Policy",
+            value: "default-src 'self'; script-src 'self'; connect-src 'self'",
+          },
         ],
       },
       {
         source: "/:path*",
         headers: [
-          { key: "Content-Security-Policy", value: csp },
           { key: "Reporting-Endpoints", value: 'csp-endpoint="/api/csp-report"' },
           { key: "Strict-Transport-Security", value: "max-age=63072000; includeSubDomains; preload" },
           { key: "X-Content-Type-Options", value: "nosniff" },

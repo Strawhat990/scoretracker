@@ -14,31 +14,33 @@
     "electron:build:win": "npm run electron:compile && electron-builder --win --config electron-builder.json"
   },
   "dependencies": {
-    "@supabase/supabase-js": "^2.45.4",
-    "motion": "^12.43.0",
+    "@supabase/supabase-js": "^2.120.1",
+    "motion": "^15.0.3",
     "next": "^15.5.29",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
-    "recharts": "^3.10.1",
+    "recharts": "^3.11.3",
     "server-only": "^0.0.1",
     "zod": "^4.6.7"
   },
   "devDependencies": {
-    "@types/node": "^20.14.9",
-    "@types/react": "^18.3.3",
-    "@types/react-dom": "^18.3.0",
-    "@vitejs/plugin-react": "^5.2.0",
-    "autoprefixer": "^10.4.19",
-    "electron": "^45.5.0",
-    "electron-builder": "^26.18.0",
+    "@types/node": "^24.12.0",
+    "@types/react": "^18.3.33",
+    "@types/react-dom": "^18.3.7",
+    "@vitejs/plugin-react": "^6.3.1",
+    "autoprefixer": "^10.7.1",
+    "electron": "^45.7.0",
+    "electron-builder": "^26.18.1",
     "postcss": "^8.5.35",
-    "tailwindcss": "^3.4.4",
+    "tailwindcss": "^3.4.19",
     "typescript": "^5.9.3",
-    "vite": "^7.3.8",
-    "vitest": "^4.1.12"
+    "vite": "^8.4.4",
+    "vitest": "^5.1.2"
   },
   "overrides": {
-    "postcss": "$postcss"
+    "postcss": "$postcss",
+    "es-toolkit": ">=1.53.1",
+    "tar": ">=8.0.2"
   },
   "main": "dist-electron/main.js",
   "description": "MBA Grade Tracker — track CIA and end-sem marks across trimesters",

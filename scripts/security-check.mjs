@@ -12,6 +12,32 @@ function assert(cond, msg) {
   }
 }
 
+function getDirective(csp, name) {
+  return (
+    String(csp || "")
+      .split(";")
+      .map((d) => d.trim())
+      .find((d) => d.toLowerCase().startsWith(name.toLowerCase())) || ""
+  );
+}
+
+function assertStrictPageCsp(csp, pathLabel) {
+  assert(Boolean(csp), `Missing CSP header on ${pathLabel}`);
+  const scriptSrc = getDirective(csp, "script-src");
+  assert(Boolean(scriptSrc), `Missing script-src directive in CSP on ${pathLabel}`);
+  assert(
+    !scriptSrc.includes("'unsafe-inline'"),
+    `script-src must not allow 'unsafe-inline' on ${pathLabel}: ${scriptSrc}`
+  );
+  assert(
+    scriptSrc.includes("'strict-dynamic'"),
+    `Expected 'strict-dynamic' in script-src on ${pathLabel}: ${scriptSrc}`
+  );
+  const nonceMatch = scriptSrc.match(/'nonce-([A-Za-z0-9+/=_-]+)'/);
+  assert(nonceMatch && nonceMatch[1].length >= 16, `Expected valid nonce in script-src on ${pathLabel}`);
+  return nonceMatch[1];
+}
+
 async function main() {
   console.log(`Checking security posture for ${baseUrl}...`);
 
@@ -22,7 +48,12 @@ async function main() {
     rootRes.headers.get("strict-transport-security")?.includes("max-age="),
     "Missing HSTS header on /"
   );
-  assert(rootRes.headers.get("content-security-policy"), "Missing CSP header on /");
+  const rootCsp1 = rootRes.headers.get("content-security-policy");
+  const nonce1 = assertStrictPageCsp(rootCsp1, "/");
+  const rootRes2 = await fetch(`${baseUrl}/`, { redirect: "manual" });
+  assert(rootRes2.status === 200, `Expected 200 on second /, got ${rootRes2.status}`);
+  const nonce2 = assertStrictPageCsp(rootRes2.headers.get("content-security-policy"), "/ (2nd request)");
+  assert(nonce1 !== nonce2, "CSP nonce must rotate per request (not static/cached)");
   assert(
     rootRes.headers.get("x-frame-options")?.toUpperCase() === "DENY",
     "Expected X-Frame-Options: DENY"
@@ -62,6 +93,7 @@ async function main() {
       res.headers.get("cross-origin-resource-policy") === "same-origin",
       `Expected Cross-Origin-Resource-Policy: same-origin on ${sensitivePath}`
     );
+    assertStrictPageCsp(res.headers.get("content-security-policy"), sensitivePath);
   }
 
   // 1c. Service Worker headers must disallow HTTP caching
@@ -75,6 +107,11 @@ async function main() {
     swRes.headers.get("service-worker-allowed") === "/",
     "Expected Service-Worker-Allowed: / on /sw.js"
   );
+  const swCsp = swRes.headers.get("content-security-policy") ?? "";
+  assert(
+    swCsp.includes("script-src 'self'") && !swCsp.includes("'unsafe-inline'"),
+    `Expected strict script-src CSP on /sw.js, got "${swCsp}"`
+  );
 
   // 2. Health endpoint
   const healthRes = await fetch(`${baseUrl}/api/health`);
@@ -84,6 +121,11 @@ async function main() {
   assert(
     healthRes.headers.get("cache-control")?.includes("no-store"),
     "Expected no-store on /api/health"
+  );
+  const apiCsp = healthRes.headers.get("content-security-policy") ?? "";
+  assert(
+    apiCsp.includes("default-src 'none'") && !apiCsp.includes("'unsafe-inline'"),
+    `Expected strict API CSP on /api/health, got "${apiCsp}"`
   );
 
   // 3. Unauthenticated admin access must fail closed (401)

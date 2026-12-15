@@ -4567,4 +4567,58 @@ describe("wave 5/6 architecture, crypto & RPC regression invariants", () => {
     expect(backupYml).not.toContain("unencrypted custom dump");
     expect(backupYml).toMatch(/actions\/upload-artifact@[0-9a-f]{40}/);
   });
+
+  it("enforces strict per-request nonce CSP without 'unsafe-inline' in script-src", async () => {
+    const { NextRequest } = await import("next/server");
+    const { buildCspHeader, config: mwConfig, middleware } = await import("@/middleware");
+
+    const prodCsp = buildCspHeader("test-nonce-123", false);
+    expect(prodCsp).toContain("script-src 'self' 'nonce-test-nonce-123' 'strict-dynamic'");
+    expect(prodCsp).not.toMatch(/script-src[^;]*'unsafe-inline'/);
+    expect(prodCsp).not.toMatch(/script-src[^;]*'unsafe-eval'/);
+    expect(prodCsp).toContain("upgrade-insecure-requests");
+
+    const devCsp = buildCspHeader("test-nonce-123", true);
+    expect(devCsp).not.toMatch(/script-src[^;]*'unsafe-inline'/);
+    expect(devCsp).toMatch(/script-src[^;]*'unsafe-eval'/);
+
+    const res1 = middleware(new NextRequest("https://scoretracker-lyart.vercel.app/"));
+    const res2 = middleware(new NextRequest("https://scoretracker-lyart.vercel.app/subjects"));
+    const csp1 = res1.headers.get("Content-Security-Policy") ?? "";
+    const csp2 = res2.headers.get("Content-Security-Policy") ?? "";
+    const nonce1 = csp1.match(/'nonce-([^']+)'/)?.[1];
+    const nonce2 = csp2.match(/'nonce-([^']+)'/)?.[1];
+
+    expect(nonce1).toBeTruthy();
+    expect(nonce2).toBeTruthy();
+    expect(nonce1).not.toBe(nonce2);
+    expect(csp1).not.toMatch(/script-src[^;]*'unsafe-inline'/);
+    expect(res1.headers.get("x-middleware-request-x-nonce")).toBe(nonce1);
+    expect(res1.headers.get("x-middleware-request-content-security-policy")).toBe(csp1);
+    expect(mwConfig.matcher).toHaveLength(1);
+
+    // Ensure next.config.js does not reintroduce 'unsafe-inline' or duplicate page CSP
+    const nextConfigModule = require(path.join(process.cwd(), "next.config.js"));
+    const headerRules = await nextConfigModule.headers();
+    const catchAllRule = headerRules.find((r: { source: string }) => r.source === "/:path*");
+    expect(
+      catchAllRule?.headers?.some(
+        (h: { key: string }) => h.key.toLowerCase() === "content-security-policy"
+      )
+    ).toBe(false);
+
+    for (const rule of headerRules) {
+      for (const h of rule.headers ?? []) {
+        if (h.key.toLowerCase() === "content-security-policy") {
+          expect(h.value).not.toMatch(/script-src[^;]*'unsafe-inline'/);
+        }
+      }
+    }
+
+    const statusMarkSrc = fs.readFileSync(
+      path.join(process.cwd(), "components", "reactbits", "StatusMark.tsx"),
+      "utf8"
+    );
+    expect(statusMarkSrc).not.toContain("<style>");
+  });
 });

@@ -1,8 +1,8 @@
 import DashboardClient from "@/components/DashboardClient";
 import { getStaticSubjects } from "@/lib/server/subjectsCache";
 
-// ISR-cached static curriculum shell (contains zero user PII or session state)
-export const revalidate = 3600;
+// Dynamic shell for per-request CSP nonce; curriculum data uses 1h unstable_cache + 5m memory cache
+export const dynamic = "force-dynamic";
 
 export default async function DashboardPage() {
   const initialSubjects = await getStaticSubjects();
