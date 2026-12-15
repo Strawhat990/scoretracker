@@ -288,9 +288,9 @@ export async function requireAdminAsync(
   return admin;
 }
 
-function getAdminSessionFromCookiesSync(): AuthenticatedAdmin | null {
+async function getAdminSessionFromCookies(): Promise<AuthenticatedAdmin | null> {
   try {
-    const token = cookies().get(ADMIN_SESSION_COOKIE_NAME)?.value;
+    const token = (await cookies()).get(ADMIN_SESSION_COOKIE_NAME)?.value;
     const payload = verifyAdminSessionToken(token);
     if (!payload) return null;
     return { username: payload.u, jti: payload.jti, exp: payload.exp };
@@ -300,7 +300,7 @@ function getAdminSessionFromCookiesSync(): AuthenticatedAdmin | null {
 }
 
 export async function getAdminSessionFromCookiesAsync(): Promise<AuthenticatedAdmin | null> {
-  const admin = getAdminSessionFromCookiesSync();
+  const admin = await getAdminSessionFromCookies();
   if (!admin) return null;
   if (await isAdminTokenRevoked(admin.jti)) return null;
   return admin;

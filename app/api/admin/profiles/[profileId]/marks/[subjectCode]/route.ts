@@ -30,9 +30,10 @@ const SUBJECT_CODE_PARAM_RE = /^[A-Za-z0-9_-]{1,20}$/;
 
 export async function PUT(
   req: Request,
-  context: { params: { profileId: string; subjectCode: string } }
+  context: { params: Promise<{ profileId: string; subjectCode: string }> }
 ) {
   const requestId = getRequestId(req);
+  const params = await context.params;
   try {
     if (!verifySameOriginStrict(req)) {
       logEvent("warn", "csrf_origin_rejected", {
@@ -56,8 +57,8 @@ export async function PUT(
       );
     }
 
-    const profileId = context.params.profileId?.trim();
-    const subjectCode = canonicalizeIdentifier(context.params.subjectCode ?? "");
+    const profileId = params.profileId?.trim();
+    const subjectCode = canonicalizeIdentifier(params.subjectCode ?? "");
     if (!uuidSchema.safeParse(profileId).success) {
       return NextResponse.json({ error: "Invalid profile ID" }, { status: 400 });
     }

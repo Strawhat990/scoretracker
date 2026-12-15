@@ -8,9 +8,10 @@ import { EXTRA_MAX, extraMarkPatchSchema, isExtraKey, readJsonBody } from "@/lib
 
 export async function PUT(
   req: Request,
-  context: { params: { type: string } }
+  context: { params: Promise<{ type: string }> }
 ) {
   const requestId = getRequestId(req);
+  const params = await context.params;
   try {
     if (!verifySameOrigin(req)) {
       logEvent("warn", "csrf_origin_rejected", { requestId, route: "/api/extra-marks/[type]" });
@@ -24,7 +25,7 @@ export async function PUT(
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
 
-    const type = context.params.type?.trim();
+    const type = params.type?.trim();
     if (!type || !isExtraKey(type)) {
       return NextResponse.json({ error: "Invalid extra mark type" }, { status: 400 });
     }

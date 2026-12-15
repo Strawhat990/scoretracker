@@ -27,9 +27,10 @@ export const dynamic = "force-dynamic";
 
 export async function PUT(
   req: Request,
-  context: { params: { subjectCode: string } }
+  context: { params: Promise<{ subjectCode: string }> }
 ) {
   const requestId = getRequestId(req);
+  const params = await context.params;
   try {
     if (!verifySameOrigin(req)) {
       logEvent("warn", "csrf_origin_rejected", { requestId, route: "/api/marks/[subjectCode]" });
@@ -43,7 +44,7 @@ export async function PUT(
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
 
-    const subjectCode = canonicalizeIdentifier(context.params.subjectCode ?? "");
+    const subjectCode = canonicalizeIdentifier(params.subjectCode ?? "");
     if (!subjectCode || !SUBJECT_CODE_PARAM_RE.test(subjectCode)) {
       return NextResponse.json({ error: "Invalid subject code" }, { status: 400 });
     }

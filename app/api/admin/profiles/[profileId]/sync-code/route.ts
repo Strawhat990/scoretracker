@@ -13,9 +13,10 @@ export const dynamic = "force-dynamic";
 
 export async function POST(
   req: Request,
-  context: { params: { profileId: string } }
+  context: { params: Promise<{ profileId: string }> }
 ) {
   const requestId = getRequestId(req);
+  const params = await context.params;
   try {
     if (!verifySameOriginStrict(req)) {
       logEvent("warn", "csrf_origin_rejected", { requestId, route: "/api/admin/profiles/[profileId]/sync-code" });
@@ -33,7 +34,7 @@ export async function POST(
       );
     }
 
-    const profileId = context.params.profileId?.trim();
+    const profileId = params.profileId?.trim();
     if (!uuidSchema.safeParse(profileId).success) {
       return NextResponse.json({ error: "Invalid profile ID" }, { status: 400 });
     }

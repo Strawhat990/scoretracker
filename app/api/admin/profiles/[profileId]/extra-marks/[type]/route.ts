@@ -18,9 +18,10 @@ export const dynamic = "force-dynamic";
 
 export async function PUT(
   req: Request,
-  context: { params: { profileId: string; type: string } }
+  context: { params: Promise<{ profileId: string; type: string }> }
 ) {
   const requestId = getRequestId(req);
+  const params = await context.params;
   try {
     if (!verifySameOriginStrict(req)) {
       logEvent("warn", "csrf_origin_rejected", { requestId, route: "/api/admin/profiles/[profileId]/extra-marks/[type]" });
@@ -41,8 +42,8 @@ export async function PUT(
       );
     }
 
-    const profileId = context.params.profileId?.trim();
-    const type = context.params.type?.trim();
+    const profileId = params.profileId?.trim();
+    const type = params.type?.trim();
     if (!uuidSchema.safeParse(profileId).success) {
       return NextResponse.json({ error: "Invalid profile ID" }, { status: 400 });
     }

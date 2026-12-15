@@ -25,9 +25,10 @@ const NO_STORE_HEADERS = {
 
 export async function PATCH(
   req: Request,
-  context: { params: { subjectCode: string } }
+  context: { params: Promise<{ subjectCode: string }> }
 ) {
   const requestId = getRequestId(req);
+  const params = await context.params;
   try {
     if (!verifySameOrigin(req)) {
       logEvent("warn", "csrf_origin_rejected", {
@@ -45,7 +46,7 @@ export async function PATCH(
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
 
-    const subjectCode = canonicalizeIdentifier(context.params.subjectCode ?? "");
+    const subjectCode = canonicalizeIdentifier(params.subjectCode ?? "");
     if (!subjectCode || !LEGACY_SUBJECT_CODE_PARAM_RE.test(subjectCode)) {
       return NextResponse.json({ error: "Invalid subject code" }, { status: 400 });
     }
@@ -221,9 +222,10 @@ export async function PATCH(
 
 export async function DELETE(
   req: Request,
-  context: { params: { subjectCode: string } }
+  context: { params: Promise<{ subjectCode: string }> }
 ) {
   const requestId = getRequestId(req);
+  const params = await context.params;
   try {
     if (!verifySameOrigin(req)) {
       logEvent("warn", "csrf_origin_rejected", {
@@ -238,7 +240,7 @@ export async function DELETE(
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
 
-    const subjectCode = canonicalizeIdentifier(context.params.subjectCode ?? "");
+    const subjectCode = canonicalizeIdentifier(params.subjectCode ?? "");
     if (!subjectCode || !LEGACY_SUBJECT_CODE_PARAM_RE.test(subjectCode)) {
       return NextResponse.json({ error: "Invalid subject code" }, { status: 400 });
     }

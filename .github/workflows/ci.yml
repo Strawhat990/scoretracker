@@ -45,4 +45,3 @@ jobs:
       - name: Production & Electron dependency vulnerability gate (SCA)
         run: |
           node scripts/audit-ci.mjs
-          echo "Note: Next.js 14.2.x image-optimizer advisories are mitigated by images.unoptimized=true until Next 16 upgrade." >> "$GITHUB_STEP_SUMMARY"

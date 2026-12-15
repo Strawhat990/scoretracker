@@ -13,9 +13,10 @@ export const dynamic = "force-dynamic";
 
 export async function PATCH(
   req: Request,
-  context: { params: { profileId: string } }
+  context: { params: Promise<{ profileId: string }> }
 ) {
   const requestId = getRequestId(req);
+  const params = await context.params;
   try {
     if (!verifySameOriginStrict(req)) {
       logEvent("warn", "csrf_origin_rejected", { requestId, route: "/api/admin/profiles/[profileId]" });
@@ -36,7 +37,7 @@ export async function PATCH(
       );
     }
 
-    const profileId = context.params.profileId?.trim();
+    const profileId = params.profileId?.trim();
     if (!uuidSchema.safeParse(profileId).success) {
       return NextResponse.json({ error: "Invalid profile ID" }, { status: 400 });
     }
@@ -139,9 +140,10 @@ export async function PATCH(
 
 export async function DELETE(
   req: Request,
-  context: { params: { profileId: string } }
+  context: { params: Promise<{ profileId: string }> }
 ) {
   const requestId = getRequestId(req);
+  const params = await context.params;
   try {
     if (!verifySameOriginStrict(req)) {
       logEvent("warn", "csrf_origin_rejected", { requestId, route: "/api/admin/profiles/[profileId]" });
@@ -159,7 +161,7 @@ export async function DELETE(
       );
     }
 
-    const profileId = context.params.profileId?.trim();
+    const profileId = params.profileId?.trim();
     if (!uuidSchema.safeParse(profileId).success) {
       return NextResponse.json({ error: "Invalid profile ID" }, { status: 400 });
     }

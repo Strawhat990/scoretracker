@@ -20,9 +20,10 @@ const NO_STORE_HEADERS = {
 
 export async function PATCH(
   req: Request,
-  context: { params: { id: string } }
+  context: { params: Promise<{ id: string }> }
 ) {
   const requestId = getRequestId(req);
+  const params = await context.params;
   try {
     if (!verifySameOriginStrict(req)) {
       logEvent("warn", "csrf_origin_rejected", {
@@ -46,7 +47,7 @@ export async function PATCH(
       );
     }
 
-    const id = context.params.id?.trim();
+    const id = params.id?.trim();
     if (!uuidSchema.safeParse(id).success) {
       return NextResponse.json({ error: "Invalid support query ID" }, { status: 400 });
     }
@@ -133,9 +134,10 @@ export async function PATCH(
 
 export async function DELETE(
   req: Request,
-  context: { params: { id: string } }
+  context: { params: Promise<{ id: string }> }
 ) {
   const requestId = getRequestId(req);
+  const params = await context.params;
   try {
     if (!verifySameOriginStrict(req)) {
       logEvent("warn", "csrf_origin_rejected", {
@@ -156,7 +158,7 @@ export async function DELETE(
       );
     }
 
-    const id = context.params.id?.trim();
+    const id = params.id?.trim();
     if (!uuidSchema.safeParse(id).success) {
       return NextResponse.json({ error: "Invalid support query ID" }, { status: 400 });
     }

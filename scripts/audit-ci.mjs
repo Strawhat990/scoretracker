@@ -1,13 +1,11 @@
 #!/usr/bin/env node
 /**
  * CI dependency vulnerability gate.
- * - Fails on any high/critical production dependency vulnerability outside the
- *   explicitly tracked Next.js 14.2.x / nested postcss baseline waiver.
+ * - Fails on any high/critical production dependency vulnerability.
  * - Fails on any new critical advisory in `electron` / `electron-builder` desktop packaging deps.
  */
 import { execSync } from "child_process";
 
-const PROD_WAIVED_PACKAGES = new Set(["next", "postcss"]);
 const ELECTRON_CRITICAL_PACKAGES = new Set(["electron", "electron-builder", "@electron/fuses"]);
 
 function runAuditJson(args) {
@@ -38,16 +36,11 @@ function main() {
   const prodVulns = Object.entries(prodReport.vulnerabilities ?? {});
 
   const unexpectedProd = [];
-  const waivedProd = [];
 
   for (const [pkg, info] of prodVulns) {
     const sev = String(info?.severity || "").toLowerCase();
     if (sev !== "high" && sev !== "critical") continue;
-    if (PROD_WAIVED_PACKAGES.has(pkg)) {
-      waivedProd.push({ pkg, sev, via: summarizeVia(info?.via) });
-    } else {
-      unexpectedProd.push({ pkg, sev, via: summarizeVia(info?.via) });
-    }
+    unexpectedProd.push({ pkg, sev, via: summarizeVia(info?.via) });
   }
 
   const fullReport = runAuditJson("--audit-level=critical");
@@ -59,11 +52,6 @@ function main() {
     }
   }
 
-  console.log(`Waived Next.js 14.2.x baseline advisories (${waivedProd.length}):`);
-  for (const item of waivedProd) {
-    console.log(`  - ${item.pkg} [${item.sev}]: ${item.via}`);
-  }
-
   const failures = [...unexpectedProd, ...unexpectedElectron];
   if (failures.length > 0) {
     console.error("\nUnwaived high/critical advisories detected:");
@@ -73,7 +61,7 @@ function main() {
     process.exit(1);
   }
 
-  console.log("\nDependency audit gate passed (0 unwaived production high/critical or Electron critical advisories).");
+  console.log("\nDependency audit gate passed (0 production high/critical or Electron critical advisories).");
 }
 
 main();

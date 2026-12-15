@@ -267,7 +267,7 @@ describe("route handler security invariants", () => {
       },
       body: JSON.stringify({ cia1: 13 }),
     });
-    const okRes = await PUT(okReq, { params: { subjectCode: "MBA231" } });
+    const okRes = await PUT(okReq, { params: Promise.resolve({ subjectCode: "MBA231" }) });
     expect(okRes.status).toBe(200);
     expect(upsertedRows).toHaveLength(1);
     expect(upsertedRows[0].profile_id).toBe(profileA);
@@ -278,7 +278,7 @@ describe("route handler security invariants", () => {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ cia1: 13 }),
     });
-    const unauthRes = await PUT(unauthReq, { params: { subjectCode: "MBA231" } });
+    const unauthRes = await PUT(unauthReq, { params: Promise.resolve({ subjectCode: "MBA231" }) });
     expect(unauthRes.status).toBe(401);
   });
 
@@ -446,7 +446,7 @@ describe("route handler security invariants", () => {
       body: JSON.stringify({ cia1: 14 }),
     });
 
-    const res = await PUT(req, { params: { subjectCode: "MBA231" } });
+    const res = await PUT(req, { params: Promise.resolve({ subjectCode: "MBA231" }) });
     expect(res.status).toBe(500);
     expect(upsertSpy).not.toHaveBeenCalled();
   });
@@ -972,10 +972,10 @@ describe("hardening and admin security invariants", () => {
         }
       ),
       {
-        params: {
+        params: Promise.resolve({
           profileId: "22222222-2222-4222-8222-222222222222",
           subjectCode: "MBA131",
-        },
+        }),
       }
     );
     expect(csrfRes.status).toBe(403);
@@ -1226,7 +1226,7 @@ describe("hardening and admin security invariants", () => {
         },
         body: JSON.stringify({ cia1: 14 }),
       }),
-      { params: { subjectCode: "MBA131" } }
+      { params: Promise.resolve({ subjectCode: "MBA131" }) }
     );
 
     expect(res.status).toBe(200);
@@ -1493,7 +1493,7 @@ describe("hardening and admin security invariants", () => {
           },
           body: JSON.stringify({ marks }),
         }),
-        { params: { type } }
+        { params: Promise.resolve({ type }) }
       );
 
     const putAdmin = (type: string, marks: number | null) =>
@@ -1510,7 +1510,7 @@ describe("hardening and admin security invariants", () => {
             body: JSON.stringify({ marks }),
           }
         ),
-        { params: { profileId, type } }
+        { params: Promise.resolve({ profileId, type }) }
       );
 
     expect((await putStudent("mentoring_t2", 42)).status).toBe(200);
@@ -2442,7 +2442,7 @@ describe("flow and logic regression invariants", () => {
             body: JSON.stringify({ reg_no: "2410506" }),
           }
         ),
-        { params: { profileId: targetProfileId } }
+        { params: Promise.resolve({ profileId: targetProfileId }) }
       );
       expect(res.status).toBe(409);
     } finally {
@@ -2530,7 +2530,7 @@ describe("flow and logic regression invariants", () => {
         },
         body: JSON.stringify({ mcq2: 10 }),
       }),
-      { params: { subjectCode: "MBA134" } }
+      { params: Promise.resolve({ subjectCode: "MBA134" }) }
     );
     expect(okMcqRes.status).toBe(200);
     expect(updatePayloads).toHaveLength(1);
@@ -2547,7 +2547,7 @@ describe("flow and logic regression invariants", () => {
         },
         body: JSON.stringify({ mcq1: 10 }),
       }),
-      { params: { subjectCode: "MBA131" } }
+      { params: Promise.resolve({ subjectCode: "MBA131" }) }
     );
     expect(badNonMcqRes.status).toBe(400);
   });
@@ -2892,7 +2892,7 @@ describe("wave 3 custom subjects, dynamic marks, and support security invariants
         },
         body: JSON.stringify({ short_name: "HACK" }),
       }),
-      { params: { subjectCode: "MBAB99" } }
+      { params: Promise.resolve({ subjectCode: "MBAB99" }) }
     );
     expect(idorPatch.status).toBe(404);
 
@@ -2901,7 +2901,7 @@ describe("wave 3 custom subjects, dynamic marks, and support security invariants
         method: "DELETE",
         headers: { cookie: `mba_device_session=${encodeURIComponent(tokenA)}` },
       }),
-      { params: { subjectCode: "MBAB99" } }
+      { params: Promise.resolve({ subjectCode: "MBAB99" }) }
     );
     expect(idorDelete.status).toBe(404);
     expect(rowsByProfile.get(profileB)).toHaveLength(1);
@@ -2916,7 +2916,7 @@ describe("wave 3 custom subjects, dynamic marks, and support security invariants
         },
         body: JSON.stringify({}),
       }),
-      { params: { subjectCode: "MBA901" } }
+      { params: Promise.resolve({ subjectCode: "MBA901" }) }
     );
     expect(emptyPatch.status).toBe(400);
 
@@ -2929,7 +2929,7 @@ describe("wave 3 custom subjects, dynamic marks, and support security invariants
         },
         body: JSON.stringify({ code: "MBA902", short_name: "REN" }),
       }),
-      { params: { subjectCode: "MBA901" } }
+      { params: Promise.resolve({ subjectCode: "MBA901" }) }
     );
     expect(renameRes.status).toBe(200);
     const renameJson = await renameRes.json();
@@ -2943,7 +2943,7 @@ describe("wave 3 custom subjects, dynamic marks, and support security invariants
         method: "DELETE",
         headers: { cookie: `mba_device_session=${encodeURIComponent(tokenA)}` },
       }),
-      { params: { subjectCode: "MBA902" } }
+      { params: Promise.resolve({ subjectCode: "MBA902" }) }
     );
     expect(archiveRes.status).toBe(200);
     expect((await archiveRes.json()).archived).toBe(true);
@@ -2953,7 +2953,7 @@ describe("wave 3 custom subjects, dynamic marks, and support security invariants
         method: "DELETE",
         headers: { cookie: `mba_device_session=${encodeURIComponent(tokenA)}` },
       }),
-      { params: { subjectCode: "MBA902" } }
+      { params: Promise.resolve({ subjectCode: "MBA902" }) }
     );
     expect(purgeRes.status).toBe(200);
     expect((await purgeRes.json()).deleted).toBe(true);
@@ -2988,7 +2988,7 @@ describe("wave 3 custom subjects, dynamic marks, and support security invariants
         },
         body: JSON.stringify({ short_name: "X" }),
       }),
-      { params: { subjectCode: "MBA131" } }
+      { params: Promise.resolve({ subjectCode: "MBA131" }) }
     );
     expect(patch503.status).toBe(503);
 
@@ -2997,7 +2997,7 @@ describe("wave 3 custom subjects, dynamic marks, and support security invariants
         method: "DELETE",
         headers: { cookie: `mba_device_session=${encodeURIComponent(tokenA)}` },
       }),
-      { params: { subjectCode: "MBA131" } }
+      { params: Promise.resolve({ subjectCode: "MBA131" }) }
     );
     expect(delete503.status).toBe(503);
   });
@@ -3166,7 +3166,7 @@ describe("wave 3 custom subjects, dynamic marks, and support security invariants
         },
         body: JSON.stringify({ end_sem: 45, custom_marks: { lab2: 14 } }),
       }),
-      { params: { subjectCode: "CUST101" } }
+      { params: Promise.resolve({ subjectCode: "CUST101" }) }
     );
     expect(okRes.status).toBe(200);
     const okJson = await okRes.json();
@@ -3193,7 +3193,7 @@ describe("wave 3 custom subjects, dynamic marks, and support security invariants
         },
         body: JSON.stringify({ custom_marks: { lab2: 16 } }),
       }),
-      { params: { subjectCode: "CUST101" } }
+      { params: Promise.resolve({ subjectCode: "CUST101" }) }
     );
     expect(badRes.status).toBe(400);
   });
@@ -3437,7 +3437,7 @@ describe("wave 3 custom subjects, dynamic marks, and support security invariants
         },
         body: JSON.stringify({ status: "resolved" }),
       }),
-      { params: { id: ticketId } }
+      { params: Promise.resolve({ id: ticketId }) }
     );
     expect(unauthPatch.status).toBe(401);
 
@@ -3446,7 +3446,7 @@ describe("wave 3 custom subjects, dynamic marks, and support security invariants
         method: "DELETE",
         headers: { origin: "https://scoretracker-lyart.vercel.app" },
       }),
-      { params: { id: ticketId } }
+      { params: Promise.resolve({ id: ticketId }) }
     );
     expect(unauthDelete.status).toBe(401);
 
@@ -3463,7 +3463,7 @@ describe("wave 3 custom subjects, dynamic marks, and support security invariants
           },
           body: JSON.stringify({ status: "in_progress" }),
         }),
-        { params: { id: ticketId } }
+        { params: Promise.resolve({ id: ticketId }) }
       );
       expect(strippedOriginPatch.status).toBe(403);
 
@@ -3475,7 +3475,7 @@ describe("wave 3 custom subjects, dynamic marks, and support security invariants
             cookie: `mba_admin_session=${encodeURIComponent(adminToken)}`,
           },
         }),
-        { params: { id: ticketId } }
+        { params: Promise.resolve({ id: ticketId }) }
       );
       expect(crossOriginDelete.status).toBe(403);
 
@@ -3490,7 +3490,7 @@ describe("wave 3 custom subjects, dynamic marks, and support security invariants
           },
           body: JSON.stringify({ status: "resolved" }),
         }),
-        { params: { id: "not-a-uuid" } }
+        { params: Promise.resolve({ id: "not-a-uuid" }) }
       );
       expect(badUuidRes.status).toBe(400);
 
@@ -3504,7 +3504,7 @@ describe("wave 3 custom subjects, dynamic marks, and support security invariants
           },
           body: JSON.stringify({}),
         }),
-        { params: { id: ticketId } }
+        { params: Promise.resolve({ id: ticketId }) }
       );
       expect(emptyPatchRes.status).toBe(400);
 
@@ -3519,7 +3519,7 @@ describe("wave 3 custom subjects, dynamic marks, and support security invariants
           },
           body: JSON.stringify({ status: "resolved", admin_notes: "Fixed in v2" }),
         }),
-        { params: { id: ticketId } }
+        { params: Promise.resolve({ id: ticketId }) }
       );
       expect(okPatch.status).toBe(200);
       const patchJson = await okPatch.json();
@@ -3535,7 +3535,7 @@ describe("wave 3 custom subjects, dynamic marks, and support security invariants
             cookie: `mba_admin_session=${encodeURIComponent(adminToken)}`,
           },
         }),
-        { params: { id: ticketId } }
+        { params: Promise.resolve({ id: ticketId }) }
       );
       expect(okDelete.status).toBe(200);
       expect(await okDelete.json()).toEqual({ ok: true, id: ticketId });
@@ -3911,7 +3911,7 @@ describe("wave 4 flow, connection, and security hardening invariants", () => {
         },
         body: JSON.stringify({ code: "MBA951", sort_order: 7, is_archived: true }),
       }),
-      { params: { subjectCode: "MBA950" } }
+      { params: Promise.resolve({ subjectCode: "MBA950" }) }
     );
     expect(renameRes.status).toBe(200);
     expect(renameRpcCalls[0]).toMatchObject({

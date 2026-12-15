@@ -12,9 +12,10 @@ export const dynamic = "force-dynamic";
 
 export async function PATCH(
   req: Request,
-  context: { params: { deviceId: string } }
+  context: { params: Promise<{ deviceId: string }> }
 ) {
   const requestId = getRequestId(req);
+  const params = await context.params;
   try {
     if (!verifySameOriginStrict(req)) {
       logEvent("warn", "csrf_origin_rejected", { requestId, route: "/api/admin/devices/[deviceId]" });
@@ -35,7 +36,7 @@ export async function PATCH(
       );
     }
 
-    const deviceId = context.params.deviceId?.trim();
+    const deviceId = params.deviceId?.trim();
     if (!uuidSchema.safeParse(deviceId).success) {
       return NextResponse.json({ error: "Invalid device ID" }, { status: 400 });
     }
