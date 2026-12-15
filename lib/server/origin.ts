@@ -5,14 +5,16 @@ const STATIC_ALLOWED_ORIGINS = new Set(
     "https://scoretracker-lyart.vercel.app",
     process.env.NEXT_PUBLIC_SITE_URL,
     process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : undefined,
+    process.env.VERCEL_BRANCH_URL ? `https://${process.env.VERCEL_BRANCH_URL}` : undefined,
     process.env.VERCEL_PROJECT_PRODUCTION_URL
       ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}`
       : undefined,
+    ...(process.env.ALLOWED_ORIGINS ? process.env.ALLOWED_ORIGINS.split(",") : []),
   ]
     .filter(Boolean)
     .map((url) => {
       try {
-        return new URL(url as string).origin;
+        return new URL(String(url).trim()).origin;
       } catch {
         return "";
       }
@@ -25,25 +27,35 @@ const HOST_HEADER_RE = /^[a-z0-9.-]+(?::\d{1,5})?$/i;
 function isAllowedOrigin(origin: string, req: Request): boolean {
   if (STATIC_ALLOWED_ORIGINS.has(origin)) return true;
 
-  const trustForwardedHost =
-    Boolean(process.env.VERCEL) || process.env.TRUST_PROXY_HEADERS === "1";
-  const forwardedHost = trustForwardedHost
-    ? req.headers.get("x-forwarded-host")?.split(",")[0]?.trim()
-    : undefined;
+  const extraOriginsRaw = process.env.ALLOWED_ORIGINS;
+  if (extraOriginsRaw) {
+    for (const candidate of extraOriginsRaw.split(",")) {
+      try {
+        if (candidate.trim() && new URL(candidate.trim()).origin === origin) {
+          return true;
+        }
+      } catch {
+        /* ignore malformed entry */
+      }
+    }
+  }
+
   let reqUrlHost: string | undefined;
   try {
     reqUrlHost = new URL(req.url).host;
   } catch {
     reqUrlHost = undefined;
   }
-  const rawHost = forwardedHost || (process.env.NODE_ENV !== "production" ? req.headers.get("host")?.trim() : undefined) || reqUrlHost;
+  const rawHost =
+    reqUrlHost ||
+    (process.env.NODE_ENV !== "production" ? req.headers.get("host")?.trim() : undefined);
 
   if (rawHost && HOST_HEADER_RE.test(rawHost)) {
     try {
       const parsed = new URL(origin);
       if (parsed.host === rawHost) {
         if (process.env.NODE_ENV !== "production") return true;
-        return parsed.protocol === "https:" && (Boolean(forwardedHost) || STATIC_ALLOWED_ORIGINS.has(origin) || parsed.host === reqUrlHost);
+        return parsed.protocol === "https:";
       }
     } catch {
       return false;

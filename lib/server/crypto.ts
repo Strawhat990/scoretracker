@@ -2,6 +2,7 @@ import "server-only";
 import crypto from "crypto";
 import net from "net";
 import { getServerEnv } from "./env";
+import { logEvent } from "./logger";
 import { canonicalizeIdentifier } from "./normalize";
 
 const RECOVERY_ALPHABET = "23456789ABCDEFGHJKMNPQRSTUVWXYZ"; // 31 chars
@@ -17,6 +18,8 @@ const PEPPERED_PIN_SCRYPT_PARAMS = { N: 16384, r: 8, p: 1, maxmem: 32 * 1024 * 1
 /** Static constant-time fallback hash (zero module-load scrypt CPU/RAM cost). */
 export const DUMMY_SCRYPT_HASH =
   "scrypt:2048$8$1:00000000000000000000000000000000:0000000000000000000000000000000000000000000000000000000000000000";
+export const DUMMY_PEPPERED_PIN_SCRYPT_HASH =
+  "scryptp:16384$8$1:00000000000000000000000000000000:0000000000000000000000000000000000000000000000000000000000000000";
 
 export function sha256Buf(value: string): Buffer {
   return crypto.createHash("sha256").update(value, "utf8").digest();
@@ -262,9 +265,10 @@ export async function verifyRecoveryPinAsync(
   return verifySecretScryptAsync(pin, stored);
 }
 
-/** Zero-array-allocation cookie lookup using index scan. */
-export function parseCookieHeader(cookieHeader: string | null, name: string): string | undefined {
-  if (!cookieHeader) return undefined;
+/** Extracts all cookie values matching `name` to tolerate shadowed duplicate cookies safely. */
+export function parseCookieValues(cookieHeader: string | null, name: string): string[] {
+  if (!cookieHeader) return [];
+  const matches: string[] = [];
   let start = 0;
   const len = cookieHeader.length;
   while (start < len) {
@@ -275,16 +279,23 @@ export function parseCookieHeader(cookieHeader: string | null, name: string): st
       const key = cookieHeader.slice(start, eq).trim();
       if (key === name) {
         const rawVal = cookieHeader.slice(eq + 1, end).trim();
-        try {
-          return decodeURIComponent(rawVal);
-        } catch {
-          return rawVal;
+        if (rawVal) {
+          try {
+            matches.push(decodeURIComponent(rawVal));
+          } catch {
+            matches.push(rawVal);
+          }
         }
       }
     }
     start = end + 1;
   }
-  return undefined;
+  return matches;
+}
+
+/** Zero-array-allocation cookie lookup using index scan. */
+export function parseCookieHeader(cookieHeader: string | null, name: string): string | undefined {
+  return parseCookieValues(cookieHeader, name)[0];
 }
 
 export interface SessionPayload {
@@ -310,15 +321,40 @@ export function signSessionToken(
 
 const SHA256_HEX_RE = /^[0-9a-f]{64}$/i;
 
-export function verifySessionToken(token: string | undefined, secret?: string): SessionPayload | null {
+export function verifySessionTokenWithKeyStatus(
+  token: string | undefined,
+  secret?: string
+): { payload: SessionPayload; rotated: boolean } | null {
   if (!token || token.length > 512) return null;
   const parts = token.split(".");
   if (parts.length !== 2) return null;
   const [encoded, sig] = parts;
   if (!encoded || !sig || !SHA256_HEX_RE.test(sig)) return null;
 
-  const expectedSig = hmacDigest(encoded, "session", secret);
-  if (!timingSafeEqualHexAgainstBuf(sig, expectedSig)) return null;
+  let sigValid = false;
+  let rotated = false;
+
+  if (secret !== undefined) {
+    const expectedSig = hmacDigest(encoded, "session", secret);
+    sigValid = timingSafeEqualHexAgainstBuf(sig, expectedSig);
+  } else {
+    const env = getServerEnv();
+    const expectedActive = hmacDigest(encoded, "session", env.sessionSecret);
+    if (timingSafeEqualHexAgainstBuf(sig, expectedActive)) {
+      sigValid = true;
+    } else {
+      for (const prevSecret of env.previousSessionSecrets) {
+        const expectedPrev = hmacDigest(encoded, "session", prevSecret);
+        if (timingSafeEqualHexAgainstBuf(sig, expectedPrev)) {
+          sigValid = true;
+          rotated = true;
+          break;
+        }
+      }
+    }
+  }
+
+  if (!sigValid) return null;
 
   try {
     const parsed = JSON.parse(Buffer.from(encoded, "base64url").toString("utf8")) as SessionPayload;
@@ -331,10 +367,14 @@ export function verifySessionToken(token: string | undefined, secret?: string): 
     ) {
       return null;
     }
-    return parsed;
+    return { payload: parsed, rotated };
   } catch {
     return null;
   }
+}
+
+export function verifySessionToken(token: string | undefined, secret?: string): SessionPayload | null {
+  return verifySessionTokenWithKeyStatus(token, secret)?.payload ?? null;
 }
 
 function parseValidatedIp(raw: string | undefined | null): string | null {
@@ -359,7 +399,8 @@ export function getClientIpHash(req: Request, secret?: string): string {
   if (!resolvedIp && (isVercel || trustProxyHeaders)) {
     const forwarded = req.headers.get("x-forwarded-for");
     if (forwarded) {
-      const parts = forwarded.split(",");
+      const bounded = forwarded.length > 1024 ? forwarded.slice(-1024) : forwarded;
+      const parts = bounded.split(",");
       for (let i = parts.length - 1; i >= 0; i--) {
         const candidate = parseValidatedIp(parts[i]);
         if (candidate) {
@@ -375,7 +416,9 @@ export function getClientIpHash(req: Request, secret?: string): string {
 
   if (!resolvedIp && process.env.NODE_ENV === "production" && !isVercel && !trustProxyHeaders && !warnedUnproxiedProd) {
     warnedUnproxiedProd = true;
-    console.warn("VERCEL and TRUST_PROXY_HEADERS are unset in production; rate limits share unproxied IP bucket.");
+    logEvent("warn", "unproxied_production_rate_limit", {
+      message: "VERCEL and TRUST_PROXY_HEADERS are unset in production; rate limits share unproxied IP bucket.",
+    });
   }
 
   const fallbackKey =

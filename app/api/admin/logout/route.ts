@@ -8,6 +8,7 @@ import { logSecurityEvent } from "@/lib/server/audit";
 import { getClientIpHash } from "@/lib/server/crypto";
 import { getRequestId, logEvent } from "@/lib/server/logger";
 import { verifyJsonContentType, verifySameOriginStrict } from "@/lib/server/origin";
+import { checkMemoryRateLimit } from "@/lib/server/rateLimit";
 
 export const dynamic = "force-dynamic";
 
@@ -20,6 +21,20 @@ export async function POST(req: Request) {
     }
     if (!verifyJsonContentType(req)) {
       return NextResponse.json({ error: "Unsupported content type" }, { status: 415 });
+    }
+
+    let ipHash = "unknown";
+    try {
+      ipHash = getClientIpHash(req);
+    } catch {
+      /* ignore in isolated unit tests */
+    }
+    const rl = checkMemoryRateLimit(`admin_logout:${ipHash}`, 30, 60);
+    if (!rl.allowed) {
+      return NextResponse.json(
+        { error: "Too many logout requests." },
+        { status: 429, headers: { "Retry-After": String(rl.retryAfterSeconds), "Cache-Control": "no-store" } }
+      );
     }
 
     const admin = await requireAdminAsync(req);

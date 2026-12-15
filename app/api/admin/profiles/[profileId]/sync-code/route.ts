@@ -50,7 +50,11 @@ export async function POST(
       .maybeSingle();
 
     if (profErr) {
-      console.error("Admin sync lookup error:", profErr.message);
+      logEvent("error", "admin_sync_lookup_failed", {
+        requestId,
+        route: "/api/admin/profiles/[profileId]/sync-code",
+        error: profErr.message,
+      });
       return NextResponse.json({ error: "Failed to verify profile" }, { status: 500 });
     }
     if (!profile) {

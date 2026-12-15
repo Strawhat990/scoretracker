@@ -40,10 +40,6 @@ const nextConfig = {
           { key: "Vary", value: "Cookie" },
           { key: "X-Robots-Tag", value: "noindex, nofollow" },
           { key: "Cross-Origin-Resource-Policy", value: "same-origin" },
-          {
-            key: "Content-Security-Policy",
-            value: "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
-          },
         ],
       },
       {
@@ -53,10 +49,6 @@ const nextConfig = {
           { key: "Vary", value: "Cookie" },
           { key: "X-Robots-Tag", value: "noindex, nofollow" },
           { key: "Cross-Origin-Resource-Policy", value: "same-origin" },
-          {
-            key: "Content-Security-Policy",
-            value: "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
-          },
         ],
       },
       {
@@ -66,10 +58,6 @@ const nextConfig = {
           { key: "Vary", value: "Cookie" },
           { key: "X-Robots-Tag", value: "noindex, nofollow" },
           { key: "Cross-Origin-Resource-Policy", value: "same-origin" },
-          {
-            key: "Content-Security-Policy",
-            value: "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
-          },
         ],
       },
       {
@@ -79,10 +67,6 @@ const nextConfig = {
           { key: "Vary", value: "Cookie" },
           { key: "X-Robots-Tag", value: "noindex, nofollow" },
           { key: "Cross-Origin-Resource-Policy", value: "same-origin" },
-          {
-            key: "Content-Security-Policy",
-            value: "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
-          },
         ],
       },
       {
@@ -152,6 +136,7 @@ const nextConfig = {
           { key: "X-Content-Type-Options", value: "nosniff" },
           { key: "X-Frame-Options", value: "DENY" },
           { key: "Cross-Origin-Opener-Policy", value: "same-origin" },
+          { key: "Cross-Origin-Resource-Policy", value: "same-origin" },
           { key: "X-DNS-Prefetch-Control", value: "off" },
           { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
           {

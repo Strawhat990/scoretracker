@@ -1,4 +1,5 @@
 import "server-only";
+import { logEvent } from "./logger";
 import { getSupabaseAdmin } from "./supabaseAdmin";
 
 export interface RateLimitResult {
@@ -26,7 +27,10 @@ export async function checkRateLimit(
     });
 
     if (error || !data || !Array.isArray(data) || data.length === 0) {
-      console.error("Rate limit RPC failed:", error?.message ?? "empty response");
+      logEvent("error", "rate_limit_rpc_failed", {
+        error: error?.message ?? "empty response",
+        failClosed,
+      });
       return failClosed
         ? { allowed: false, remaining: 0, retryAfterSeconds: 60 }
         : { allowed: true, remaining: 1, retryAfterSeconds: 0 };
@@ -44,7 +48,7 @@ export async function checkRateLimit(
       retryAfterSeconds: Number(row.retry_after_seconds ?? 0),
     };
   } catch (err) {
-    console.error("Rate limit error:", err);
+    logEvent("error", "rate_limit_error", { err, failClosed });
     return failClosed
       ? { allowed: false, remaining: 0, retryAfterSeconds: 60 }
       : { allowed: true, remaining: 1, retryAfterSeconds: 0 };
@@ -52,7 +56,29 @@ export async function checkRateLimit(
 }
 
 const MEMORY_LIMIT_MAX_KEYS = 2000;
-const memoryBuckets = new Map<string, { count: number; resetAt: number }>();
+const memoryBuckets = new Map<string, { count: number; resetAt: number; limited: boolean }>();
+
+function evictMemoryBucketsIfFull(now: number): void {
+  if (memoryBuckets.size < MEMORY_LIMIT_MAX_KEYS) return;
+  for (const [k, v] of memoryBuckets.entries()) {
+    if (v.resetAt <= now) memoryBuckets.delete(k);
+  }
+  const targetSize = Math.floor(MEMORY_LIMIT_MAX_KEYS * 0.9);
+  if (memoryBuckets.size >= MEMORY_LIMIT_MAX_KEYS) {
+    for (const [k, v] of memoryBuckets.entries()) {
+      if (!v.limited) {
+        memoryBuckets.delete(k);
+        if (memoryBuckets.size <= targetSize) break;
+      }
+    }
+  }
+  if (memoryBuckets.size >= MEMORY_LIMIT_MAX_KEYS) {
+    for (const k of memoryBuckets.keys()) {
+      memoryBuckets.delete(k);
+      if (memoryBuckets.size <= targetSize) break;
+    }
+  }
+}
 
 /**
  * Zero-DB-overhead fixed-window limiter for high-frequency reads and invalid header-auth probes.
@@ -63,27 +89,19 @@ export function checkMemoryRateLimit(
   windowSeconds: number
 ): RateLimitResult {
   const now = Date.now();
-  if (!memoryBuckets.has(key) && memoryBuckets.size >= MEMORY_LIMIT_MAX_KEYS) {
-    for (const [k, v] of memoryBuckets.entries()) {
-      if (v.resetAt <= now) memoryBuckets.delete(k);
-    }
-    if (memoryBuckets.size >= MEMORY_LIMIT_MAX_KEYS) {
-      const targetSize = Math.floor(MEMORY_LIMIT_MAX_KEYS * 0.9);
-      for (const k of memoryBuckets.keys()) {
-        memoryBuckets.delete(k);
-        if (memoryBuckets.size <= targetSize) break;
-      }
-    }
+  if (!memoryBuckets.has(key)) {
+    evictMemoryBucketsIfFull(now);
   }
 
   const existing = memoryBuckets.get(key);
   if (!existing || existing.resetAt <= now) {
-    memoryBuckets.set(key, { count: 1, resetAt: now + windowSeconds * 1000 });
+    memoryBuckets.set(key, { count: 1, resetAt: now + windowSeconds * 1000, limited: 1 > max });
     return { allowed: true, remaining: Math.max(0, max - 1), retryAfterSeconds: 0 };
   }
 
   existing.count += 1;
   if (existing.count > max) {
+    existing.limited = true;
     const retryAfterSeconds = Math.max(1, Math.ceil((existing.resetAt - now) / 1000));
     return { allowed: false, remaining: 0, retryAfterSeconds };
   }

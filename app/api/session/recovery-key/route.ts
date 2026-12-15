@@ -54,7 +54,11 @@ export async function POST(req: Request) {
       .eq("id", auth.profileId);
 
     if (error) {
-      console.error("Recovery key generation error:", error.message);
+      logEvent("error", "recovery_key_generation_failed", {
+        requestId,
+        route: "/api/session/recovery-key",
+        error: error.message,
+      });
       return NextResponse.json({ error: "Failed to generate recovery key" }, { status: 500 });
     }
 
@@ -65,7 +69,10 @@ export async function POST(req: Request) {
       ipHash: getClientIpHash(req),
     });
 
-    return NextResponse.json({ recoveryKey });
+    return NextResponse.json(
+      { recoveryKey },
+      { headers: { "Cache-Control": "private, no-store, no-cache, must-revalidate" } }
+    );
   } catch (err) {
     logEvent("error", "recovery_key_error", {
       requestId,

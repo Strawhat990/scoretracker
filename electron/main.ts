@@ -67,7 +67,10 @@ const SESSION_PARTITION = "persist:mba-tracker"; // named = survives restarts
 const OFFLINE_HTML_PATH = path.join(__dirname, "offline.html");
 const OFFLINE_HTML_URL = pathToFileURL(OFFLINE_HTML_PATH).href;
 const ALLOWED_MAILTO_QUERY_KEYS = new Set(["subject", "body", "cc", "bcc"]);
-const EMAIL_ADDRESS_RE = /^[^\s@<>()]+@[^\s@<>()]+\.[^\s@<>()]+$/;
+const EMAIL_ADDRESS_RE =
+  /^[^\s@<>().]+(?:\.[^\s@<>().]+)*@[^\s@<>().]+(?:\.[^\s@<>().]+)+$/;
+const guardedWebContents = new WeakSet<Electron.WebContents>();
+const configuredSessions = new WeakSet<Electron.Session>();
 
 function isAllowedOriginUrl(rawUrl: string): boolean {
   try {
@@ -84,10 +87,25 @@ function isAllowedOriginUrl(rawUrl: string): boolean {
   }
 }
 
+function isAllowedRequestUrl(rawUrl: string): boolean {
+  if (isAllowedOriginUrl(rawUrl)) return true;
+  if (app.isPackaged) return false;
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol !== "ws:" && parsed.protocol !== "wss:") {
+      return false;
+    }
+    const httpOrigin = `${parsed.protocol === "wss:" ? "https:" : "http:"}//${parsed.host}`;
+    return ALLOWED_ORIGINS.has(httpOrigin);
+  } catch {
+    return false;
+  }
+}
+
 function isSafeMailtoUrl(rawUrl: unknown): rawUrl is string {
   if (typeof rawUrl !== "string") return false;
   if (rawUrl.length <= 7 || rawUrl.length > 2048) return false;
-  if (/[\x00-\x1f\x7f]/.test(rawUrl)) return false;
+  if (/[\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]/.test(rawUrl)) return false;
   if (!rawUrl.toLowerCase().startsWith("mailto:")) return false;
   try {
     const parsed = new URL(rawUrl);
@@ -109,8 +127,19 @@ function isSafeMailtoUrl(rawUrl: unknown): rawUrl is string {
     if (!recipients.every((r) => EMAIL_ADDRESS_RE.test(r))) {
       return false;
     }
-    for (const [key] of parsed.searchParams.entries()) {
-      if (!ALLOWED_MAILTO_QUERY_KEYS.has(key.toLowerCase())) {
+    for (const [key, value] of parsed.searchParams.entries()) {
+      const normalizedKey = key.toLowerCase();
+      if (!ALLOWED_MAILTO_QUERY_KEYS.has(normalizedKey)) {
+        return false;
+      }
+      if (/[\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]/.test(key)) {
+        return false;
+      }
+      const forbiddenValueRe =
+        normalizedKey === "body"
+          ? /[\x00-\x09\x0b-\x1f\x7f\u202a-\u202e\u2066-\u2069]/
+          : /[\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]/;
+      if (forbiddenValueRe.test(value)) {
         return false;
       }
     }
@@ -132,6 +161,11 @@ async function confirmAndOpenExternalHttps(parsed: URL): Promise<void> {
     return;
   }
   const win = mainWindow && !mainWindow.isDestroyed() ? mainWindow : undefined;
+  const rawTarget = `${parsed.origin}${parsed.pathname}${parsed.search}${parsed.hash}`.replace(
+    /[\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]/g,
+    ""
+  );
+  const detail = rawTarget.length > 240 ? `${rawTarget.slice(0, 237)}...` : rawTarget;
   const options: Electron.MessageBoxOptions = {
     type: "question",
     buttons: ["Open in Browser", "Cancel"],
@@ -140,7 +174,7 @@ async function confirmAndOpenExternalHttps(parsed: URL): Promise<void> {
     noLink: true,
     title: "Open External Link",
     message: `Open external link in your default browser?`,
-    detail: `${parsed.origin}${parsed.pathname}`,
+    detail,
   };
   const { response } = win
     ? await dialog.showMessageBox(win, options)
@@ -148,6 +182,83 @@ async function confirmAndOpenExternalHttps(parsed: URL): Promise<void> {
   if (response === 0) {
     await shell.openExternal(parsed.toString());
   }
+}
+
+async function confirmAndOpenExternalMailto(mailtoUrl: string): Promise<boolean> {
+  if (!isSafeMailtoUrl(mailtoUrl)) {
+    return false;
+  }
+  let recipientPreview = "default email client";
+  try {
+    const parsed = new URL(mailtoUrl);
+    const decoded = decodeURIComponent(parsed.pathname).replace(
+      /[\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]/g,
+      ""
+    );
+    if (decoded) {
+      recipientPreview =
+        decoded.length > 160 ? `${decoded.slice(0, 157)}...` : decoded;
+    }
+  } catch {
+    return false;
+  }
+  const win = mainWindow && !mainWindow.isDestroyed() ? mainWindow : undefined;
+  const options: Electron.MessageBoxOptions = {
+    type: "question",
+    buttons: ["Open Mail App", "Cancel"],
+    defaultId: 1,
+    cancelId: 1,
+    noLink: true,
+    title: "Compose Email",
+    message: "Open your default mail app to compose this message?",
+    detail: `To: ${recipientPreview}`,
+  };
+  const { response } = win
+    ? await dialog.showMessageBox(win, options)
+    : await dialog.showMessageBox(options);
+  if (response === 0) {
+    await shell.openExternal(mailtoUrl);
+    return true;
+  }
+  return false;
+}
+
+function buildHardenedWebPreferences(
+  ses: Electron.Session
+): Electron.WebPreferences {
+  return {
+    contextIsolation: true,
+    nodeIntegration: false,
+    nodeIntegrationInWorker: false,
+    nodeIntegrationInSubFrames: false,
+    sandbox: true,
+    webSecurity: true,
+    webviewTag: false,
+    devTools: !app.isPackaged,
+    allowRunningInsecureContent: false,
+    experimentalFeatures: false,
+    navigateOnDragDrop: false,
+    session: ses,
+    preload: path.join(__dirname, "preload.js"),
+  };
+}
+
+function configureSessionSecurity(ses: Electron.Session): void {
+  if (configuredSessions.has(ses)) return;
+  configuredSessions.add(ses);
+
+  ses.setPermissionRequestHandler((_webContents, _permission, callback) => {
+    callback(false);
+  });
+  ses.setPermissionCheckHandler(() => false);
+  ses.setDevicePermissionHandler(() => false);
+
+  ses.webRequest.onBeforeRequest(
+    { urls: ["http://*/*", "https://*/*", "ws://*/*", "wss://*/*", "ftp://*/*"] },
+    (details, callback) => {
+      callback({ cancel: !isAllowedRequestUrl(details.url) });
+    }
+  );
 }
 
 interface WindowState {
@@ -166,6 +277,9 @@ function attachNavigationGuards(
   ses: Electron.Session,
   windowIcon: string | undefined
 ) {
+  if (guardedWebContents.has(contents)) return;
+  guardedWebContents.add(contents);
+
   // ── Disallow <webview> attachment ─────────────────────────────────────────
   contents.on("will-attach-webview", (event) => {
     event.preventDefault();
@@ -194,18 +308,7 @@ function attachNavigationGuards(
           autoHideMenuBar: true,
           backgroundColor: "#161618",
           ...(windowIcon ? { icon: windowIcon } : {}),
-          webPreferences: {
-            contextIsolation: true,
-            nodeIntegration: false,
-            sandbox: true,
-            webSecurity: true,
-            devTools: !app.isPackaged,
-            allowRunningInsecureContent: false,
-            experimentalFeatures: false,
-            navigateOnDragDrop: false,
-            session: ses,
-            preload: path.join(__dirname, "preload.js"),
-          },
+          webPreferences: buildHardenedWebPreferences(ses),
         },
       };
     }
@@ -215,7 +318,7 @@ function attachNavigationGuards(
       if (parsed.protocol === "https:") {
         void confirmAndOpenExternalHttps(parsed).catch(() => {});
       } else if (isSafeMailtoUrl(url)) {
-        void shell.openExternal(url).catch(() => {});
+        void confirmAndOpenExternalMailto(url).catch(() => {});
       }
     } catch {
       // ignore invalid URLs
@@ -232,19 +335,7 @@ function createWindow(savedState: WindowState | null) {
   const ses = session.fromPartition(SESSION_PARTITION, { cache: true });
   const windowIcon = resolveWindowIcon();
 
-  // ── Permission handlers: deny all web permissions by default ────────────
-  ses.setPermissionRequestHandler((_webContents, _permission, callback) => {
-    callback(false);
-  });
-  ses.setPermissionCheckHandler(() => false);
-
-  // ── Block any third-party tracking / mixed-content on the partition
-  ses.webRequest.onBeforeRequest(
-    { urls: ["http://*/*", "https://*/*"] },
-    (details, callback) => {
-      callback({ cancel: !isAllowedOriginUrl(details.url) });
-    }
-  );
+  configureSessionSecurity(ses);
 
   mainWindow = new BrowserWindow({
     width: savedState?.width ?? 1280,
@@ -260,18 +351,7 @@ function createWindow(savedState: WindowState | null) {
     // macOS: use system title bar so window feels native on all platforms
     titleBarStyle: process.platform === "darwin" ? "hiddenInset" : "default",
     backgroundColor: "#161618", // Charcoal Black — matches theme with no flash on load
-    webPreferences: {
-      contextIsolation: true,         // renderer cannot reach Node APIs
-      nodeIntegration: false,         // never expose Node to renderer
-      sandbox: true,                  // renderer runs in OS sandbox
-      webSecurity: true,              // enforce same-origin
-      devTools: !app.isPackaged,      // disable DevTools completely in packaged builds
-      allowRunningInsecureContent: false,
-      experimentalFeatures: false,
-      navigateOnDragDrop: false,
-      session: ses,
-      preload: path.join(__dirname, "preload.js"),
-    },
+    webPreferences: buildHardenedWebPreferences(ses),
   });
 
   attachNavigationGuards(mainWindow.webContents, ses, windowIcon);
@@ -387,6 +467,20 @@ if (!gotTheLock) {
   });
 
   app.whenReady().then(() => {
+    const ses = session.fromPartition(SESSION_PARTITION, { cache: true });
+    configureSessionSecurity(ses);
+
+    app.on("web-contents-created", (_event, contents) => {
+      if (contents.getType() === "webview") {
+        contents.on("will-navigate", (event) => {
+          event.preventDefault();
+        });
+        contents.setWindowOpenHandler(() => ({ action: "deny" }));
+        return;
+      }
+      attachNavigationGuards(contents, ses, resolveWindowIcon());
+    });
+
     if (app.isPackaged) {
       Menu.setApplicationMenu(null);
     }
@@ -434,6 +528,14 @@ ipcMain.handle("retry-load", (event) => {
 
 // Safely open validated mailto: links in the OS default mail client
 ipcMain.handle("open-external-mail", async (event, mailtoUrl: unknown) => {
+  if (
+    !mainWindow ||
+    mainWindow.isDestroyed() ||
+    event.sender.id !== mainWindow.webContents.id ||
+    event.senderFrame !== mainWindow.webContents.mainFrame
+  ) {
+    return false;
+  }
   const senderUrl = event.senderFrame?.url ?? "";
   if (!isAllowedOriginUrl(senderUrl)) {
     return false;
@@ -442,8 +544,7 @@ ipcMain.handle("open-external-mail", async (event, mailtoUrl: unknown) => {
     return false;
   }
   try {
-    await shell.openExternal(mailtoUrl);
-    return true;
+    return await confirmAndOpenExternalMailto(mailtoUrl);
   } catch {
     return false;
   }

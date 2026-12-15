@@ -6,7 +6,7 @@ import {
   DUMMY_SCRYPT_HASH,
   hmacDigest,
   hmacHex,
-  parseCookieHeader,
+  parseCookieValues,
   sha256Buf,
   sha256Hex,
   timingSafeEqualHexAgainstBuf,
@@ -14,6 +14,7 @@ import {
   verifySecretScryptAsync,
 } from "./crypto";
 import { AdminEnv, getAdminEnv } from "./env";
+import { logEvent } from "./logger";
 import { canonicalizeIdentifier } from "./normalize";
 import { getSupabaseAdmin } from "./supabaseAdmin";
 
@@ -25,6 +26,7 @@ export interface AdminSessionPayload {
   sub: "admin";
   u: string;
   v: string;
+  mfa?: boolean;
   jti?: string;
   iat: number;
   exp: number;
@@ -50,7 +52,8 @@ let cachedUsernameBuf: Buffer | null = null;
 let cachedBinding = "";
 
 function getDerivedAdminMeta(env: AdminEnv): { usernameBuf: Buffer; binding: string } {
-  const key = `${env.adminUsername}\0${env.adminPasswordHash}`;
+  const mfaTag = env.adminTotpSecret ? sha256Hex(env.adminTotpSecret).slice(0, 8) : "nomfa";
+  const key = `${env.adminUsername}\0${env.adminPasswordHash}\0${mfaTag}`;
   if (key === cachedEnvKey && cachedUsernameBuf) {
     return { usernameBuf: cachedUsernameBuf, binding: cachedBinding };
   }
@@ -107,6 +110,7 @@ export function signAdminSessionToken(username: string, envOverride?: AdminEnv):
     sub: "admin",
     u: canonicalizeIdentifier(username),
     v: getDerivedAdminMeta(env).binding,
+    mfa: Boolean(env.adminTotpSecret),
     jti: crypto.randomUUID(),
     iat: now,
     exp: now + ADMIN_SESSION_TTL_SECONDS,
@@ -129,8 +133,16 @@ export function verifyAdminSessionToken(
   const [encoded, sig] = parts;
   if (!encoded || !sig || !SHA256_HEX_RE.test(sig)) return null;
 
-  const expectedSig = hmacDigest(encoded, "admin_session", env.sessionSecret);
-  if (!timingSafeEqualHexAgainstBuf(sig, expectedSig)) return null;
+  let sigMatches = timingSafeEqualHexAgainstBuf(sig, hmacDigest(encoded, "admin_session", env.sessionSecret));
+  if (!sigMatches && Array.isArray(env.previousSessionSecrets)) {
+    for (const prevSecret of env.previousSessionSecrets) {
+      if (timingSafeEqualHexAgainstBuf(sig, hmacDigest(encoded, "admin_session", prevSecret))) {
+        sigMatches = true;
+        break;
+      }
+    }
+  }
+  if (!sigMatches) return null;
 
   try {
     const parsed = JSON.parse(
@@ -209,12 +221,12 @@ export async function revokeAdminToken(
     if (error) {
       if (error.code === "42P01" || error.code === "PGRST205") {
         if (process.env.NODE_ENV === "production") {
-          console.error("admin_revoked_tokens table missing during logout in production");
+          logEvent("error", "admin_revoked_tokens_missing_logout", {});
           return { ok: false };
         }
         return { ok: true };
       }
-      console.error("Failed to persist admin token revocation:", error.message);
+      logEvent("error", "admin_token_revocation_persist_failed", { error: error.message });
       return { ok: false };
     }
 
@@ -225,7 +237,7 @@ export async function revokeAdminToken(
     }
     return { ok: true };
   } catch (err) {
-    console.error("Admin token revocation error:", err);
+    logEvent("error", "admin_token_revocation_error", { err });
     return { ok: process.env.NODE_ENV !== "production" };
   }
 }
@@ -251,19 +263,19 @@ export async function isAdminTokenRevoked(jti: string | undefined): Promise<bool
     if (error) {
       if (error.code === "42P01" || error.code === "PGRST205") {
         if (process.env.NODE_ENV === "production") {
-          console.error("admin_revoked_tokens table missing in production; failing closed");
+          logEvent("error", "admin_revoked_tokens_missing_prod", { failClosed: true });
           return true;
         }
-        console.warn("admin_revoked_tokens table missing; run 20261211 migration");
+        logEvent("warn", "admin_revoked_tokens_missing_dev", {});
         return false;
       }
-      console.error("Admin token revocation check error:", error.message);
+      logEvent("error", "admin_token_revocation_check_failed", { error: error.message });
       return true;
     }
     return Boolean(data?.jti);
   } catch (err) {
     if (process.env.NODE_ENV === "production") {
-      console.error("Admin token revocation check failed:", err);
+      logEvent("error", "admin_token_revocation_check_error", { err });
       return true;
     }
     return false;
@@ -271,16 +283,21 @@ export async function isAdminTokenRevoked(jti: string | undefined): Promise<bool
 }
 
 function requireAdminSync(req: Request, envOverride?: AdminEnv): AuthenticatedAdmin | null {
-  const token = parseCookieHeader(req.headers.get("cookie"), ADMIN_SESSION_COOKIE_NAME);
-  const payload = verifyAdminSessionToken(token, envOverride);
-  if (!payload) return null;
-  if (payload.jti) {
-    const memExp = revokedJtiMemory.get(payload.jti);
-    if (memExp !== undefined && memExp >= Math.floor(Date.now() / 1000)) {
-      return null;
+  const tokens = Array.from(
+    new Set(parseCookieValues(req.headers.get("cookie"), ADMIN_SESSION_COOKIE_NAME))
+  ).slice(0, 3);
+  for (const token of tokens) {
+    const payload = verifyAdminSessionToken(token, envOverride);
+    if (!payload) continue;
+    if (payload.jti) {
+      const memExp = revokedJtiMemory.get(payload.jti);
+      if (memExp !== undefined && memExp >= Math.floor(Date.now() / 1000)) {
+        continue;
+      }
     }
+    return { username: payload.u, jti: payload.jti, exp: payload.exp };
   }
-  return { username: payload.u, jti: payload.jti, exp: payload.exp };
+  return null;
 }
 
 export async function requireAdminAsync(
@@ -298,6 +315,12 @@ async function getAdminSessionFromCookies(): Promise<AuthenticatedAdmin | null> 
     const token = (await cookies()).get(ADMIN_SESSION_COOKIE_NAME)?.value;
     const payload = verifyAdminSessionToken(token);
     if (!payload) return null;
+    if (payload.jti) {
+      const memExp = revokedJtiMemory.get(payload.jti);
+      if (memExp !== undefined && memExp >= Math.floor(Date.now() / 1000)) {
+        return null;
+      }
+    }
     return { username: payload.u, jti: payload.jti, exp: payload.exp };
   } catch {
     return null;

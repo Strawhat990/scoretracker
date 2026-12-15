@@ -27,7 +27,7 @@ export async function PUT(
       logEvent("warn", "csrf_origin_rejected", { requestId, route: "/api/admin/profiles/[profileId]/extra-marks/[type]" });
       return NextResponse.json({ error: "Forbidden origin" }, { status: 403 });
     }
-    if (!verifyJsonContentType(req)) {
+    if (!verifyJsonContentType(req, { allowEmptyBody: false })) {
       return NextResponse.json({ error: "Unsupported content type" }, { status: 415 });
     }
     const admin = await requireAdminAsync(req);
@@ -78,7 +78,11 @@ export async function PUT(
       .maybeSingle();
 
     if (profErr) {
-      console.error("Admin extra-mark lookup error:", profErr.message);
+      logEvent("error", "admin_extra_mark_lookup_failed", {
+        requestId,
+        route: "/api/admin/profiles/[profileId]/extra-marks/[type]",
+        error: profErr.message,
+      });
       return NextResponse.json({ error: "Failed to verify profile" }, { status: 500 });
     }
     if (!profile) {
@@ -97,7 +101,11 @@ export async function PUT(
     );
 
     if (error) {
-      console.error("Admin extra marks upsert error:", error.message);
+      logEvent("error", "admin_extra_marks_upsert_failed", {
+        requestId,
+        route: "/api/admin/profiles/[profileId]/extra-marks/[type]",
+        error: error.message,
+      });
       return NextResponse.json({ error: "Failed to save extra marks" }, { status: 500 });
     }
 

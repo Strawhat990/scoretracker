@@ -17,7 +17,20 @@ const NO_STORE_HEADERS = {
   "Cache-Control": "private, no-store, no-cache, must-revalidate",
 };
 
-export async function GET() {
+export async function GET(req: Request) {
+  let ipHash = "unknown";
+  try {
+    ipHash = getClientIpHash(req);
+  } catch {
+    /* ignore missing secret in isolated unit tests */
+  }
+  const rl = checkMemoryRateLimit(`support_config:${ipHash}`, 120, 60);
+  if (!rl.allowed) {
+    return NextResponse.json(
+      { error: "Too many requests" },
+      { status: 429, headers: { "Retry-After": String(rl.retryAfterSeconds), ...NO_STORE_HEADERS } }
+    );
+  }
   const supportEnv = getSupportEnv();
   return NextResponse.json(
     {
@@ -139,7 +152,7 @@ export async function POST(req: Request) {
         const lines = [
           `Ticket ID: ${inserted.id}`,
           `Category: ${parsed.data.category}`,
-          `From: ${parsed.data.sender_name || "Anonymous"} <${parsed.data.sender_email}>`,
+          `User-Submitted Email (unverified): ${parsed.data.sender_name || "Anonymous"} <${parsed.data.sender_email}>`,
           `Reg No: ${parsed.data.reg_no || "N/A"}`,
           `Profile ID: ${auth?.profileId || "Unauthenticated"}`,
           "",

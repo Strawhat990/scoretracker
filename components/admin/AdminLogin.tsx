@@ -66,7 +66,7 @@ export default function AdminLogin({ configured = true }: AdminLoginProps) {
             role="status"
             className="mb-4 rounded-xl border border-amber-400/25 bg-amber-500/10 px-3.5 py-2.5 text-xs text-amber-200"
           >
-            Admin authentication is not configured on this server (`ADMIN_USERNAME`, `ADMIN_PASSWORD_HASH`, `SESSION_SIGNING_SECRET`).
+            Admin console authentication is unavailable on this deployment.
           </div>
         )}
         <form onSubmit={handleSubmit} className="space-y-4">

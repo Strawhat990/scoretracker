@@ -1,4 +1,5 @@
 import "server-only";
+import { logEvent } from "./logger";
 
 interface VercelRequestContext {
   waitUntil?: (promise: Promise<unknown>) => void;
@@ -22,7 +23,7 @@ export async function runAfterResponse(task: () => Promise<unknown>): Promise<vo
         Promise.resolve()
           .then(task)
           .catch((err) => {
-            console.error("Background task error:", err);
+            logEvent("error", "background_task_error", { err });
           })
       );
       return;

@@ -1,5 +1,7 @@
 import { NextResponse } from "next/server";
 import { attachSessionCookie, authenticateDevice } from "@/lib/server/auth";
+import { logSecurityEventBackground } from "@/lib/server/audit";
+import { getClientIpHash } from "@/lib/server/crypto";
 import { getRequestId, logEvent } from "@/lib/server/logger";
 import {
   ensureProfileSubjectsInitialized,
@@ -391,6 +393,20 @@ export async function PUT(req: Request) {
           }
         }
       }
+
+      let ipHash: string | null = null;
+      try {
+        ipHash = getClientIpHash(req);
+      } catch {
+        ipHash = null;
+      }
+      await logSecurityEventBackground({
+        eventType: "subjects_reset",
+        profileId: auth.profileId,
+        deviceId: auth.deviceId,
+        ipHash,
+        metadata: { action: bulk.action },
+      });
 
       return NextResponse.json(
         {

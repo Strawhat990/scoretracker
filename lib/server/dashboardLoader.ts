@@ -13,11 +13,12 @@ import {
 import { runAfterResponse } from "./background";
 import {
   getClientIpHash,
-  parseCookieHeader,
+  parseCookieValues,
   sha256Hex,
   timingSafeEqualHex,
-  verifySessionToken,
+  verifySessionTokenWithKeyStatus,
 } from "./crypto";
+import { logEvent } from "./logger";
 import {
   MARKS_SELECT_LEGACY,
   MARKS_SELECT_WITH_CUSTOM,
@@ -27,7 +28,7 @@ import {
   mapDefaultSubject,
   mapProfileSubjectRow,
 } from "./marksHelpers";
-import { checkMemoryRateLimit, isMemoryRateLimited } from "./rateLimit";
+import { checkMemoryRateLimit, checkRateLimit, isMemoryRateLimited } from "./rateLimit";
 import { getCachedSubjects } from "./subjectsCache";
 import { uuidSchema } from "./validation";
 
@@ -209,22 +210,23 @@ export async function authenticateAndLoadDashboard(
       loadError?: { subjErr?: string; marksErr?: string; profErr?: string; extraErr?: string };
     }
 > {
-  const cookieToken = parseCookieHeader(req.headers.get("cookie"), SESSION_COOKIE_NAME);
-  const cookiePayload = verifySessionToken(cookieToken);
+  const cookieTokens = Array.from(
+    new Set(parseCookieValues(req.headers.get("cookie"), SESSION_COOKIE_NAME))
+  ).slice(0, 3);
 
-  if (
-    cookiePayload &&
-    uuidSchema.safeParse(cookiePayload.deviceId).success &&
-    typeof supabase?.rpc === "function"
-  ) {
-    try {
-      const { data: rpcPayload, error: rpcErr } = await supabase.rpc("get_dashboard_payload", {
-        p_device_id: cookiePayload.deviceId,
-        p_touch_last_seen: true,
-      });
+  for (const cookieToken of cookieTokens) {
+    const tokenRes = verifySessionTokenWithKeyStatus(cookieToken);
+    const cookiePayload = tokenRes?.payload;
+    if (!cookiePayload || !uuidSchema.safeParse(cookiePayload.deviceId).success) continue;
 
-      if (!rpcErr) {
-        if (rpcPayload && typeof rpcPayload === "object" && "device" in rpcPayload) {
+    if (typeof supabase?.rpc === "function") {
+      try {
+        const { data: rpcPayload, error: rpcErr } = await supabase.rpc("get_dashboard_payload", {
+          p_device_id: cookiePayload.deviceId,
+          p_touch_last_seen: true,
+        });
+
+        if (!rpcErr && rpcPayload && typeof rpcPayload === "object" && "device" in rpcPayload) {
           const typed = rpcPayload as {
             device: DeviceAuthRecord;
             profile: {
@@ -240,8 +242,17 @@ export async function authenticateAndLoadDashboard(
             extraMarks?: unknown;
           };
 
+          if (typed.device?.revoked_at) {
+            logEvent("warn", "device_auth_rejected", {
+              reason: "revoked_cookie",
+              deviceId: cookiePayload.deviceId,
+            });
+            continue;
+          }
+
           const verified = verifyCookiePayloadAgainstDevice(cookiePayload, typed.device);
           if (verified) {
+            if (tokenRes?.rotated) verified.needsCookieRefresh = true;
             return {
               authenticated: true,
               auth: verified,
@@ -264,22 +275,10 @@ export async function authenticateAndLoadDashboard(
               },
             };
           }
-        } else if (rpcPayload === null) {
-          // Device missing or revoked in DB — check header fallback next
         }
-      } else if (!isMissingRelationError(rpcErr)) {
-        return {
-          authenticated: true,
-          auth: {
-            deviceId: cookiePayload.deviceId,
-            profileId: "",
-            via: "cookie",
-          },
-          loadError: { profErr: rpcErr.message },
-        };
+      } catch {
+        /* fall back cleanly to authenticateDevice */
       }
-    } catch {
-      /* fall back cleanly to authenticateDevice */
     }
   }
 
@@ -294,8 +293,10 @@ export async function authenticateAndLoadDashboard(
     typeof supabase?.rpc === "function"
   ) {
     let failKey = "header_auth_fail:unknown";
+    let ipHash = "unknown";
     try {
-      failKey = `header_auth_fail:${getClientIpHash(req)}`;
+      ipHash = getClientIpHash(req);
+      failKey = `header_auth_fail:${ipHash}`;
     } catch {
       /* ignore missing secret in isolated unit tests */
     }
@@ -355,7 +356,18 @@ export async function authenticateAndLoadDashboard(
               },
             };
           }
+          logEvent("warn", "device_auth_rejected", {
+            reason: typed.device?.revoked_at ? "revoked_header" : "invalid_header_secret",
+            ipTag: ipHash === "unknown" ? "unknown" : ipHash.slice(0, 12),
+          });
           checkMemoryRateLimit(failKey, 30, 900);
+          const dbRl = await checkRateLimit(failKey, 30, 900, true);
+          if (!dbRl.allowed) {
+            for (let i = 0; i < 30; i++) {
+              if (isMemoryRateLimited(failKey, 30)) break;
+              checkMemoryRateLimit(failKey, 30, 900);
+            }
+          }
           return { authenticated: false };
         }
       } catch {

@@ -35,6 +35,9 @@ export const DASHBOARD_CACHE_KEY = "mba-tracker:dashboard-cache";
 export const PROFILE_DRAFT_KEY = "mba-tracker:profile-draft";
 export const PROFILE_PROMPT_DISMISSED_KEY = "mba-tracker:profile-prompt-dismissed";
 export const OPEN_SUBJECTS_KEY = "mba-tracker:open-subjects";
+export const TRIMESTER_STORAGE_KEY = "mba-tracker:trimester";
+export const SOUND_ENABLED_STORAGE_KEY = "mba-tracker:sound-enabled";
+export const PENDING_SESSION_RESET_KEY = "mba-tracker:pending-session-reset";
 
 export interface CachedDashboardSnapshot {
   data: DashboardResponse;
@@ -54,6 +57,21 @@ export function clearProfileCaches(): void {
   localStorage.removeItem(OPEN_SUBJECTS_KEY);
 }
 
+export function clearRevokedDeviceSession(err: unknown): boolean {
+  if (
+    err instanceof ApiError &&
+    err.status === 403 &&
+    err.message.toLowerCase().includes("revoked")
+  ) {
+    clearProfileCaches();
+    if (typeof window !== "undefined") {
+      localStorage.removeItem(DEVICE_SECRET_KEY);
+    }
+    return true;
+  }
+  return false;
+}
+
 export function clearLocalSession(): void {
   if (typeof window === "undefined") return;
   localStorage.removeItem(DEVICE_ID_KEY);
@@ -62,6 +80,13 @@ export function clearLocalSession(): void {
   localStorage.removeItem(RECOVERY_DONE_KEY);
   localStorage.removeItem(PIN_NUDGE_DISMISSED_KEY);
   localStorage.removeItem(PROFILE_PROMPT_DISMISSED_KEY);
+  localStorage.removeItem(TRIMESTER_STORAGE_KEY);
+  localStorage.removeItem(SOUND_ENABLED_STORAGE_KEY);
+  try {
+    sessionStorage.removeItem("mba-tracker:chunk-reload-attempted");
+  } catch {
+    /* ignore sessionStorage access errors */
+  }
   clearPendingDrafts();
   clearProfileCaches();
 }
@@ -71,12 +96,27 @@ export function clearLocalSession(): void {
  */
 export async function resetBrowserSession(): Promise<void> {
   if (typeof window === "undefined") return;
+  let serverResetOk = false;
   try {
-    await apiFetch("/api/session/reset", { method: "POST" }, 4000);
+    const res = await apiFetch(
+      "/api/session/reset",
+      { method: "POST", body: "{}" },
+      4000
+    );
+    serverResetOk = res.ok;
   } catch {
-    /* still clear local storage if offline */
+    serverResetOk = false;
   }
   clearLocalSession();
+  try {
+    if (serverResetOk) {
+      localStorage.removeItem(PENDING_SESSION_RESET_KEY);
+    } else {
+      localStorage.setItem(PENDING_SESSION_RESET_KEY, "1");
+    }
+  } catch {
+    /* ignore storage quota errors */
+  }
 }
 
 export function readDashboardCache(): CachedDashboardSnapshot | null {
@@ -256,7 +296,7 @@ export function formatUserError(err: unknown, fallback = "Something went wrong. 
     }
     return "No internet connection. Check your network and try again.";
   }
-  if (err instanceof Error && err.message) {
+  if (process.env.NODE_ENV !== "production" && err instanceof Error && err.message) {
     return err.message;
   }
   return fallback;
@@ -397,6 +437,21 @@ export async function ensureSession(options?: {
 
   const includeDashboard = Boolean(options?.includeDashboard);
   sessionInitPromise = (async () => {
+    try {
+      if (localStorage.getItem(PENDING_SESSION_RESET_KEY) === "1") {
+        const resetRes = await apiFetch(
+          "/api/session/reset",
+          { method: "POST", body: "{}" },
+          4000
+        );
+        if (resetRes.ok) {
+          localStorage.removeItem(PENDING_SESSION_RESET_KEY);
+        }
+      }
+    } catch {
+      /* continue with init; existing unlinked keys already cleared */
+    }
+
     const prevProfileId = localStorage.getItem(PROFILE_ID_KEY);
     const legacyDeviceId = localStorage.getItem(DEVICE_ID_KEY) ?? undefined;
     const initialSecret = localStorage.getItem(DEVICE_SECRET_KEY) ?? undefined;
@@ -565,6 +620,7 @@ export async function redeemSyncCode(code: string): Promise<string> {
   if (!res.ok || !data?.profileId) {
     throw new ApiError(res.status, data?.error ?? "Invalid or expired code");
   }
+  localStorage.removeItem(PENDING_SESSION_RESET_KEY);
   clearPendingDrafts();
   clearProfileCaches();
   if (data.deviceId) localStorage.setItem(DEVICE_ID_KEY, data.deviceId);
@@ -596,6 +652,7 @@ export async function recoverAccount(
     deviceSecret?: string;
     profileName?: string | null;
   }>("/api/recover", "Recovery failed", payload);
+  localStorage.removeItem(PENDING_SESSION_RESET_KEY);
   clearPendingDrafts();
   clearProfileCaches();
   if (data.deviceId) localStorage.setItem(DEVICE_ID_KEY, data.deviceId);

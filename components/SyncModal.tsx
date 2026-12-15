@@ -351,6 +351,11 @@ export default function SyncModal({
                       Clipboard blocked — select and copy the key manually.
                     </p>
                   )}
+                  {keyStatus === "copied" && (
+                    <p className="mt-1.5 text-[10px] text-white/55">
+                      Clear clipboard history afterward if using a shared computer.
+                    </p>
+                  )}
                 </div>
               )}
               {keyStatus === "error" && <p className="mt-2 text-xs text-rose-400">{keyError}</p>}

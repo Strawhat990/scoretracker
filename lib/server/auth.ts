@@ -2,12 +2,13 @@ import "server-only";
 import { NextResponse } from "next/server";
 import {
   getClientIpHash,
-  parseCookieHeader,
+  parseCookieValues,
   sha256Hex,
   signSessionToken,
   timingSafeEqualHex,
-  verifySessionToken,
+  verifySessionTokenWithKeyStatus,
 } from "./crypto";
+import { logEvent } from "./logger";
 import {
   checkMemoryRateLimit,
   checkRateLimit,
@@ -107,10 +108,15 @@ export function verifyCookiePayloadAgainstDevice(
 export async function authenticateDevice(req: Request): Promise<AuthenticatedDevice | null> {
   const supabase = getSupabaseAdmin();
 
-  const cookieToken = parseCookieHeader(req.headers.get("cookie"), SESSION_COOKIE_NAME);
-  const cookiePayload = verifySessionToken(cookieToken);
+  const cookieTokens = Array.from(
+    new Set(parseCookieValues(req.headers.get("cookie"), SESSION_COOKIE_NAME))
+  ).slice(0, 3);
 
-  if (cookiePayload && uuidSchema.safeParse(cookiePayload.deviceId).success) {
+  for (const cookieToken of cookieTokens) {
+    const tokenRes = verifySessionTokenWithKeyStatus(cookieToken);
+    const cookiePayload = tokenRes?.payload;
+    if (!cookiePayload || !uuidSchema.safeParse(cookiePayload.deviceId).success) continue;
+
     const { data: device } = await supabase
       .from("devices")
       .select("device_id, profile_id, secret_hash, revoked_at, claimed_at, last_seen_at")
@@ -118,11 +124,21 @@ export async function authenticateDevice(req: Request): Promise<AuthenticatedDev
       .maybeSingle();
 
     if (device) {
+      if ((device as DeviceAuthRecord).revoked_at) {
+        logEvent("warn", "device_auth_rejected", {
+          reason: "revoked_cookie",
+          deviceId: cookiePayload.deviceId,
+        });
+        continue;
+      }
       const verified = verifyCookiePayloadAgainstDevice(
         cookiePayload,
         device as DeviceAuthRecord
       );
-      if (verified) return verified;
+      if (verified) {
+        if (tokenRes?.rotated) verified.needsCookieRefresh = true;
+        return verified;
+      }
     }
   }
 
@@ -137,8 +153,10 @@ export async function authenticateDevice(req: Request): Promise<AuthenticatedDev
     uuidSchema.safeParse(headerDeviceId).success
   ) {
     let failKey = "header_auth_fail:unknown";
+    let ipHash = "unknown";
     try {
-      failKey = `header_auth_fail:${getClientIpHash(req)}`;
+      ipHash = getClientIpHash(req);
+      failKey = `header_auth_fail:${ipHash}`;
     } catch {
       /* ignore missing secret in isolated unit tests */
     }
@@ -168,9 +186,14 @@ export async function authenticateDevice(req: Request): Promise<AuthenticatedDev
       };
     }
 
+    logEvent("warn", "device_auth_rejected", {
+      reason: device?.revoked_at ? "revoked_header" : "invalid_header_secret",
+      ipTag: ipHash === "unknown" ? "unknown" : ipHash.slice(0, 12),
+    });
+
     checkMemoryRateLimit(failKey, 30, 900);
     if (typeof supabase?.rpc === "function") {
-      const dbRl = await checkRateLimit(failKey, 30, 900, false);
+      const dbRl = await checkRateLimit(failKey, 30, 900, true);
       if (!dbRl.allowed) {
         for (let i = 0; i < 30; i++) {
           if (isMemoryRateLimited(failKey, 30)) break;

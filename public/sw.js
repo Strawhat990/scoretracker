@@ -1,4 +1,4 @@
-const CACHE_NAME = "mba-tracker-shell-v7";
+const CACHE_NAME = "mba-tracker-shell-v8";
 const SHELL_ROUTES = ["/", "/subjects", "/support", "/recover"];
 const MAX_STATIC_ASSETS = 120;
 
@@ -121,7 +121,12 @@ self.addEventListener("fetch", (event) => {
         try {
           const response = await fetch(request);
           const contentType = response.headers.get("content-type") || "";
-          if (response.ok && response.type === "basic" && contentType.includes("text/html")) {
+          if (
+            response.ok &&
+            response.type === "basic" &&
+            !url.search &&
+            contentType.includes("text/html")
+          ) {
             const copy = response.clone();
             event.waitUntil(
               cache

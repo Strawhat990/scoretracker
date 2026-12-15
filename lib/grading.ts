@@ -203,15 +203,24 @@ export function scaleEndSem(raw: number | null): number {
   return Math.max(0, Math.min(raw, MAX.end_sem_raw));
 }
 
+const UNSAFE_MARK_RECORD_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+
 function readRawFieldValue(marks: Partial<Marks>, key: string): number | null {
+  if (UNSAFE_MARK_RECORD_KEYS.has(key)) return null;
   if (LEGACY_MARK_KEYS.has(key) || (MCQ_FIELDS as readonly string[]).includes(key)) {
-    const legacyVal = (marks as Record<string, unknown>)[key];
+    const legacyVal = Object.prototype.hasOwnProperty.call(marks, key)
+      ? (marks as Record<string, unknown>)[key]
+      : undefined;
     if (typeof legacyVal === "number" && Number.isFinite(legacyVal)) {
       return legacyVal;
     }
     if (legacyVal === null) return null;
   }
-  const customVal = marks.custom_marks?.[key];
+  const customMap = marks.custom_marks;
+  const customVal =
+    customMap && Object.prototype.hasOwnProperty.call(customMap, key)
+      ? customMap[key]
+      : undefined;
   if (typeof customVal === "number" && Number.isFinite(customVal)) {
     return customVal;
   }

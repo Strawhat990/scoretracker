@@ -114,6 +114,8 @@ create table if not exists profile_subjects (
 
 create index if not exists profile_subjects_profile_trim_sort_idx
   on profile_subjects(profile_id, trimester, sort_order);
+create unique index if not exists profile_subjects_profile_code_lower_uidx
+  on profile_subjects(profile_id, lower(code));
 
 -- 6. MARKS
 create table if not exists marks (
@@ -237,3 +239,6 @@ revoke all on public.security_events from public, anon, authenticated;
 revoke all on public.rate_limits from public, anon, authenticated;
 revoke all on public.admin_revoked_tokens from public, anon, authenticated;
 revoke all on public.support_queries from public, anon, authenticated;
+
+grant all on all tables in schema public to service_role;
+grant all on all sequences in schema public to service_role;

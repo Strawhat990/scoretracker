@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { attachSessionCookie } from "@/lib/server/auth";
+import { getClientIpHash } from "@/lib/server/crypto";
 import { authenticateAndLoadDashboard } from "@/lib/server/dashboardLoader";
 import { getRequestId, logEvent } from "@/lib/server/logger";
 import { checkMemoryRateLimit } from "@/lib/server/rateLimit";
@@ -13,6 +14,20 @@ export async function GET(req: Request) {
   const startedAt = Date.now();
   const requestId = getRequestId(req);
   try {
+    let ipHash = "unknown";
+    try {
+      ipHash = getClientIpHash(req);
+    } catch {
+      /* ignore missing secret in isolated unit tests */
+    }
+    const ipBurstRl = checkMemoryRateLimit(`dashboard_ip:${ipHash}`, 240, 60);
+    if (!ipBurstRl.allowed) {
+      return NextResponse.json(
+        { error: "Too many refresh requests. Please pause briefly." },
+        { status: 429, headers: { "Retry-After": String(ipBurstRl.retryAfterSeconds) } }
+      );
+    }
+
     const supabase = getSupabaseAdmin();
     const result = await authenticateAndLoadDashboard(supabase, req);
 

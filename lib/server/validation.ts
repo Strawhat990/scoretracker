@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { LEGACY_MARK_KEYS, MAX, MCQ_FIELDS, getSubItemKeys } from "@/lib/grading";
 import { SubjectComponent } from "@/types";
-import { canonicalizeIdentifier, normalizeDisplayText, stripUnsafeUnicode } from "./normalize";
+import { canonicalizeIdentifier, normalizeDisplayText, stripUnsafeMultilineUnicode, stripUnsafeUnicode } from "./normalize";
 export { EXTRA_MAX, isExtraKey } from "@/lib/extraMarks";
 
 export const uuidSchema = z.string().uuid();
@@ -318,13 +318,13 @@ export const webVitalSchema = z
     name: z.enum(["LCP", "INP", "CLS", "FCP", "TTFB", "FID"]),
     value: z.number().finite().min(0).max(600_000),
     rating: z.enum(["good", "needs-improvement", "poor"]).optional(),
-    id: z.string().max(128).optional(),
+    id: z.string().regex(/^[A-Za-z0-9._:-]{1,128}$/).optional(),
     path: z
       .string()
       .max(128)
       .regex(/^\/[a-zA-Z0-9/_-]{0,120}$/)
       .optional(),
-    navigationType: z.string().max(40).optional(),
+    navigationType: z.string().regex(/^[a-z0-9_-]{1,40}$/i).optional(),
   })
   .strict();
 
@@ -394,7 +394,13 @@ export const subjectSubItemsSchema = z
           .max(32)
           .transform(canonicalizeIdentifier)
           .pipe(z.string().regex(SUB_KEY_PREFIX_RE))
-          .refine((k) => !RESERVED_MARK_META_KEYS.has(k), "Reserved key prefix"),
+          .refine(
+            (k) =>
+              !RESERVED_MARK_META_KEYS.has(k) &&
+              !RESERVED_PARENT_COMPONENT_KEYS.has(k) &&
+              !LEGACY_MARK_KEYS.has(k),
+            "Reserved key prefix"
+          ),
         z.literal(""),
         z.null(),
       ])
@@ -408,7 +414,10 @@ export const subjectSubItemsSchema = z
           .transform(canonicalizeIdentifier)
           .pipe(z.string().regex(COMPONENT_KEY_RE))
           .refine(
-            (k) => !RESERVED_MARK_META_KEYS.has(k) && !LEGACY_MARK_KEYS.has(k),
+            (k) =>
+              !RESERVED_MARK_META_KEYS.has(k) &&
+              !RESERVED_PARENT_COMPONENT_KEYS.has(k) &&
+              !LEGACY_MARK_KEYS.has(k),
             "Reserved sub-item key"
           )
       )
@@ -489,10 +498,16 @@ export const subjectSplitUpArraySchema = z
       if (!comp.subItems) return;
       const subKeys = getSubItemKeys(comp);
       for (const sk of subKeys) {
-        if (RESERVED_MARK_META_KEYS.has(sk) || seenKeys.has(sk) || seenSubKeys.has(sk)) {
+        if (
+          RESERVED_MARK_META_KEYS.has(sk) ||
+          RESERVED_PARENT_COMPONENT_KEYS.has(sk) ||
+          LEGACY_MARK_KEYS.has(sk) ||
+          seenKeys.has(sk) ||
+          seenSubKeys.has(sk)
+        ) {
           ctx.addIssue({
             code: z.ZodIssueCode.custom,
-            message: `Sub-item key "${sk}" collides with another field key`,
+            message: `Sub-item key "${sk}" collides with another or reserved field key`,
             path: [idx, "subItems"],
           });
           break;
@@ -658,7 +673,7 @@ const supportSubjectField = z
 const supportMessageField = z
   .string()
   .max(5500)
-  .transform((v) => stripUnsafeUnicode(v.normalize("NFC")).trim())
+  .transform((v) => stripUnsafeMultilineUnicode(v.normalize("NFC")).trim())
   .pipe(z.string().min(1, "Message is required").max(5000));
 
 export const supportQuerySchema = z
@@ -695,7 +710,7 @@ export const supportQuerySchema = z
 const adminSupportNotesField = z
   .string()
   .max(2200)
-  .transform((v) => stripUnsafeUnicode(v.normalize("NFC")).trim())
+  .transform((v) => stripUnsafeMultilineUnicode(v.normalize("NFC")).trim())
   .pipe(z.string().max(2000))
   .nullable()
   .optional();

@@ -43,7 +43,7 @@ export async function PUT(
       });
       return NextResponse.json({ error: "Forbidden origin" }, { status: 403 });
     }
-    if (!verifyJsonContentType(req)) {
+    if (!verifyJsonContentType(req, { allowEmptyBody: false })) {
       return NextResponse.json({ error: "Unsupported content type" }, { status: 415 });
     }
     const admin = await requireAdminAsync(req);
@@ -89,7 +89,11 @@ export async function PUT(
     ]);
 
     if (profErr || existingErr) {
-      console.error("Admin marks lookup error:", profErr?.message ?? existingErr?.message);
+      logEvent("error", "admin_marks_lookup_failed", {
+        requestId,
+        route: "/api/admin/profiles/[profileId]/marks/[subjectCode]",
+        error: profErr?.message ?? existingErr?.message,
+      });
       return NextResponse.json({ error: "Failed to verify profile or marks" }, { status: 500 });
     }
     if (!profile) {
@@ -146,7 +150,11 @@ export async function PUT(
     );
 
     if (upsertErr) {
-      console.error("Admin marks upsert error:", upsertErr.message);
+      logEvent("error", "admin_marks_upsert_failed", {
+        requestId,
+        route: "/api/admin/profiles/[profileId]/marks/[subjectCode]",
+        error: upsertErr.message,
+      });
       if (isMissingRelationError(upsertErr)) {
         return NextResponse.json(
           { error: "Database migration required for custom mark fields" },

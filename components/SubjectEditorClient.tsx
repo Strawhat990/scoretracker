@@ -10,6 +10,7 @@ import {
   DASHBOARD_CACHE_KEY,
   DEVICE_ID_KEY,
   PROFILE_ID_KEY,
+  clearRevokedDeviceSession,
   createSubject,
   deleteSubject,
   ensureSession,
@@ -937,6 +938,7 @@ export default function SubjectEditorClient({
       setIsOffline(false);
     } catch (err: unknown) {
       if (isAuthRejectionError(err)) {
+        clearRevokedDeviceSession(err);
         setHasSession(false);
         setAuthError(formatUserError(err, "Device session expired or revoked."));
       } else if (isNetworkError(err)) {

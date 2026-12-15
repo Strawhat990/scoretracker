@@ -29,8 +29,8 @@ jobs:
             exit 0
           fi
 
-          if [ -z "$BACKUP_PASSPHRASE" ]; then
-            echo "::error::BACKUP_PASSPHRASE secret is required; refusing to create an unencrypted backup."
+          if [ -z "$BACKUP_PASSPHRASE" ] || [ "${#BACKUP_PASSPHRASE}" -lt 24 ]; then
+            echo "::error::BACKUP_PASSPHRASE secret is required and must be at least 24 characters; refusing to create a weak or unencrypted backup."
             exit 1
           fi
 
@@ -90,17 +90,31 @@ jobs:
             -in "$ENC_TEMP" \
             -pass env:BACKUP_PASSPHRASE | pg_restore --list > /dev/null
 
-          # Compute detached HMAC-SHA256 tag for tamper detection before archive move
+          # Compute detached HKDF-SHA256 + HMAC-SHA256 tag for tamper detection before archive move
           HMAC_TEMP="${ENC_TEMP}.hmac"
           FINAL_HMAC="${FINAL_ENC}.hmac"
           node -e '
             const fs = require("fs");
             const crypto = require("crypto");
-            const hmac = crypto.createHmac("sha256", process.env.BACKUP_PASSPHRASE);
+            const salt = crypto.randomBytes(16);
+            const hmacKey = Buffer.from(
+              crypto.hkdfSync(
+                "sha256",
+                Buffer.from(process.env.BACKUP_PASSPHRASE, "utf8"),
+                salt,
+                Buffer.from("supabase-backup-hmac-v1", "utf8"),
+                32
+              )
+            );
+            const hmac = crypto.createHmac("sha256", hmacKey);
             const stream = fs.createReadStream(process.argv[1]);
             stream.on("data", (chunk) => hmac.update(chunk));
             stream.on("end", () => {
-              fs.writeFileSync(process.argv[2], hmac.digest("hex") + "  " + process.argv[3] + "\n", "utf8");
+              fs.writeFileSync(
+                process.argv[2],
+                hmac.digest("hex") + "  " + salt.toString("hex") + "  " + process.argv[3] + "\n",
+                "utf8"
+              );
             });
             stream.on("error", (err) => { console.error(err); process.exit(1); });
           ' "$ENC_TEMP" "$HMAC_TEMP" "$FINAL_ENC"
@@ -120,3 +134,26 @@ jobs:
             ${{ env.HMAC_FILE }}
           if-no-files-found: error
           retention-days: 30
+
+      - name: Prune expired operational logs and rate-limit buckets (90d retention)
+        if: steps.check.outputs.enabled == 'true'
+        env:
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+        run: |
+          set -euo pipefail
+          eval "$(node -e '
+            const u = new URL(process.env.SUPABASE_DB_URL);
+            const pass = decodeURIComponent(u.password || "");
+            if (pass) console.error("::add-mask::" + pass);
+            const q = (v) => "\x27" + String(v).replace(/\x27/g, "\x27\\\x27\x27") + "\x27";
+            console.log("export PGHOST=" + q(u.hostname));
+            console.log("export PGPORT=" + q(u.port || "5432"));
+            console.log("export PGUSER=" + q(decodeURIComponent(u.username || "postgres")));
+            console.log("export PGPASSWORD=" + q(pass));
+            console.log("export PGDATABASE=" + q(u.pathname.replace(/^\//, "") || "postgres"));
+            console.log("export PGSSLMODE=" + q(u.searchParams.get("sslmode") || "require"));
+          ')"
+          if ! psql --no-psqlrc -v ON_ERROR_STOP=1 -c "SELECT * FROM public.prune_operational_tables(90);"; then
+            echo "::warning::prune_operational_tables(90) failed or RPC not yet applied; skipping post-backup log retention prune."
+          fi
+          unset PGPASSWORD

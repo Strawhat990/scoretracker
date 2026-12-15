@@ -875,7 +875,7 @@ export async function allocateSyncCode(
             rpcMissing = true;
             break;
           }
-          console.error("Sync code RPC error:", error.message);
+          logEvent("error", "sync_code_rpc_error", { error: error.message });
           return { ok: false, error: "Failed to create sync code" };
         }
         if (Array.isArray(data) && data.length > 0 && "allocated" in data[0]) {
@@ -924,7 +924,7 @@ export async function allocateSyncCode(
       .maybeSingle();
 
     if (checkErr) {
-      console.error("Sync code collision check error:", checkErr.message);
+      logEvent("error", "sync_code_collision_check_error", { error: checkErr.message });
       return { ok: false, error: "Failed to create sync code" };
     }
     if (activeCollision) {
@@ -942,7 +942,7 @@ export async function allocateSyncCode(
       return { ok: true, code };
     }
     if (!error.message.toLowerCase().includes("duplicate")) {
-      console.error("Sync code insert error:", error.message);
+      logEvent("error", "sync_code_insert_error", { error: error.message });
       return { ok: false, error: "Failed to create sync code" };
     }
   }

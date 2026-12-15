@@ -12,14 +12,19 @@ const ALLOWED_REPORT_CT_RE =
 
 function sanitizeReportUri(raw: unknown): string | undefined {
   if (typeof raw !== "string" || !raw) return undefined;
-  const trimmed = raw.trim().slice(0, 300);
-  if (/^data:/i.test(trimmed)) return "data:[redacted]";
-  if (/^blob:/i.test(trimmed)) return "blob:[redacted]";
+  const cleaned = raw
+    .replace(/\x1b\[[0-9;?]*[ -/]*[@-~]/g, "")
+    .replace(/[\r\n\x00-\x1f\x7f-\x9f]/g, "")
+    .trim()
+    .slice(0, 300);
+  if (!cleaned) return undefined;
+  if (/^data:/i.test(cleaned)) return "data:[redacted]";
+  if (/^blob:/i.test(cleaned)) return "blob:[redacted]";
   try {
-    const parsed = new URL(trimmed);
+    const parsed = new URL(cleaned);
     return `${parsed.origin}${parsed.pathname}`;
   } catch {
-    return trimmed.split("?")[0]?.split("#")[0]?.slice(0, 200);
+    return cleaned.split("?")[0]?.split("#")[0]?.slice(0, 200) || undefined;
   }
 }
 

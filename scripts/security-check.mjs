@@ -74,6 +74,10 @@ async function main() {
     rootRes.headers.get("cross-origin-opener-policy") === "same-origin",
     "Expected Cross-Origin-Opener-Policy: same-origin on /"
   );
+  assert(
+    rootRes.headers.get("cross-origin-resource-policy") === "same-origin",
+    "Expected Cross-Origin-Resource-Policy: same-origin on /"
+  );
   assert(!rootRes.headers.get("x-powered-by"), "x-powered-by header must be disabled");
 
   // 1b. Sensitive routes must never be publicly cached or indexed
@@ -145,6 +149,38 @@ async function main() {
     body: JSON.stringify({}),
   });
   assert(csrfRes.status === 403, `Expected 403 on cross-origin POST, got ${csrfRes.status}`);
+
+  // 4b. Strict same-origin check rejects admin login without Origin/Referer/Sec-Fetch-Site (403)
+  const adminStrictRes = await fetch(`${baseUrl}/api/admin/login`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({ password: "not-used-must-fail-origin-first" }),
+  });
+  assert(
+    adminStrictRes.status === 403,
+    `Expected 403 on originless POST /api/admin/login, got ${adminStrictRes.status}`
+  );
+
+  // 4c. Session reset clears session cookies with empty JSON body + valid Origin
+  const resetRes = await fetch(`${baseUrl}/api/session/reset`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Origin: baseUrl,
+    },
+    body: "{}",
+  });
+  assert(resetRes.status === 200, `Expected 200 on POST /api/session/reset, got ${resetRes.status}`);
+  const resetSetCookies =
+    typeof resetRes.headers.getSetCookie === "function"
+      ? resetRes.headers.getSetCookie().join("; ")
+      : resetRes.headers.get("set-cookie") ?? "";
+  assert(
+    resetSetCookies.includes("Max-Age=0") || resetSetCookies.includes("1970"),
+    `Expected expired Set-Cookie on /api/session/reset, got "${resetSetCookies}"`
+  );
 
   // 5. Form-encoded CSRF attempt must be rejected (415 or 403)
   const formRes = await fetch(`${baseUrl}/api/recover`, {

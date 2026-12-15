@@ -6,7 +6,7 @@ import { getServerEnv } from "@/lib/server/env";
 import { getRequestId, logEvent } from "@/lib/server/logger";
 import { verifyJsonContentType, verifySameOrigin } from "@/lib/server/origin";
 import {
-  DUMMY_SCRYPT_HASH,
+  DUMMY_PEPPERED_PIN_SCRYPT_HASH,
   generateDeviceSecret,
   getClientIpHash,
   hashRecoveryPinPepperedAsync,
@@ -15,7 +15,6 @@ import {
   normalizeRecoveryKey,
   sha256Hex,
   verifyRecoveryPinAsync,
-  verifySecretScryptAsync,
 } from "@/lib/server/crypto";
 import { isMissingRelationError } from "@/lib/server/marksHelpers";
 import { canonicalFoldLower, escapeLikeExact } from "@/lib/server/normalize";
@@ -25,6 +24,9 @@ import { readJsonBody, recoverSchema } from "@/lib/server/validation";
 
 const MAX_CUMULATIVE_PIN_FAILURES = 25;
 const MAX_PIN_CANDIDATES_PER_REQUEST = 5;
+const NO_STORE_HEADERS = {
+  "Cache-Control": "private, no-store, no-cache, must-revalidate",
+};
 
 interface RecoveryCandidateRow {
   id: string;
@@ -109,7 +111,7 @@ export async function POST(req: Request) {
       logEvent("warn", "csrf_origin_rejected", { requestId, route: "/api/recover" });
       return NextResponse.json({ error: "Forbidden origin" }, { status: 403 });
     }
-    if (!verifyJsonContentType(req)) {
+    if (!verifyJsonContentType(req, { allowEmptyBody: false })) {
       return NextResponse.json({ error: "Unsupported content type" }, { status: 415 });
     }
     const ipHash = getClientIpHash(req);
@@ -258,7 +260,7 @@ export async function POST(req: Request) {
       const eligibleRows = exactRows.filter((row) => !isCandidatePinLocked(row));
 
       if (eligibleRows.length === 0) {
-        await verifySecretScryptAsync(parsed.data.pin, DUMMY_SCRYPT_HASH);
+        await verifyRecoveryPinAsync(parsed.data.pin, DUMMY_PEPPERED_PIN_SCRYPT_HASH);
         if (exactRows.length > 0) {
           await logSecurityEventBackground({
             eventType: "recovery_pin_budget_exhausted",
@@ -406,13 +408,16 @@ export async function POST(req: Request) {
       metadata: { mode: parsed.data.mode },
     });
 
-    const res = NextResponse.json({
-      ok: true,
-      deviceId: targetDeviceId,
-      profileId: matchedProfileId,
-      profileName: matchedProfileName,
-      deviceSecret: issuedSecret,
-    });
+    const res = NextResponse.json(
+      {
+        ok: true,
+        deviceId: targetDeviceId,
+        profileId: matchedProfileId,
+        profileName: matchedProfileName,
+        deviceSecret: issuedSecret,
+      },
+      { headers: NO_STORE_HEADERS }
+    );
     attachSessionCookie(res, targetDeviceId, secretHash);
     return res;
   } catch (err) {

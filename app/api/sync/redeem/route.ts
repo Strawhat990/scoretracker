@@ -19,7 +19,7 @@ export async function POST(req: Request) {
       logEvent("warn", "csrf_origin_rejected", { requestId, route: "/api/sync/redeem" });
       return NextResponse.json({ error: "Forbidden origin" }, { status: 403 });
     }
-    if (!verifyJsonContentType(req)) {
+    if (!verifyJsonContentType(req, { allowEmptyBody: false })) {
       return NextResponse.json({ error: "Unsupported content type" }, { status: 415 });
     }
     const auth = await authenticateDevice(req);
@@ -117,12 +117,15 @@ export async function POST(req: Request) {
             ipHash,
           });
 
-          const res = NextResponse.json({
-            ok: true,
-            deviceId: row.device_id,
-            profileId: row.profile_id,
-            deviceSecret: rotatedSecret,
-          });
+          const res = NextResponse.json(
+            {
+              ok: true,
+              deviceId: row.device_id,
+              profileId: row.profile_id,
+              deviceSecret: rotatedSecret,
+            },
+            { headers: { "Cache-Control": "private, no-store, no-cache, must-revalidate" } }
+          );
           attachSessionCookie(res, row.device_id, secretHash);
           return res;
         }
@@ -146,7 +149,11 @@ export async function POST(req: Request) {
       .maybeSingle();
 
     if (redeemErr) {
-      console.error("Sync redeem error:", redeemErr.message);
+      logEvent("error", "sync_redeem_query_failed", {
+        requestId,
+        route: "/api/sync/redeem",
+        error: redeemErr.message,
+      });
       return NextResponse.json({ error: "Sync failed" }, { status: 500 });
     }
 
@@ -193,7 +200,11 @@ export async function POST(req: Request) {
 
     if (updateErr || !updatedDeviceRow?.device_id) {
       if (updateErr) {
-        console.error("Device link error:", updateErr.message);
+        logEvent("error", "sync_device_link_failed", {
+          requestId,
+          route: "/api/sync/redeem",
+          error: updateErr.message,
+        });
       }
       const rb = await supabase
         .from("sync_codes")
@@ -216,12 +227,15 @@ export async function POST(req: Request) {
       ipHash,
     });
 
-    const res = NextResponse.json({
-      ok: true,
-      deviceId: auth.deviceId,
-      profileId: redeemed.profile_id,
-      deviceSecret: rotatedSecret,
-    });
+    const res = NextResponse.json(
+      {
+        ok: true,
+        deviceId: auth.deviceId,
+        profileId: redeemed.profile_id,
+        deviceSecret: rotatedSecret,
+      },
+      { headers: { "Cache-Control": "private, no-store, no-cache, must-revalidate" } }
+    );
     attachSessionCookie(res, auth.deviceId, secretHash);
     return res;
   } catch (err) {

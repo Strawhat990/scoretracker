@@ -105,8 +105,11 @@ function getEffectiveSplitUp(subject: Subject): SubjectComponent[] {
     : getDefaultSplitUp(subject.code);
 }
 
-function sanitizeCsvCell(raw: string): string {
-  const safe = /^[=+\-@\t\r]/.test(raw) ? `'${raw}` : raw;
+export function sanitizeCsvCell(raw: string): string {
+  const normalized = String(raw ?? "").replace(/[\r\n]+/g, " ");
+  const safe = /^[\s\u00A0\u200B-\u200D\uFEFF]*[=+\-@]|^[\t\r\n]/.test(normalized)
+    ? `'${normalized}`
+    : normalized;
   return `"${safe.replace(/"/g, '""')}"`;
 }
 
@@ -1069,14 +1072,18 @@ export default function AdminDashboard({ username }: AdminDashboardProps) {
       const prevItem = prevQueries.find((q) => q.id === updated.id);
       const nextQueries = prevQueries.map((q) => (q.id === updated.id ? updated : q));
       let nextOpenCount = prev.openSupportCount ?? 0;
-      let nextSupportStats = prev.supportStats ? { ...prev.supportStats } : undefined;
+      const nextSupportStats = prev.supportStats ? { ...prev.supportStats } : undefined;
       if (prevItem && prevItem.status !== updated.status) {
         if (prevItem.status !== "resolved" && updated.status === "resolved") {
           nextOpenCount = Math.max(0, nextOpenCount - 1);
         } else if (prevItem.status === "resolved" && updated.status !== "resolved") {
           nextOpenCount += 1;
         }
-        if (nextSupportStats) {
+        if (
+          nextSupportStats &&
+          (prevItem.status === "open" || prevItem.status === "in_progress" || prevItem.status === "resolved") &&
+          (updated.status === "open" || updated.status === "in_progress" || updated.status === "resolved")
+        ) {
           nextSupportStats[prevItem.status] = Math.max(0, nextSupportStats[prevItem.status] - 1);
           nextSupportStats[updated.status] += 1;
         }
@@ -1100,8 +1107,12 @@ export default function AdminDashboard({ username }: AdminDashboardProps) {
         removed && removed.status !== "resolved"
           ? Math.max(0, (prev.openSupportCount ?? 0) - 1)
           : (prev.openSupportCount ?? 0);
-      let nextSupportStats = prev.supportStats ? { ...prev.supportStats } : undefined;
-      if (removed && nextSupportStats) {
+      const nextSupportStats = prev.supportStats ? { ...prev.supportStats } : undefined;
+      if (
+        removed &&
+        nextSupportStats &&
+        (removed.status === "open" || removed.status === "in_progress" || removed.status === "resolved")
+      ) {
         nextSupportStats[removed.status] = Math.max(0, nextSupportStats[removed.status] - 1);
         nextSupportStats.total = Math.max(0, nextSupportStats.total - 1);
         nextSupportStats.truncated = nextSupportStats.total > nextQueries.length;
@@ -1159,7 +1170,7 @@ export default function AdminDashboard({ username }: AdminDashboardProps) {
     link.href = url;
     link.download = `scoretracker-trim${trimester}-${new Date().toISOString().slice(0, 10)}.csv`;
     link.click();
-    URL.revokeObjectURL(url);
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
 
   const selectedProfile: AdminProfile | null =

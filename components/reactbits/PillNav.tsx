@@ -226,6 +226,34 @@ const contrastInk = (color?: string): string | null => {
 
 const readVar = (element: Element, name: string) => parseFloat(getComputedStyle(element).getPropertyValue(name)) || 0;
 
+export function toSafeHref(raw?: string): string {
+  if (!raw || typeof raw !== 'string') return '#';
+  const trimmed = raw.trim();
+  if ((trimmed.startsWith('/') && !trimmed.startsWith('//')) || trimmed.startsWith('#')) {
+    return trimmed;
+  }
+  try {
+    const parsed = new URL(trimmed);
+    return parsed.protocol === 'http:' || parsed.protocol === 'https:' ? parsed.toString() : '#';
+  } catch {
+    return '#';
+  }
+}
+
+export function toSafeImgSrc(raw: string): string {
+  if (!raw || typeof raw !== 'string') return '';
+  const trimmed = raw.trim();
+  if (trimmed.startsWith('/') && !trimmed.startsWith('//')) {
+    return trimmed;
+  }
+  try {
+    const parsed = new URL(trimmed);
+    return parsed.protocol === 'http:' || parsed.protocol === 'https:' ? parsed.toString() : '';
+  } catch {
+    return '';
+  }
+}
+
 const PillNav = ({
   logo,
   logoAlt = 'Logo',
@@ -865,7 +893,7 @@ const PillNav = ({
       );
     }
     return (
-      <LinkComponent href={item.href} {...props}>
+      <LinkComponent href={toSafeHref(item.href)} {...props}>
         {children}
       </LinkComponent>
     );
@@ -893,9 +921,14 @@ const PillNav = ({
     >
       {logo && (
         <span ref={logoRef} className={[LOGO, joined ? '' : SURFACE].filter(Boolean).join(' ')}>
-          <LinkComponent href={logoHref} className={LOGO_LINK} aria-label={logoAlt} onPointerEnter={spin}>
+          <LinkComponent href={toSafeHref(logoHref)} className={LOGO_LINK} aria-label={logoAlt} onPointerEnter={spin}>
             <span ref={markRef} className={MARK}>
-              {typeof logo === 'string' ? <img src={logo} alt="" draggable={false} /> : logo}
+              {typeof logo === 'string'
+                ? (() => {
+                    const src = toSafeImgSrc(logo);
+                    return src ? <img src={src} alt="" draggable={false} /> : null;
+                  })()
+                : logo}
             </span>
           </LinkComponent>
           {!joined && <span className={RIM} />}

@@ -141,17 +141,23 @@ function SubjectCard({
 
     const patch: Partial<Marks> = {};
     const customPatch: Record<string, number | null> = {};
+    const safeKey = (k: string) =>
+      Boolean(k) && k !== "__proto__" && k !== "constructor" && k !== "prototype";
 
-    if (isLegacyMarkKey(subKey)) {
-      (patch as Record<string, number | null>)[subKey] = val;
-    } else {
-      customPatch[subKey] = val;
+    if (safeKey(subKey)) {
+      if (isLegacyMarkKey(subKey)) {
+        (patch as Record<string, number | null>)[subKey] = val;
+      } else {
+        customPatch[subKey] = val;
+      }
     }
 
-    if (isLegacyMarkKey(comp.key)) {
-      (patch as Record<string, number | null>)[comp.key] = rolledUpRaw;
-    } else {
-      customPatch[comp.key] = rolledUpRaw;
+    if (safeKey(comp.key)) {
+      if (isLegacyMarkKey(comp.key)) {
+        (patch as Record<string, number | null>)[comp.key] = rolledUpRaw;
+      } else {
+        customPatch[comp.key] = rolledUpRaw;
+      }
     }
 
     if (Object.keys(customPatch).length > 0) {

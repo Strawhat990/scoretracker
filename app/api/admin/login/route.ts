@@ -20,7 +20,7 @@ export async function POST(req: Request) {
       logEvent("warn", "csrf_origin_rejected", { requestId, route: "/api/admin/login" });
       return NextResponse.json({ error: "Forbidden origin" }, { status: 403 });
     }
-    if (!verifyJsonContentType(req)) {
+    if (!verifyJsonContentType(req, { allowEmptyBody: false })) {
       return NextResponse.json({ error: "Unsupported content type" }, { status: 415 });
     }
 
@@ -35,6 +35,13 @@ export async function POST(req: Request) {
     const ipHash = getClientIpHash(req);
     const memRl = checkMemoryRateLimit(`admin_login_mem:${ipHash}`, 15, 60);
     if (!memRl.allowed) {
+      logEvent("warn", "rate_limit_exceeded", {
+        requestId,
+        route: "/api/admin/login",
+        ipTag: ipHash.slice(0, 12),
+        layer: "memory",
+        retryAfter: memRl.retryAfterSeconds,
+      });
       return NextResponse.json(
         { error: "Too many login attempts. Please wait briefly." },
         {
@@ -72,10 +79,16 @@ export async function POST(req: Request) {
 
     if (!ipRl.allowed || !globalRl.allowed) {
       const retryAfter = Math.max(ipRl.retryAfterSeconds, globalRl.retryAfterSeconds);
+      await logSecurityEventBackground({
+        eventType: "admin_login_blocked",
+        ipHash,
+        metadata: { retryAfter },
+      });
       logEvent("warn", "rate_limit_exceeded", {
         requestId,
         route: "/api/admin/login",
         ipTag: ipHash.slice(0, 12),
+        layer: "db",
         retryAfter,
       });
       return NextResponse.json(

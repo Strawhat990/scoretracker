@@ -9,6 +9,9 @@ export const dynamic = "force-dynamic";
 export const fetchCache = "force-no-store";
 export const revalidate = 0;
 
+let cachedHealthyUntil = 0;
+let cachedHealthyLatencyMs = 0;
+
 export async function GET(req: Request) {
   const startedAt = Date.now();
   const requestId = getRequestId(req);
@@ -37,6 +40,24 @@ export async function GET(req: Request) {
 
   try {
     getServerEnv();
+    if (process.env.NODE_ENV !== "test" && Date.now() < cachedHealthyUntil) {
+      return NextResponse.json(
+        {
+          ok: true,
+          status: "healthy",
+          latencyMs: cachedHealthyLatencyMs,
+          ts: new Date().toISOString(),
+        },
+        {
+          status: 200,
+          headers: {
+            "Cache-Control": "private, no-store, no-cache, must-revalidate",
+            "x-request-id": requestId,
+          },
+        }
+      );
+    }
+
     const supabase = getSupabaseAdmin();
     const { error } = await supabase
       .from("subjects")
@@ -45,6 +66,7 @@ export async function GET(req: Request) {
 
     const latencyMs = Date.now() - startedAt;
     if (error) {
+      cachedHealthyUntil = 0;
       logEvent("error", "health_check_failed", {
         requestId,
         route: "/api/health",
@@ -63,6 +85,11 @@ export async function GET(req: Request) {
       );
     }
 
+    if (process.env.NODE_ENV !== "test") {
+      cachedHealthyUntil = Date.now() + 3000;
+      cachedHealthyLatencyMs = latencyMs;
+    }
+
     return NextResponse.json(
       {
         ok: true,
@@ -79,6 +106,7 @@ export async function GET(req: Request) {
       }
     );
   } catch (err) {
+    cachedHealthyUntil = 0;
     const latencyMs = Date.now() - startedAt;
     logEvent("error", "health_check_error", {
       requestId,

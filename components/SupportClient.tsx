@@ -26,7 +26,7 @@ const CATEGORY_ITEMS: RubberSegmentItem[] = [
   { value: "other", label: "Other" },
 ];
 
-const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+const EMAIL_RE = /^[^\s@]+@[^\s@.]+(?:\.[^\s@.]+)+$/;
 
 interface ElectronWindow extends Window {
   electronBridge?: {

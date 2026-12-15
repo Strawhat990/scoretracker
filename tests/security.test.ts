@@ -4941,3 +4941,489 @@ describe("wave 5/6 architecture, crypto & RPC regression invariants", () => {
     expect(rolledBackCodes).toHaveLength(1);
   });
 });
+
+describe("comprehensive security audit regressions", () => {
+  afterEach(() => {
+    vi.doUnmock("@/lib/server/rateLimit");
+    vi.doUnmock("@/lib/server/supabaseAdmin");
+    vi.doUnmock("next/headers");
+    vi.unstubAllEnvs();
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+    vi.resetModules();
+  });
+
+  it("scrubs secrets, DSNs, JWTs, ANSI sequences, and prototype keys in logger & audit", async () => {
+    const { sanitizeLogContext } = await import("@/lib/server/logger");
+    const dirty = JSON.parse(
+      '{"__proto__":{"polluted":true},"code":"23505","password":"p@ss","dsn":"postgresql://postgres:supersecret@db.host.internal:5432/postgres","auth":"Bearer tok_1234567890abcdef","jwt":"eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.signature123456","msg":"\\u001b[31malert\\u001b[0m\\u202ehi\\nline2","resend":"re_1234567890secret"}'
+    ) as Record<string, unknown>;
+
+    const cleaned = sanitizeLogContext(dirty);
+    expect(Object.prototype.hasOwnProperty.call(cleaned, "__proto__")).toBe(false);
+    expect(({} as Record<string, unknown>).polluted).toBeUndefined();
+    expect(cleaned.code).toBe("23505");
+    expect(cleaned.password).toBe("[REDACTED]");
+    expect(String(cleaned.dsn)).not.toContain("supersecret");
+    expect(String(cleaned.dsn)).toContain("postgres://[REDACTED]");
+    expect(String(cleaned.auth)).toBe("Bearer [REDACTED]");
+    expect(String(cleaned.jwt)).toBe("jwt.[REDACTED]");
+    expect(String(cleaned.resend)).toBe("re_[REDACTED]");
+    expect(String(cleaned.msg)).not.toContain("\u001b");
+    expect(String(cleaned.msg)).not.toContain("\u202e");
+    expect(String(cleaned.msg)).not.toContain("\n");
+
+    const insertedRows: Array<Record<string, unknown>> = [];
+    vi.resetModules();
+    vi.doMock("@/lib/server/supabaseAdmin", () => ({
+      getSupabaseAdmin: () => ({
+        from: () => ({
+          insert: async (row: Record<string, unknown>) => {
+            insertedRows.push(row);
+            return { error: null };
+          },
+        }),
+      }),
+    }));
+
+    const { logSecurityEvent } = await import("@/lib/server/audit");
+    await logSecurityEvent({
+      eventType: "x".repeat(80),
+      metadata: {
+        token: "secret-tok",
+        detail: "Bearer abcdef1234567890",
+      },
+    });
+    const wideMetadata: Record<string, unknown> = {};
+    for (let i = 0; i < 12; i += 1) {
+      wideMetadata[`field_${i}`] = "a".repeat(450);
+    }
+    await logSecurityEvent({
+      eventType: "oversized_event",
+      metadata: wideMetadata,
+    });
+
+    expect(insertedRows).toHaveLength(2);
+    expect(String(insertedRows[0].event_type)).toHaveLength(64);
+    expect(insertedRows[0].metadata).toEqual({
+      token: "[REDACTED]",
+      detail: "Bearer [REDACTED]",
+    });
+    expect((insertedRows[1].metadata as Record<string, unknown>).truncated).toBe(true);
+  });
+
+  it("supports zero-downtime SESSION_SIGNING_SECRET_PREVIOUS rotation and high-cost dummy PIN timing", async () => {
+    const oldSecret = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    const newSecret = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+
+    vi.stubEnv("NEXT_PUBLIC_SUPABASE_URL", "https://example.supabase.co");
+    vi.stubEnv("SUPABASE_SERVICE_ROLE_KEY", "service-role-test-key-0123456789abcdef");
+    vi.stubEnv("SESSION_SIGNING_SECRET", newSecret);
+    vi.stubEnv("SESSION_SIGNING_SECRET_PREVIOUS", oldSecret);
+    vi.stubEnv("ADMIN_USERNAME", "rootadmin");
+    vi.stubEnv("ADMIN_PASSWORD_HASH", "scrypt:16384$8$1:00:00");
+    vi.resetModules();
+
+    const {
+      DUMMY_PEPPERED_PIN_SCRYPT_HASH,
+      signSessionToken,
+      verifyRecoveryPinAsync,
+      verifySessionTokenWithKeyStatus,
+    } = await import("@/lib/server/crypto");
+    const { getAdminEnv } = await import("@/lib/server/env");
+
+    expect(DUMMY_PEPPERED_PIN_SCRYPT_HASH.startsWith("scryptp:16384$8$1:")).toBe(true);
+    expect(await verifyRecoveryPinAsync("1234", DUMMY_PEPPERED_PIN_SCRYPT_HASH)).toBe(false);
+
+    const deviceId = "550e8400-e29b-41d4-a716-446655440000";
+    const oldToken = signSessionToken(deviceId, oldSecret);
+    const currentToken = signSessionToken(deviceId, newSecret);
+    const unknownToken = signSessionToken(deviceId, "cccccccccccccccccccccccccccccccccccccccccccc");
+
+    const fromOld = verifySessionTokenWithKeyStatus(oldToken);
+    expect(fromOld?.payload?.deviceId).toBe(deviceId);
+    expect(fromOld?.rotated).toBe(true);
+
+    const fromCurrent = verifySessionTokenWithKeyStatus(currentToken);
+    expect(fromCurrent?.payload?.deviceId).toBe(deviceId);
+    expect(fromCurrent?.rotated).toBe(false);
+
+    const fromUnknown = verifySessionTokenWithKeyStatus(unknownToken);
+    expect(fromUnknown).toBeNull();
+
+    const adminEnv = getAdminEnv();
+    expect(adminEnv?.previousSessionSecrets).toEqual([oldSecret]);
+  });
+
+  it("binds admin session tokens to TOTP state and blocks in-memory revoked tokens on SSR", async () => {
+    const adminSecret = "dddddddddddddddddddddddddddddddddddddddddddd";
+    const cookieJar = new Map<string, string>();
+
+    vi.stubEnv("ADMIN_USERNAME", "secadmin");
+    vi.stubEnv("ADMIN_PASSWORD_HASH", "scrypt:16384$8$1:11:22");
+    vi.stubEnv("SESSION_SIGNING_SECRET", adminSecret);
+    vi.stubEnv("ADMIN_TOTP_SECRET", "JBSWY3DPEHPK3PXP");
+    vi.resetModules();
+
+    vi.doMock("next/headers", () => ({
+      cookies: async () => ({
+        get: (name: string) =>
+          cookieJar.has(name) ? { name, value: cookieJar.get(name)! } : undefined,
+        getAll: () =>
+          Array.from(cookieJar.entries()).map(([name, value]) => ({ name, value })),
+      }),
+    }));
+    vi.doMock("@/lib/server/supabaseAdmin", () => ({
+      getSupabaseAdmin: () => ({
+        from: () => ({
+          upsert: async () => ({ error: new Error("db unreachable") }),
+          select: () => ({
+            eq: () => ({
+              maybeSingle: async () => ({ data: null, error: new Error("db unreachable") }),
+            }),
+          }),
+        }),
+      }),
+    }));
+
+    const adminAuth = await import("@/lib/server/adminAuth");
+    const envWithTotp = {
+      adminUsername: "secadmin",
+      adminPasswordHash: "scrypt:16384$8$1:11:22",
+      sessionSecret: adminSecret,
+      adminTotpSecret: "JBSWY3DPEHPK3PXP",
+    };
+    const envWithRotatedTotp = {
+      ...envWithTotp,
+      adminTotpSecret: "MFRGGZDFMZTWQ2LK",
+    };
+
+    const token = adminAuth.signAdminSessionToken("secadmin", envWithTotp);
+    const verified = adminAuth.verifyAdminSessionToken(token, envWithTotp);
+    expect(verified).not.toBeNull();
+    expect(verified?.mfa).toBe(true);
+    // Rotating TOTP secret invalidates prior admin tokens immediately
+    expect(adminAuth.verifyAdminSessionToken(token, envWithRotatedTotp)).toBeNull();
+
+    // Even when DB is down during logout/revocation, SSR session check obeys revokedJtiMemory
+    cookieJar.set(adminAuth.ADMIN_SESSION_COOKIE_NAME, token);
+    expect(await adminAuth.getAdminSessionFromCookiesAsync()).not.toBeNull();
+    if (verified?.jti) {
+      await adminAuth.revokeAdminToken(verified.jti, verified.exp);
+    }
+    expect(await adminAuth.getAdminSessionFromCookiesAsync()).toBeNull();
+  });
+
+  it("awaits backward-drift TOTP replay burn before returning", async () => {
+    vi.resetModules();
+    const burnedKeys = new Set<string>();
+    vi.doMock("@/lib/server/supabaseAdmin", () => ({
+      getSupabaseAdmin: () => ({
+        rpc: vi.fn(async (_fnName: string, params: { p_key?: string }) => {
+          await new Promise((r) => setTimeout(r, 5));
+          const k = String(params?.p_key ?? "");
+          if (burnedKeys.has(k)) {
+            return {
+              data: [{ allowed: false, remaining: 0, retry_after_seconds: 60 }],
+              error: null,
+            };
+          }
+          burnedKeys.add(k);
+          return {
+            data: [{ allowed: true, remaining: 0, retry_after_seconds: 0 }],
+            error: null,
+          };
+        }),
+      }),
+    }));
+
+    const { clearTotpReplayCache, generateTotpCode, verifyTotpCodeAsync } = await import(
+      "@/lib/server/totp"
+    );
+    clearTotpReplayCache();
+
+    const secret = "JBSWY3DPEHPK3PXP";
+    const nowMs = 1_760_000_000_000;
+    const prevStepCode = generateTotpCode(secret, nowMs - 30_000);
+    const currentStepCode = generateTotpCode(secret, nowMs);
+    expect(prevStepCode).toBeTruthy();
+    expect(currentStepCode).toBeTruthy();
+
+    // Verify current step: awaits burning current step AND backward drift step - 1
+    expect(
+      await verifyTotpCodeAsync(secret, currentStepCode!, { nowMs, windowSteps: 1 })
+    ).toBe(true);
+    // Replaying exact step or backward-drift step is rejected immediately after resolution
+    expect(
+      await verifyTotpCodeAsync(secret, currentStepCode!, { nowMs, windowSteps: 1 })
+    ).toBe(false);
+    expect(
+      await verifyTotpCodeAsync(secret, prevStepCode!, { nowMs, windowSteps: 1 })
+    ).toBe(false);
+  });
+
+  it("fails closed on dashboardLoader RPC error and enforces DB rate limit on invalid header probes", async () => {
+    vi.stubEnv("NEXT_PUBLIC_SUPABASE_URL", "https://example.supabase.co");
+    vi.stubEnv("SUPABASE_SERVICE_ROLE_KEY", "service-role-test-key-0123456789abcdef");
+    vi.stubEnv("SESSION_SIGNING_SECRET", TEST_SECRET);
+    vi.resetModules();
+
+    const rateLimitKeys: string[] = [];
+    vi.doMock("@/lib/server/rateLimit", () => ({
+      checkRateLimit: vi.fn(async (key: string) => {
+        rateLimitKeys.push(key);
+        return { allowed: true, remaining: 5, retryAfterSeconds: 0 };
+      }),
+      checkMemoryRateLimit: vi.fn(() => ({
+        allowed: true,
+        remaining: 5,
+        retryAfterSeconds: 0,
+      })),
+      isMemoryRateLimited: vi.fn(() => false),
+    }));
+
+    const mockSupabase = {
+      rpc: vi.fn(async () => ({
+        data: null,
+        error: { code: "XX000", message: "internal db error" },
+      })),
+      from: vi.fn(() => ({
+        select: () => ({
+          eq: () => ({
+            maybeSingle: async () => ({
+              data: null,
+              error: { code: "XX000", message: "db error" },
+            }),
+          }),
+        }),
+      })),
+    };
+    vi.doMock("@/lib/server/supabaseAdmin", () => ({
+      getSupabaseAdmin: () => mockSupabase,
+    }));
+
+    const { authenticateAndLoadDashboard } = await import("@/lib/server/dashboardLoader");
+    const req = new Request("https://scoretracker-lyart.vercel.app/api/dashboard", {
+      headers: {
+        "x-device-id": "550e8400-e29b-41d4-a716-446655440000",
+        "x-device-secret": "bad-secret-value-for-probe-test",
+        "x-forwarded-for": "203.0.113.77",
+      },
+    });
+
+    const result = await authenticateAndLoadDashboard(
+      mockSupabase as unknown as Parameters<typeof authenticateAndLoadDashboard>[0],
+      req
+    );
+    expect(result.authenticated).toBe(false);
+    expect(rateLimitKeys.some((k) => k.startsWith("header_auth_fail:"))).toBe(true);
+  });
+
+  it("rejects spoofed X-Forwarded-Host origins and respects ALLOWED_ORIGINS allowlist", async () => {
+    vi.stubEnv("NEXT_PUBLIC_SITE_URL", "https://scoretracker-lyart.vercel.app");
+    vi.stubEnv("ALLOWED_ORIGINS", "https://allowed.partner.edu");
+    vi.resetModules();
+
+    const { verifySameOrigin } = await import("@/lib/server/origin");
+
+    const spoofed = new Request("http://localhost:3000/api/marks/FIN101", {
+      method: "PUT",
+      headers: {
+        origin: "https://evil.attacker.com",
+        "x-forwarded-host": "evil.attacker.com",
+        "x-forwarded-proto": "https",
+      },
+    });
+    expect(verifySameOrigin(spoofed)).toBe(false);
+
+    const allowlisted = new Request("http://localhost:3000/api/marks/FIN101", {
+      method: "PUT",
+      headers: {
+        origin: "https://allowed.partner.edu",
+      },
+    });
+    expect(verifySameOrigin(allowlisted)).toBe(true);
+  });
+
+  it("preserves active limited buckets during memory rate-limit eviction under bucket flood", async () => {
+    const { checkMemoryRateLimit, clearMemoryRateLimits, isMemoryRateLimited } = await import(
+      "@/lib/server/rateLimit"
+    );
+    clearMemoryRateLimits();
+
+    expect(checkMemoryRateLimit("blocked-attacker", 2, 120).allowed).toBe(true);
+    expect(checkMemoryRateLimit("blocked-attacker", 2, 120).allowed).toBe(true);
+    expect(checkMemoryRateLimit("blocked-attacker", 2, 120).allowed).toBe(false);
+
+    for (let i = 0; i < 2100; i += 1) {
+      checkMemoryRateLimit(`benign-client-${i}`, 10, 120);
+    }
+
+    expect(isMemoryRateLimited("blocked-attacker", 2)).toBe(true);
+    expect(checkMemoryRateLimit("blocked-attacker", 2, 120).allowed).toBe(false);
+    clearMemoryRateLimits();
+  });
+
+  it("sanitizes CSV cells, PillNav URLs, prototype keys, analytics inputs, and prod errors", async () => {
+    const { sanitizeCsvCell } = await import("@/components/admin/AdminDashboard");
+    const { toSafeHref, toSafeImgSrc } = await import("@/components/reactbits/PillNav");
+    const { getSubjectColor } = await import("@/lib/subjectColors");
+    const { computeOverviewAnalytics, getTrimesterComponents } = await import("@/lib/analytics");
+
+    expect(sanitizeCsvCell("=SUM(1,2)")).toBe(`"'=SUM(1,2)"`);
+    expect(sanitizeCsvCell("  =CMD|'/C calc'!A0")).toBe(`"'  =CMD|'/C calc'!A0"`);
+    expect(sanitizeCsvCell("\u00A0@evil")).toBe(`"'\u00A0@evil"`);
+    expect(sanitizeCsvCell("\uFEFF+1")).toBe(`"'\uFEFF+1"`);
+    expect(sanitizeCsvCell("\tfoo")).toBe(`"'\tfoo"`);
+    expect(sanitizeCsvCell("line1\r\n=1+1")).toBe(`"line1 =1+1"`);
+
+    expect(toSafeHref("/subjects")).toBe("/subjects");
+    expect(toSafeHref("#overview")).toBe("#overview");
+    expect(toSafeHref("https://example.com/path")).toBe("https://example.com/path");
+    expect(toSafeHref("javascript:alert(1)")).toBe("#");
+    expect(toSafeHref("//evil.example.com/phish")).toBe("#");
+    expect(toSafeImgSrc("data:image/svg+xml,<svg/>")).toBe("");
+    expect(toSafeImgSrc("//evil.example.com/img.png")).toBe("");
+
+    expect(typeof getSubjectColor("constructor").accent).toBe("string");
+    expect(getSubjectColor("__proto__").accent).toBe(getSubjectColor("NONEXISTENT_CODE").accent);
+
+    const pollutedSubjects = [
+      JSON.parse(
+        '{"code":"__proto__","name":"Bad","shortName":"BAD","credits":3,"trimester":1,"has_mcq":false,"split_up":[{"key":"__proto__","label":"Bad","shortLabel":"BAD","weight":100,"inputMax":100,"color":"url(https://evil.test)","group":"cia"}]}'
+      ),
+      {
+        code: "FIN101",
+        name: "Finance",
+        shortName: "FIN",
+        credits: 3,
+        trimester: 1,
+        has_mcq: false,
+        split_up: [
+          {
+            key: "cia1",
+            label: "CIA 1",
+            shortLabel: "CIA1",
+            weight: 20,
+            inputMax: 20,
+            color: "javascript:alert(1)",
+            group: "cia",
+          },
+        ],
+      },
+    ];
+    const typedSubjects = pollutedSubjects as unknown as Parameters<typeof computeOverviewAnalytics>[0];
+    const comps = getTrimesterComponents(typedSubjects);
+    const analytics = computeOverviewAnalytics(typedSubjects, { FIN101: { cia1: 15 } });
+    expect(({} as Record<string, unknown>).FIN101).toBeUndefined();
+    expect(({} as Record<string, unknown>).Bad).toBeUndefined();
+    expect(analytics.overviewData.length).toBeGreaterThan(0);
+    expect(comps.find((c) => c.key === "cia1")?.color).toMatch(/^#[0-9a-fA-F]{3,8}$/);
+  });
+
+  it("masks raw error details in production and queues pending offline session resets", async () => {
+    const store = new Map<string, string>();
+    const fakeStorage = {
+      getItem: (k: string) => (store.has(k) ? store.get(k)! : null),
+      setItem: (k: string, v: string) => {
+        store.set(k, String(v));
+      },
+      removeItem: (k: string) => {
+        store.delete(k);
+      },
+      clear: () => {
+        store.clear();
+      },
+      key: (i: number) => Array.from(store.keys())[i] ?? null,
+      get length() {
+        return store.size;
+      },
+    };
+    vi.stubGlobal("localStorage", fakeStorage);
+    vi.stubGlobal("window", { localStorage: fakeStorage });
+    vi.stubEnv("NODE_ENV", "production");
+    vi.resetModules();
+
+    const deviceMod = await import("@/lib/device");
+    expect(deviceMod.formatUserError(new Error("postgresql://secret@db/prod leaked"))).toBe(
+      "Something went wrong. Try again."
+    );
+    expect(
+      deviceMod.formatUserError(new deviceMod.ApiError(401, "PIN mismatch"))
+    ).toBe("PIN mismatch");
+
+    store.set(deviceMod.TRIMESTER_STORAGE_KEY, "2");
+    store.set(deviceMod.SOUND_ENABLED_STORAGE_KEY, "false");
+    store.set(deviceMod.DEVICE_SECRET_KEY, "stale-secret");
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => {
+        throw new TypeError("Failed to fetch");
+      })
+    );
+    await deviceMod.resetBrowserSession();
+    expect(store.get(deviceMod.TRIMESTER_STORAGE_KEY)).toBeUndefined();
+    expect(store.get(deviceMod.SOUND_ENABLED_STORAGE_KEY)).toBeUndefined();
+    expect(store.get(deviceMod.DEVICE_SECRET_KEY)).toBeUndefined();
+    expect(store.get(deviceMod.PENDING_SESSION_RESET_KEY)).toBe("1");
+
+    const calls: Array<{ url: string; method?: string }> = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        calls.push({ url, method: init?.method });
+        if (url === "/api/session/reset") {
+          return new Response(JSON.stringify({ ok: true }), { status: 200 });
+        }
+        return new Response(
+          JSON.stringify({
+            deviceId: "550e8400-e29b-41d4-a716-446655440000",
+            profileId: "660e8400-e29b-41d4-a716-446655440000",
+            isNewDevice: true,
+          }),
+          { status: 200 }
+        );
+      })
+    );
+    await deviceMod.ensureSession();
+    expect(calls.map((c) => c.url)).toEqual(["/api/session/reset", "/api/session/init"]);
+    expect(store.get(deviceMod.PENDING_SESSION_RESET_KEY)).toBeUndefined();
+  });
+
+  it("enforces comprehensive SQL migration, Electron fuses/guards, and HKDF backup workflow checks", () => {
+    const migrationSql = fs.readFileSync(
+      path.join(process.cwd(), "supabase/migrations/20261219_comprehensive_security_hardening.sql"),
+      "utf8"
+    );
+    expect(migrationSql).toContain("hashtextextended(");
+    expect(migrationSql).toContain("profile_subjects_profile_code_lower_uidx");
+    expect(migrationSql).toContain("LEAST(");
+    expect(migrationSql).toContain("2000000000");
+
+    const afterPackSrc = fs.readFileSync(
+      path.join(process.cwd(), "electron/afterPack.cjs"),
+      "utf8"
+    );
+    expect(afterPackSrc).toContain("[FuseV1Options.GrantFileProtocolExtraPrivileges]: false");
+
+    const electronMainSrc = fs.readFileSync(
+      path.join(process.cwd(), "electron/main.ts"),
+      "utf8"
+    );
+    expect(electronMainSrc).toContain("setDevicePermissionHandler");
+    expect(electronMainSrc).toContain("web-contents-created");
+    expect(electronMainSrc).toContain("webviewTag: false");
+    expect(electronMainSrc).toContain("nodeIntegrationInWorker: false");
+    expect(electronMainSrc).toContain("confirmAndOpenExternalMailto");
+
+    const backupYml = fs.readFileSync(
+      path.join(process.cwd(), ".github/workflows/supabase-backup.yml"),
+      "utf8"
+    );
+    expect(backupYml).toContain("-lt 24");
+    expect(backupYml).toContain("hkdfSync");
+    expect(backupYml).toContain("prune_operational_tables(90)");
+  });
+});

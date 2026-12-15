@@ -21,7 +21,7 @@ export async function PATCH(
       logEvent("warn", "csrf_origin_rejected", { requestId, route: "/api/admin/devices/[deviceId]" });
       return NextResponse.json({ error: "Forbidden origin" }, { status: 403 });
     }
-    if (!verifyJsonContentType(req)) {
+    if (!verifyJsonContentType(req, { allowEmptyBody: false })) {
       return NextResponse.json({ error: "Unsupported content type" }, { status: 415 });
     }
     const admin = await requireAdminAsync(req);
@@ -60,7 +60,11 @@ export async function PATCH(
       .maybeSingle();
 
     if (lookupErr) {
-      console.error("Admin device lookup error:", lookupErr.message);
+      logEvent("error", "admin_device_lookup_failed", {
+        requestId,
+        route: "/api/admin/devices/[deviceId]",
+        error: lookupErr.message,
+      });
       return NextResponse.json({ error: "Failed to verify device" }, { status: 500 });
     }
     if (!existing) {
@@ -74,7 +78,11 @@ export async function PATCH(
       .eq("device_id", deviceId);
 
     if (updErr) {
-      console.error("Admin device update error:", updErr.message);
+      logEvent("error", "admin_device_update_failed", {
+        requestId,
+        route: "/api/admin/devices/[deviceId]",
+        error: updErr.message,
+      });
       return NextResponse.json({ error: "Failed to update device" }, { status: 500 });
     }
 

@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { authenticateDevice } from "@/lib/server/auth";
-import { logSecurityEvent } from "@/lib/server/audit";
+import { logSecurityEvent, logSecurityEventBackground } from "@/lib/server/audit";
 import { getClientIpHash, hashRecoveryPinPepperedAsync } from "@/lib/server/crypto";
 import { getRequestId, logEvent } from "@/lib/server/logger";
 import { verifyJsonContentType, verifySameOrigin } from "@/lib/server/origin";
@@ -16,7 +16,7 @@ export async function PATCH(req: Request) {
       logEvent("warn", "csrf_origin_rejected", { requestId, route: "/api/profile" });
       return NextResponse.json({ error: "Forbidden origin" }, { status: 403 });
     }
-    if (!verifyJsonContentType(req)) {
+    if (!verifyJsonContentType(req, { allowEmptyBody: false })) {
       return NextResponse.json({ error: "Unsupported content type" }, { status: 415 });
     }
     const auth = await authenticateDevice(req);
@@ -91,6 +91,17 @@ export async function PATCH(req: Request) {
         profileId: auth.profileId,
         deviceId: auth.deviceId,
         ipHash: getClientIpHash(req),
+      });
+    } else if (name !== undefined || reg_no !== undefined) {
+      await logSecurityEventBackground({
+        eventType: "profile_updated",
+        profileId: auth.profileId,
+        deviceId: auth.deviceId,
+        ipHash: getClientIpHash(req),
+        metadata: {
+          updatedName: name !== undefined,
+          updatedRegNo: reg_no !== undefined,
+        },
       });
     }
 

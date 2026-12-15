@@ -62,9 +62,6 @@ const SidebarOverallCard = memo(function SidebarOverallCard({
   );
 });
 
-const TRIMESTER_KEY = "mba-tracker:trimester";
-const STABLE_EMPTY_MARKS: Partial<Marks> = {};
-
 import {
   ApiError,
   DASHBOARD_CACHE_KEY,
@@ -77,10 +74,13 @@ import {
   PROFILE_DRAFT_KEY,
   PROFILE_ID_KEY,
   PROFILE_PROMPT_DISMISSED_KEY,
+  TRIMESTER_STORAGE_KEY,
+  clearRevokedDeviceSession,
   ensureSession,
   formatUserError,
   isAuthRejectionError,
   isNetworkError,
+  isSafeRecordKey,
   loadDashboard,
   readDashboardCache,
   reconcileDashboardData,
@@ -90,6 +90,9 @@ import {
   safeJsonParse,
   writeDashboardCache,
 } from "@/lib/device";
+
+const TRIMESTER_KEY = TRIMESTER_STORAGE_KEY;
+const STABLE_EMPTY_MARKS: Partial<Marks> = {};
 import {
   EMPTY_MARKS,
   Marks,
@@ -405,6 +408,7 @@ export default function DashboardClient({
               failedKeysRef.current[key] = "auth_error";
             }
           } else if (err.status === 403) {
+            clearRevokedDeviceSession(err);
             failedKeysRef.current[key] = "auth_error";
           } else if (err.status === 429) {
             failedKeysRef.current[key] = "error";
@@ -786,6 +790,7 @@ export default function DashboardClient({
       }
     } catch (err) {
       if (isAuthRejectionError(err)) {
+        clearRevokedDeviceSession(err);
         setIsOffline(false);
         setLoadError(formatUserError(err, "Device session expired or revoked."));
         setLoadErrorIsNetwork(false);
@@ -1007,6 +1012,7 @@ export default function DashboardClient({
 
   const handleBatchChange = useCallback(
     (subjectCode: string, patch: Partial<Marks>) => {
+      if (!isSafeRecordKey(subjectCode)) return;
       const effectiveProfileId =
         profileId ?? (typeof window !== "undefined" ? localStorage.getItem(PROFILE_ID_KEY) : null);
       if (!effectiveProfileId) {

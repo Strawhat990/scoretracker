@@ -3,6 +3,7 @@ import { requireAdminAsync } from "@/lib/server/adminAuth";
 import { logSecurityEventBackground } from "@/lib/server/audit";
 import { getClientIpHash, hashRecoveryPinPepperedAsync } from "@/lib/server/crypto";
 import { getRequestId, logEvent } from "@/lib/server/logger";
+import { isMissingRelationError } from "@/lib/server/marksHelpers";
 import { verifyJsonContentType, verifySameOriginStrict } from "@/lib/server/origin";
 import { saveProfileUpdate } from "@/lib/server/profileHelpers";
 import { checkMemoryRateLimit } from "@/lib/server/rateLimit";
@@ -22,10 +23,7 @@ export async function PATCH(
       logEvent("warn", "csrf_origin_rejected", { requestId, route: "/api/admin/profiles/[profileId]" });
       return NextResponse.json({ error: "Forbidden origin" }, { status: 403 });
     }
-    if (!verifyJsonContentType(req)) {
-      return NextResponse.json({ error: "Unsupported content type" }, { status: 415 });
-    }
-    if (!verifyJsonContentType(req)) {
+    if (!verifyJsonContentType(req, { allowEmptyBody: false })) {
       return NextResponse.json({ error: "Unsupported content type" }, { status: 415 });
     }
     const admin = await requireAdminAsync(req);
@@ -67,7 +65,11 @@ export async function PATCH(
       .maybeSingle();
 
     if (lookupErr) {
-      console.error("Admin profile lookup error:", lookupErr.message);
+      logEvent("error", "admin_profile_lookup_failed", {
+        requestId,
+        route: "/api/admin/profiles/[profileId]",
+        error: lookupErr.message,
+      });
       return NextResponse.json({ error: "Failed to verify profile" }, { status: 500 });
     }
     if (!existing) {
@@ -96,7 +98,11 @@ export async function PATCH(
       if (saved.status === 409 || saved.status === 404) {
         return NextResponse.json({ error: saved.error }, { status: saved.status });
       }
-      console.error("Admin profile update error:", saved.error);
+      logEvent("error", "admin_profile_update_failed", {
+        requestId,
+        route: "/api/admin/profiles/[profileId]",
+        error: saved.error,
+      });
       return NextResponse.json({ error: "Failed to update profile" }, { status: 500 });
     }
 
@@ -163,11 +169,41 @@ export async function DELETE(
       .maybeSingle();
 
     if (lookupErr) {
-      console.error("Admin delete lookup error:", lookupErr.message);
+      logEvent("error", "admin_profile_delete_lookup_failed", {
+        requestId,
+        route: "/api/admin/profiles/[profileId]",
+        error: lookupErr.message,
+      });
       return NextResponse.json({ error: "Failed to verify profile" }, { status: 500 });
     }
     if (!existing) {
       return NextResponse.json({ error: "Profile not found" }, { status: 404 });
+    }
+
+    const supportTable = supabase.from("support_queries") as unknown as {
+      update?: (patch: Record<string, unknown>) => {
+        eq: (col: string, val: string) => PromiseLike<{ error?: { code?: string; message: string } | null }>;
+      };
+    };
+    if (typeof supportTable?.update === "function") {
+      try {
+        const scrubRes = await supportTable
+          .update({
+            sender_name: null,
+            sender_email: "deleted@redacted.invalid",
+            reg_no: null,
+            device_id: null,
+          })
+          .eq("profile_id", profileId);
+        if (scrubRes?.error && !isMissingRelationError(scrubRes.error)) {
+          logEvent("warn", "admin_profile_delete_support_scrub_failed", {
+            requestId,
+            error: scrubRes.error.message,
+          });
+        }
+      } catch {
+        /* non-fatal for test stubs missing support_queries table */
+      }
     }
 
     const { error: delErr } = await supabase
@@ -176,7 +212,11 @@ export async function DELETE(
       .eq("id", profileId);
 
     if (delErr) {
-      console.error("Admin profile delete error:", delErr.message);
+      logEvent("error", "admin_profile_delete_failed", {
+        requestId,
+        route: "/api/admin/profiles/[profileId]",
+        error: delErr.message,
+      });
       return NextResponse.json({ error: "Failed to delete profile" }, { status: 500 });
     }
 

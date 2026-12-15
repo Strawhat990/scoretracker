@@ -6,7 +6,8 @@ import {
   MAX,
   scaleEndSem,
 } from "@/lib/grading";
-import { getSubjectColor } from "@/lib/subjectColors";
+import { isSafeRecordKey } from "@/lib/device";
+import { getSubjectColor, isValidHexColor } from "@/lib/subjectColors";
 
 export type CompKey = "cia1" | "cia2" | "class_participation" | "cia3" | "end_sem";
 
@@ -134,7 +135,7 @@ export function getTrimesterComponents(subjects: Subject[]): DynamicCompDef[] {
             label: comp.label,
             shortLabel: comp.shortLabel,
             max: comp.weight,
-            color: comp.color ?? fallbackColor,
+            color: comp.color && isValidHexColor(comp.color) ? comp.color.trim() : fallbackColor,
             group: comp.group,
           },
           weights: new Set([comp.weight]),
@@ -308,7 +309,10 @@ export function computeOverviewAnalytics(
   });
 
   const subjectGrades = subjects.map((s) => {
-    const m = marks[s.code] ?? {};
+    const m =
+      isSafeRecordKey(s.code) && Object.prototype.hasOwnProperty.call(marks, s.code)
+        ? marks[s.code] ?? {}
+        : {};
     const splitUp =
       Array.isArray(s.split_up) && s.split_up.length > 0 ? s.split_up : undefined;
     const grade = computeGrade(m, splitUp);
@@ -358,7 +362,9 @@ export function computeOverviewAnalytics(
       end: 0,
     };
     for (const sk of stackComponents) {
-      stackedRow[sk.key] = 0;
+      if (isSafeRecordKey(sk.key)) {
+        stackedRow[sk.key] = 0;
+      }
     }
     for (const comp of splitUp) {
       const scaled = getComponentScaledValue(m, comp) ?? 0;
@@ -368,7 +374,9 @@ export function computeOverviewAnalytics(
           : 0
         : Number(scaled.toFixed(2));
       const stackKey = stackKeyByCompKey.get(comp.key) ?? toStackKey(comp.key);
-      stackedRow[stackKey] = value;
+      if (isSafeRecordKey(stackKey)) {
+        stackedRow[stackKey] = value;
+      }
     }
     stackedData.push(stackedRow);
 
@@ -456,7 +464,10 @@ export function computeComponentAnalytics(
   let anyData = false;
 
   for (const s of subjects) {
-    const m = marks[s.code] ?? {};
+    const m =
+      isSafeRecordKey(s.code) && Object.prototype.hasOwnProperty.call(marks, s.code)
+        ? marks[s.code] ?? {}
+        : {};
     const splitUp = getEffectiveSplitUp(s);
     const compMap = new Map<string, SubjectComponent>();
     for (const comp of splitUp) {
@@ -491,7 +502,9 @@ export function computeComponentAnalytics(
       const subjectComp = compMap.get(c.key);
 
       if (!subjectComp) {
-        compValues[c.key] = null;
+        if (isSafeRecordKey(c.key)) {
+          compValues[c.key] = null;
+        }
         if (
           c.key === "cia1" ||
           c.key === "cia2" ||
@@ -507,10 +520,14 @@ export function computeComponentAnalytics(
       applicableCounts[i]++;
       distinctWeights[i].add(subjectComp.weight);
       subjectSelectedMax += subjectComp.weight;
-      compMaxes[c.key] = subjectComp.weight;
+      if (isSafeRecordKey(c.key)) {
+        compMaxes[c.key] = subjectComp.weight;
+      }
 
       const v = getComponentScaledValue(m, subjectComp);
-      compValues[c.key] = v;
+      if (isSafeRecordKey(c.key)) {
+        compValues[c.key] = v;
+      }
       if (
         c.key === "cia1" ||
         c.key === "cia2" ||

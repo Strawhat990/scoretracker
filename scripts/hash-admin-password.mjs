@@ -31,7 +31,7 @@ function readHidden(prompt) {
 async function main() {
   let password = "";
   if (process.stdin.isTTY) {
-    password = await readHidden("Enter new admin password (min 10 chars): ");
+    password = await readHidden("Enter new admin password (min 14 chars): ");
     const confirm = await readHidden("Confirm admin password: ");
     if (password !== confirm) {
       console.error("Passwords do not match.");
@@ -46,8 +46,8 @@ async function main() {
     });
   }
 
-  if (!password || password.length < 10) {
-    console.error("Password must be at least 10 characters.");
+  if (!password || password.length < 14) {
+    console.error("Password must be at least 14 characters.");
     process.exit(1);
   }
 

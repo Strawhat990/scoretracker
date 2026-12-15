@@ -73,5 +73,7 @@ export function getSubjectColor(code: string, customHex?: string | null): Subjec
     const derived = colorFromHex(customHex);
     if (derived) return derived;
   }
-  return SUBJECT_COLORS[code] ?? FALLBACK;
+  return Object.prototype.hasOwnProperty.call(SUBJECT_COLORS, code)
+    ? SUBJECT_COLORS[code]
+    : FALLBACK;
 }

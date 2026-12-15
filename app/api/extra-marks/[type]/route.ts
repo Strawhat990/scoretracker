@@ -17,7 +17,7 @@ export async function PUT(
       logEvent("warn", "csrf_origin_rejected", { requestId, route: "/api/extra-marks/[type]" });
       return NextResponse.json({ error: "Forbidden origin" }, { status: 403 });
     }
-    if (!verifyJsonContentType(req)) {
+    if (!verifyJsonContentType(req, { allowEmptyBody: false })) {
       return NextResponse.json({ error: "Unsupported content type" }, { status: 415 });
     }
     const auth = await authenticateDevice(req);

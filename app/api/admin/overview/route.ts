@@ -1,5 +1,7 @@
 import { NextResponse } from "next/server";
 import { requireAdminAsync } from "@/lib/server/adminAuth";
+import { logSecurityEventBackground } from "@/lib/server/audit";
+import { getClientIpHash } from "@/lib/server/crypto";
 import { getRequestId, logEvent } from "@/lib/server/logger";
 import {
   MARKS_SELECT_LEGACY,
@@ -25,7 +27,8 @@ async function fetchAllPaginated<T>(
   fetchPage: (
     from: number,
     to: number
-  ) => PromiseLike<{ data: T[] | null; error: { message: string; code?: string } | null }>
+  ) => PromiseLike<{ data: T[] | null; error: { message: string; code?: string } | null }>,
+  onTruncated?: () => void
 ): Promise<T[]> {
   const rows: T[] = [];
   for (let page = 0; page < 25; page++) {
@@ -38,31 +41,41 @@ async function fetchAllPaginated<T>(
     if (!data || data.length === 0) break;
     rows.push(...data);
     if (data.length < PAGE_SIZE) break;
+    if (page === 24 && data.length >= PAGE_SIZE) {
+      onTruncated?.();
+    }
   }
   return rows;
 }
 
-async function loadAllMarksSafe(supabase: ReturnType<typeof getSupabaseAdmin>) {
+async function loadAllMarksSafe(
+  supabase: ReturnType<typeof getSupabaseAdmin>,
+  onTruncated?: () => void
+) {
   try {
-    return await fetchAllPaginated<any>((from, to) =>
-      supabase
-        .from("marks")
-        .select(`profile_id, subject_code, ${MARKS_SELECT_WITH_CUSTOM}, updated_at`)
-        .order("profile_id")
-        .order("subject_code")
-        .range(from, to)
+    return await fetchAllPaginated<any>(
+      (from, to) =>
+        supabase
+          .from("marks")
+          .select(`profile_id, subject_code, ${MARKS_SELECT_WITH_CUSTOM}, updated_at`)
+          .order("profile_id")
+          .order("subject_code")
+          .range(from, to),
+      onTruncated
     );
   } catch (err) {
     if (!isMissingRelationError(err)) {
       throw err;
     }
-    return fetchAllPaginated<any>((from, to) =>
-      supabase
-        .from("marks")
-        .select(`profile_id, subject_code, ${MARKS_SELECT_LEGACY}, updated_at`)
-        .order("profile_id")
-        .order("subject_code")
-        .range(from, to)
+    return fetchAllPaginated<any>(
+      (from, to) =>
+        supabase
+          .from("marks")
+          .select(`profile_id, subject_code, ${MARKS_SELECT_LEGACY}, updated_at`)
+          .order("profile_id")
+          .order("subject_code")
+          .range(from, to),
+      onTruncated
     );
   }
 }
@@ -284,6 +297,10 @@ export async function GET(req: Request) {
   try {
     const admin = await requireAdminAsync(req);
     if (!admin) {
+      logEvent("warn", "admin_unauthorized_access", {
+        requestId,
+        route: "/api/admin/overview",
+      });
       return NextResponse.json(
         { error: "Unauthorized" },
         { status: 401, headers: { "Cache-Control": "no-store" } }
@@ -305,6 +322,7 @@ export async function GET(req: Request) {
     }
 
     const supabase = getSupabaseAdmin();
+    const truncatedCollections: string[] = [];
 
     const [
       { data: subjects, error: subjErr },
@@ -318,28 +336,34 @@ export async function GET(req: Request) {
       rpcStats,
     ] = await Promise.all([
       getCachedSubjects(),
-      fetchAllPaginated<any>((from, to) =>
-        supabase
-          .from("profiles")
-          .select("id, created_date, created_time, name, reg_no, recovery_pin_hash, recovery_key_hash, updated_at")
-          .order("updated_at", { ascending: false })
-          .range(from, to)
+      fetchAllPaginated<any>(
+        (from, to) =>
+          supabase
+            .from("profiles")
+            .select("id, created_date, created_time, name, reg_no, recovery_pin_hash, recovery_key_hash, updated_at")
+            .order("updated_at", { ascending: false })
+            .range(from, to),
+        () => truncatedCollections.push("profiles")
       ),
-      loadAllMarksSafe(supabase),
-      fetchAllPaginated<any>((from, to) =>
-        supabase
-          .from("extra_marks")
-          .select("profile_id, type, marks, updated_at")
-          .order("profile_id")
-          .order("type")
-          .range(from, to)
+      loadAllMarksSafe(supabase, () => truncatedCollections.push("marks")),
+      fetchAllPaginated<any>(
+        (from, to) =>
+          supabase
+            .from("extra_marks")
+            .select("profile_id, type, marks, updated_at")
+            .order("profile_id")
+            .order("type")
+            .range(from, to),
+        () => truncatedCollections.push("extra_marks")
       ),
-      fetchAllPaginated<any>((from, to) =>
-        supabase
-          .from("devices")
-          .select("device_id, profile_id, first_seen_at, last_seen_at, claimed_at, revoked_at, secret_hash")
-          .order("last_seen_at", { ascending: false })
-          .range(from, to)
+      fetchAllPaginated<any>(
+        (from, to) =>
+          supabase
+            .from("devices")
+            .select("device_id, profile_id, first_seen_at, last_seen_at, claimed_at, revoked_at, secret_hash")
+            .order("last_seen_at", { ascending: false })
+            .range(from, to),
+        () => truncatedCollections.push("devices")
       ),
       supabase
         .from("security_events")
@@ -421,6 +445,28 @@ export async function GET(req: Request) {
       securityEventsTotal = fallbackEventsTotal;
     }
 
+    logEvent("info", "admin_overview_viewed", {
+      requestId,
+      route: "/api/admin/overview",
+      username: admin.username,
+      profilesCount: sanitizedProfiles.length,
+      truncated: truncatedCollections.length > 0,
+      durationMs: Date.now() - startedAt,
+    });
+    if (checkMemoryRateLimit(`admin_overview_audit:${admin.username}`, 1, 900).allowed) {
+      let ipHash: string | null = null;
+      try {
+        ipHash = getClientIpHash(req);
+      } catch {
+        ipHash = null;
+      }
+      await logSecurityEventBackground({
+        eventType: "admin_overview_viewed",
+        ipHash,
+        metadata: { username: admin.username, profilesCount: sanitizedProfiles.length },
+      });
+    }
+
     return NextResponse.json(
       {
         admin: { username: admin.username, exp: admin.exp },
@@ -435,6 +481,8 @@ export async function GET(req: Request) {
         openSupportCount: supportOverview.openSupportCount,
         supportStats: supportOverview.supportStats,
         profileSubjects,
+        truncated: truncatedCollections.length > 0,
+        truncatedCollections,
       },
       {
         headers: {

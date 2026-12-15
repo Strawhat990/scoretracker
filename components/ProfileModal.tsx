@@ -7,6 +7,7 @@ import {
   ApiError,
   PROFILE_DRAFT_KEY,
   formatUserError,
+  safeJsonParse,
   updateProfileDetails,
 } from "@/lib/device";
 import { useUiSound } from "@/lib/sounds/useUiSound";
@@ -95,8 +96,8 @@ function readProfileDraft(): ProfileDraft | null {
   try {
     const raw = localStorage.getItem(PROFILE_DRAFT_KEY);
     if (!raw) return null;
-    const parsed = JSON.parse(raw) as ProfileDraft;
-    if (typeof parsed !== "object" || !parsed) return null;
+    const parsed = safeJsonParse<ProfileDraft>(raw);
+    if (typeof parsed !== "object" || !parsed || Array.isArray(parsed)) return null;
     return parsed;
   } catch {
     return null;

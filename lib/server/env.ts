@@ -2,6 +2,22 @@ import "server-only";
 import { canonicalizeIdentifier } from "./normalize";
 
 const BASE32_RE = /^[A-Z2-7]{16,}$/;
+const EMAIL_LIKE_RE = /[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+/;
+
+function parsePreviousSessionSecrets(activeSecret: string): string[] {
+  const raw = process.env.SESSION_SIGNING_SECRET_PREVIOUS?.trim();
+  if (!raw) return [];
+  const entries = raw
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
+  for (const entry of entries) {
+    if (entry.length < 32) {
+      throw new Error("SESSION_SIGNING_SECRET_PREVIOUS entries must be at least 32 characters");
+    }
+  }
+  return Array.from(new Set(entries)).filter((s) => s !== activeSecret);
+}
 
 export function getServerEnv() {
   const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
@@ -26,6 +42,7 @@ export function getServerEnv() {
     throw new Error("PIN_HASH_PEPPER must be at least 32 characters when configured");
   }
 
+  const previousSessionSecrets = parsePreviousSessionSecrets(sessionSecret);
   const recoveryKeyPepper = explicitRecoveryPepper || sessionSecret;
   const pinHashPepper = explicitPinPepper || recoveryKeyPepper;
   const legacyPinHashSecrets = Array.from(
@@ -41,6 +58,7 @@ export function getServerEnv() {
     supabaseUrl,
     serviceRoleKey,
     sessionSecret,
+    previousSessionSecrets,
     recoveryKeyPepper,
     legacyRecoveryKeySecret: explicitRecoveryPepper ? sessionSecret : null,
     pinHashPepper,
@@ -52,6 +70,7 @@ export interface AdminEnv {
   adminUsername: string;
   adminPasswordHash: string;
   sessionSecret: string;
+  previousSessionSecrets?: string[];
   adminTotpSecret?: string;
 }
 
@@ -73,6 +92,13 @@ export function getAdminEnv(): AdminEnv | null {
     return null;
   }
 
+  let previousSessionSecrets: string[] = [];
+  try {
+    previousSessionSecrets = parsePreviousSessionSecrets(sessionSecret);
+  } catch {
+    return null;
+  }
+
   if (adminTotpSecret) {
     const cleaned = adminTotpSecret.replace(/[\s-]+/g, "").replace(/=+$/, "").toUpperCase();
     if (!BASE32_RE.test(cleaned)) {
@@ -88,6 +114,7 @@ export function getAdminEnv(): AdminEnv | null {
     adminUsername,
     adminPasswordHash,
     sessionSecret,
+    previousSessionSecrets,
     adminTotpSecret,
   };
 }
@@ -101,16 +128,20 @@ export interface SupportEnv {
 
 export function getSupportEnv(): SupportEnv {
   const clean = (val: string | undefined): string | null => {
-    const trimmed = val?.trim();
+    const trimmed = val?.replace(/[\r\n\x00-\x1f\x7f]/g, "").trim();
     return trimmed ? trimmed : null;
+  };
+  const cleanEmailLike = (val: string | undefined): string | null => {
+    const c = clean(val);
+    return c && EMAIL_LIKE_RE.test(c) ? c : null;
   };
 
   return {
-    contactEmail: clean(
+    contactEmail: cleanEmailLike(
       process.env.SUPPORT_CONTACT_EMAIL ?? process.env.NEXT_PUBLIC_SUPPORT_EMAIL
     ),
     resendApiKey: clean(process.env.RESEND_API_KEY),
-    supportFromEmail: clean(process.env.SUPPORT_FROM_EMAIL),
-    supportToEmail: clean(process.env.SUPPORT_TO_EMAIL),
+    supportFromEmail: cleanEmailLike(process.env.SUPPORT_FROM_EMAIL),
+    supportToEmail: cleanEmailLike(process.env.SUPPORT_TO_EMAIL),
   };
 }

@@ -45,7 +45,10 @@ export async function POST(req: Request) {
       ipHash: getClientIpHash(req),
     });
 
-    return NextResponse.json({ code, expiresInSeconds: 600 });
+    return NextResponse.json(
+      { code, expiresInSeconds: 600 },
+      { headers: { "Cache-Control": "private, no-store, no-cache, must-revalidate" } }
+    );
   } catch (err) {
     logEvent("error", "sync_create_error", {
       requestId,

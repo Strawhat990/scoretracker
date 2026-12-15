@@ -19,7 +19,7 @@ import {
   getComponentScaledValue,
   getDefaultSplitUp,
 } from "@/lib/grading";
-import { getSubjectColor } from "@/lib/subjectColors";
+import { getSubjectColor, isValidHexColor } from "@/lib/subjectColors";
 import RubberSegment from "@/components/reactbits/RubberSegment";
 import { useUiSound } from "@/lib/sounds/useUiSound";
 
@@ -190,7 +190,7 @@ export default function AnalyticsModal({ subjects, marks, onClose }: AnalyticsMo
         scaled,
         weight: comp.weight,
         hasMark: raw != null,
-        color: comp.color ?? color.accent,
+        color: isValidHexColor(comp.color) ? comp.color! : color.accent,
       };
     });
 

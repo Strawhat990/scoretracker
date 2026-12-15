@@ -1,5 +1,6 @@
 import "server-only";
 import crypto from "crypto";
+import { logEvent } from "./logger";
 import { getSupabaseAdmin } from "./supabaseAdmin";
 
 const BASE32_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
@@ -23,8 +24,8 @@ function totpStepKey(secretId: string, step: number): string {
   return `admin_totp_step:${secretId}:${step}`;
 }
 
-function persistAcceptedTotpStep(secretId: string, step: number): void {
-  if (!isSupabaseConfigured()) return;
+async function persistAcceptedTotpStepAsync(secretId: string, step: number): Promise<void> {
+  if (step < 0 || !isSupabaseConfigured()) return;
   try {
     const supabase = getSupabaseAdmin();
     const table = supabase.from("rate_limits") as unknown as {
@@ -35,20 +36,22 @@ function persistAcceptedTotpStep(secretId: string, step: number): void {
     };
     if (typeof table?.upsert !== "function") return;
     const now = Date.now();
-    Promise.resolve(
-      table.upsert(
-        {
-          key: totpStepKey(secretId, step),
-          count: 1,
-          window_start: new Date(now).toISOString(),
-          expires_at: new Date(now + TOTP_REPLAY_TTL_SECONDS * 1000).toISOString(),
-        },
-        { onConflict: "key" }
-      )
-    ).catch(() => {});
+    await table.upsert(
+      {
+        key: totpStepKey(secretId, step),
+        count: 1,
+        window_start: new Date(now).toISOString(),
+        expires_at: new Date(now + TOTP_REPLAY_TTL_SECONDS * 1000).toISOString(),
+      },
+      { onConflict: "key" }
+    );
   } catch {
     /* non-fatal in unit tests or unconfigured environments */
   }
+}
+
+function persistAcceptedTotpStep(secretId: string, step: number): void {
+  void persistAcceptedTotpStepAsync(secretId, step);
 }
 
 export function encodeBase32(buf: Buffer): string {
@@ -206,21 +209,29 @@ export async function verifyTotpCodeAsync(
         });
         if (error || !Array.isArray(data) || data.length === 0) {
           if (process.env.NODE_ENV === "production") {
-            console.error("TOTP replay check RPC failed in production; failing closed:", error?.message);
+            logEvent("error", "totp_replay_check_failed_prod", {
+              failClosed: true,
+              error: error?.message ?? "empty",
+            });
             return false;
           }
         } else {
           const allowed = Boolean((data[0] as { allowed?: unknown })?.allowed);
           if (!allowed) return false;
         }
-        // Also burn backward drift step in DB so cross-lambda step-1 replay is rejected
-        persistAcceptedTotpStep(matched.secretId, matched.step - 1);
+        // Burn backward drift steps atomically before returning so cross-lambda step replay is rejected
+        const currentStep = Math.floor((options.nowMs ?? Date.now()) / 1000 / TOTP_STEP_SECONDS);
+        const burnPromises = [persistAcceptedTotpStepAsync(matched.secretId, matched.step - 1)];
+        if (matched.step > currentStep) {
+          burnPromises.push(persistAcceptedTotpStepAsync(matched.secretId, matched.step - 2));
+        }
+        await Promise.allSettled(burnPromises);
       } else if (process.env.NODE_ENV === "production") {
         return false;
       }
     } catch (err) {
       if (process.env.NODE_ENV === "production") {
-        console.error("TOTP replay check error in production; failing closed:", err);
+        logEvent("error", "totp_replay_check_error_prod", { failClosed: true, err });
         return false;
       }
       /* fall back to in-memory replay check when DB is unavailable in dev/test */

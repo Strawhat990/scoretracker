@@ -26,6 +26,10 @@ import { readJsonBody, sessionInitSchema } from "@/lib/server/validation";
 
 export const dynamic = "force-dynamic";
 
+const NO_STORE_HEADERS = {
+  "Cache-Control": "private, no-store, no-cache, must-revalidate",
+};
+
 export async function POST(req: Request) {
   const requestId = getRequestId(req);
   try {
@@ -35,6 +39,15 @@ export async function POST(req: Request) {
     }
     if (!verifyJsonContentType(req)) {
       return NextResponse.json({ error: "Unsupported content type" }, { status: 415 });
+    }
+
+    const ipHash = getClientIpHash(req);
+    const memRl = checkMemoryRateLimit(`init_mem:${ipHash}`, 30, 60);
+    if (!memRl.allowed) {
+      return NextResponse.json(
+        { error: "Too many session requests. Please wait briefly." },
+        { status: 429, headers: { "Retry-After": String(memRl.retryAfterSeconds), ...NO_STORE_HEADERS } }
+      );
     }
 
     const reqUrl = new URL(req.url);
@@ -49,7 +62,7 @@ export async function POST(req: Request) {
       if (!authBurst.allowed) {
         return NextResponse.json(
           { error: "Too many session requests. Please pause briefly." },
-          { status: 429, headers: { "Retry-After": String(authBurst.retryAfterSeconds) } }
+          { status: 429, headers: { "Retry-After": String(authBurst.retryAfterSeconds), ...NO_STORE_HEADERS } }
         );
       }
 
@@ -66,23 +79,17 @@ export async function POST(req: Request) {
         });
       }
 
-      const res = NextResponse.json({
-        deviceId: existingAuth.deviceId,
-        profileId: existingAuth.profileId,
-        status: "authenticated",
-        ...(dashboard ? { dashboard } : {}),
-      });
+      const res = NextResponse.json(
+        {
+          deviceId: existingAuth.deviceId,
+          profileId: existingAuth.profileId,
+          status: "authenticated",
+          ...(dashboard ? { dashboard } : {}),
+        },
+        { headers: NO_STORE_HEADERS }
+      );
       attachSessionCookie(res, existingAuth.deviceId, existingAuth.secretHash);
       return res;
-    }
-
-    const ipHash = getClientIpHash(req);
-    const memRl = checkMemoryRateLimit(`init_mem:${ipHash}`, 30, 60);
-    if (!memRl.allowed) {
-      return NextResponse.json(
-        { error: "Too many session requests. Please wait briefly." },
-        { status: 429, headers: { "Retry-After": String(memRl.retryAfterSeconds) } }
-      );
     }
 
     const bodyResult = await readJsonBody(req, { maxBytes: 8192, allowEmpty: true });
@@ -120,7 +127,11 @@ export async function POST(req: Request) {
         .maybeSingle();
 
       if (lookupErr) {
-        console.error("Device lookup error:", lookupErr.message);
+        logEvent("error", "session_device_lookup_failed", {
+          requestId,
+          route: "/api/session/init",
+          error: lookupErr.message,
+        });
         return NextResponse.json({ error: "Failed to initialize session" }, { status: 500 });
       }
 
@@ -154,12 +165,15 @@ export async function POST(req: Request) {
               });
             }
 
-            const res = NextResponse.json({
-              deviceId: existingDevice.device_id,
-              profileId: existingDevice.profile_id,
-              status: "restored",
-              ...(dashboard ? { dashboard } : {}),
-            });
+            const res = NextResponse.json(
+              {
+                deviceId: existingDevice.device_id,
+                profileId: existingDevice.profile_id,
+                status: "restored",
+                ...(dashboard ? { dashboard } : {}),
+              },
+              { headers: NO_STORE_HEADERS }
+            );
             attachSessionCookie(res, existingDevice.device_id, existingDevice.secret_hash);
             return res;
           }
@@ -215,7 +229,11 @@ export async function POST(req: Request) {
           .maybeSingle();
 
         if (claimErr) {
-          console.error("Legacy claim error:", claimErr.message);
+          logEvent("error", "session_legacy_claim_failed", {
+            requestId,
+            route: "/api/session/init",
+            error: claimErr.message,
+          });
           return NextResponse.json({ error: "Failed to upgrade device session" }, { status: 500 });
         }
 
@@ -245,13 +263,16 @@ export async function POST(req: Request) {
           ipHash,
         });
 
-        const res = NextResponse.json({
-          deviceId: claimed.device_id,
-          profileId: claimed.profile_id,
-          deviceSecret: newSecret,
-          status: "upgraded",
-          ...(dashboard ? { dashboard } : {}),
-        });
+        const res = NextResponse.json(
+          {
+            deviceId: claimed.device_id,
+            profileId: claimed.profile_id,
+            deviceSecret: newSecret,
+            status: "upgraded",
+            ...(dashboard ? { dashboard } : {}),
+          },
+          { headers: NO_STORE_HEADERS }
+        );
         attachSessionCookie(res, claimed.device_id, secretHash);
         return res;
       }
@@ -296,7 +317,11 @@ export async function POST(req: Request) {
         .single();
 
       if (profileErr || !profile) {
-        console.error("Profile creation failed:", profileErr?.message);
+        logEvent("error", "session_profile_create_failed", {
+          requestId,
+          route: "/api/session/init",
+          error: profileErr?.message,
+        });
         return NextResponse.json({ error: "Failed to create profile" }, { status: 500 });
       }
       finalProfileId = profile.id;
@@ -310,7 +335,11 @@ export async function POST(req: Request) {
       });
 
       if (deviceErr) {
-        console.error("Device registration failed:", deviceErr.message);
+        logEvent("error", "session_device_insert_failed", {
+          requestId,
+          route: "/api/session/init",
+          error: deviceErr.message,
+        });
         await supabase.from("profiles").delete().eq("id", finalProfileId);
         return NextResponse.json({ error: "Failed to register device" }, { status: 500 });
       }
@@ -320,13 +349,16 @@ export async function POST(req: Request) {
       ? await buildFreshDashboardForProfile(newDeviceId, finalProfileId)
       : null;
 
-    const res = NextResponse.json({
-      deviceId: newDeviceId,
-      profileId: finalProfileId,
-      deviceSecret: newSecret,
-      status: "created",
-      ...(freshDashboard ? { dashboard: freshDashboard } : {}),
-    });
+    const res = NextResponse.json(
+      {
+        deviceId: newDeviceId,
+        profileId: finalProfileId,
+        deviceSecret: newSecret,
+        status: "created",
+        ...(freshDashboard ? { dashboard: freshDashboard } : {}),
+      },
+      { headers: NO_STORE_HEADERS }
+    );
     attachSessionCookie(res, newDeviceId, secretHash);
     return res;
   } catch (err) {

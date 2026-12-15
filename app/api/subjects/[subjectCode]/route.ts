@@ -1,5 +1,7 @@
 import { NextResponse } from "next/server";
 import { authenticateDevice } from "@/lib/server/auth";
+import { logSecurityEventBackground } from "@/lib/server/audit";
+import { getClientIpHash } from "@/lib/server/crypto";
 import { getRequestId, logEvent } from "@/lib/server/logger";
 import {
   ensureProfileSubjectsInitialized,
@@ -36,9 +38,6 @@ export async function PATCH(
         route: "/api/subjects/[subjectCode]",
       });
       return NextResponse.json({ error: "Forbidden origin" }, { status: 403 });
-    }
-    if (!verifyJsonContentType(req)) {
-      return NextResponse.json({ error: "Unsupported content type" }, { status: 415 });
     }
     if (!verifyJsonContentType(req, { allowEmptyBody: false })) {
       return NextResponse.json({ error: "Unsupported content type" }, { status: 415 });
@@ -358,6 +357,20 @@ export async function DELETE(
           error: reloaded.error.message,
         });
       }
+
+      let ipHash: string | null = null;
+      try {
+        ipHash = getClientIpHash(req);
+      } catch {
+        ipHash = null;
+      }
+      await logSecurityEventBackground({
+        eventType: "subject_purged",
+        profileId: auth.profileId,
+        deviceId: auth.deviceId,
+        ipHash,
+        metadata: { code: subjectCode },
+      });
 
       return NextResponse.json(
         {
