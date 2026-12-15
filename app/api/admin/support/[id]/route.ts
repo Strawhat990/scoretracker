@@ -1,10 +1,11 @@
 import { NextResponse } from "next/server";
 import { requireAdminAsync } from "@/lib/server/adminAuth";
-import { logSecurityEvent } from "@/lib/server/audit";
+import { logSecurityEventBackground } from "@/lib/server/audit";
 import { getClientIpHash } from "@/lib/server/crypto";
 import { getRequestId, logEvent } from "@/lib/server/logger";
 import { isMissingRelationError } from "@/lib/server/marksHelpers";
 import { verifyJsonContentType, verifySameOriginStrict } from "@/lib/server/origin";
+import { checkMemoryRateLimit } from "@/lib/server/rateLimit";
 import { getSupabaseAdmin } from "@/lib/server/supabaseAdmin";
 import { adminSupportPatchSchema, readJsonBody, uuidSchema } from "@/lib/server/validation";
 
@@ -36,6 +37,13 @@ export async function PATCH(
     const admin = await requireAdminAsync(req);
     if (!admin) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    }
+    const adminRl = checkMemoryRateLimit(`admin_mut:${admin.username}`, 120, 60);
+    if (!adminRl.allowed) {
+      return NextResponse.json(
+        { error: "Too many admin actions. Please pause briefly." },
+        { status: 429, headers: { "Retry-After": String(adminRl.retryAfterSeconds) } }
+      );
     }
 
     const id = context.params.id?.trim();
@@ -101,7 +109,7 @@ export async function PATCH(
       return NextResponse.json({ error: "Support query not found" }, { status: 404 });
     }
 
-    await logSecurityEvent({
+    await logSecurityEventBackground({
       eventType: "admin_support_updated",
       profileId: updated.profile_id ?? null,
       ipHash: getClientIpHash(req),
@@ -139,6 +147,13 @@ export async function DELETE(
     const admin = await requireAdminAsync(req);
     if (!admin) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    }
+    const adminRl = checkMemoryRateLimit(`admin_mut:${admin.username}`, 120, 60);
+    if (!adminRl.allowed) {
+      return NextResponse.json(
+        { error: "Too many admin actions. Please pause briefly." },
+        { status: 429, headers: { "Retry-After": String(adminRl.retryAfterSeconds) } }
+      );
     }
 
     const id = context.params.id?.trim();
@@ -179,7 +194,7 @@ export async function DELETE(
       return NextResponse.json({ error: "Support query not found" }, { status: 404 });
     }
 
-    await logSecurityEvent({
+    await logSecurityEventBackground({
       eventType: "admin_support_deleted",
       profileId: deleted.profile_id ?? null,
       ipHash: getClientIpHash(req),

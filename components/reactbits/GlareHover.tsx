@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef, type CSSProperties, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, type CSSProperties, type ReactNode } from 'react';
 
 export type GlareHoverVariant = 'streak' | 'twin' | 'sheen';
 export type GlareHoverMode = 'hover' | 'follow' | 'loop' | 'click';
@@ -309,8 +309,14 @@ const GlareHover = ({
     engineRef.current?.measure();
   }, [glareAngle, glareSize, rimGlint]);
 
-  const glare = gradient(glareColor, glareOpacity, variant, softness);
-  const rim = gradient(glareColor, Math.min(1, glareOpacity * 1.8), variant, softness);
+  const glare = useMemo(
+    () => gradient(glareColor, glareOpacity, variant, softness),
+    [glareColor, glareOpacity, variant, softness]
+  );
+  const rim = useMemo(
+    () => gradient(glareColor, Math.min(1, glareOpacity * 1.8), variant, softness),
+    [glareColor, glareOpacity, variant, softness]
+  );
 
   return (
     <div

@@ -101,15 +101,41 @@ async function resolveExactCount(
   }
 }
 
-async function loadSupportQueriesSafe(
+async function loadOverviewStatsRpc(
   supabase: ReturnType<typeof getSupabaseAdmin>
-): Promise<SupportOverviewResult> {
-  const emptyStats = { open: 0, in_progress: 0, resolved: 0, total: 0, truncated: false };
+): Promise<{
+  supportOpen: number;
+  supportInProgress: number;
+  supportResolved: number;
+  supportTotal: number;
+  securityEventsTotal: number;
+} | null> {
+  if (typeof supabase?.rpc !== "function") return null;
+  try {
+    const { data, error } = await supabase.rpc("get_admin_overview_stats");
+    if (error || !Array.isArray(data) || data.length === 0) return null;
+    const row = data[0] as Record<string, unknown>;
+    if (!("support_total" in row) || !("security_events_total" in row)) return null;
+    return {
+      supportOpen: Number(row.support_open ?? 0),
+      supportInProgress: Number(row.support_in_progress ?? 0),
+      supportResolved: Number(row.support_resolved ?? 0),
+      supportTotal: Number(row.support_total ?? 0),
+      securityEventsTotal: Number(row.security_events_total ?? 0),
+    };
+  } catch {
+    return null;
+  }
+}
+
+async function loadSupportQueriesListSafe(
+  supabase: ReturnType<typeof getSupabaseAdmin>
+): Promise<{ supportQueries: SupportQueryRecord[]; missing: boolean }> {
   const table = supabase.from("support_queries") as unknown as {
     select?: (...args: unknown[]) => any;
   };
   if (typeof table?.select !== "function") {
-    return { supportQueries: [], openSupportCount: 0, supportStats: emptyStats };
+    return { supportQueries: [], missing: true };
   }
 
   const { data, error } = await table
@@ -119,16 +145,39 @@ async function loadSupportQueriesSafe(
 
   if (error) {
     if (isMissingRelationError(error)) {
-      return { supportQueries: [], openSupportCount: 0, supportStats: emptyStats };
+      return { supportQueries: [], missing: true };
     }
     throw error;
   }
 
-  const supportQueries = (data ?? []) as SupportQueryRecord[];
+  return { supportQueries: (data ?? []) as SupportQueryRecord[], missing: false };
+}
+
+async function loadSupportExactCountsSafe(
+  supabase: ReturnType<typeof getSupabaseAdmin>,
+  supportQueries: SupportQueryRecord[]
+): Promise<SupportOverviewResult> {
+  const table = supabase.from("support_queries") as unknown as {
+    select?: (...args: unknown[]) => any;
+  };
   const listOpen = supportQueries.filter((q) => q.status === "open").length;
   const listInProgress = supportQueries.filter((q) => q.status === "in_progress").length;
   const listResolved = supportQueries.filter((q) => q.status === "resolved").length;
   const listOpenTotal = listOpen + listInProgress;
+
+  if (typeof table?.select !== "function") {
+    return {
+      supportQueries,
+      openSupportCount: listOpenTotal,
+      supportStats: {
+        open: listOpen,
+        in_progress: listInProgress,
+        resolved: listResolved,
+        total: supportQueries.length,
+        truncated: false,
+      },
+    };
+  }
 
   const headTotalQuery = table.select("id", { count: "exact", head: true });
   const headOpenInProgressQuery = table.select("id", { count: "exact", head: true });
@@ -264,8 +313,9 @@ export async function GET(req: Request) {
       extraMarks,
       devices,
       { data: events, error: eventsErr },
-      supportOverview,
+      supportListRes,
       profileSubjects,
+      rpcStats,
     ] = await Promise.all([
       getCachedSubjects(),
       fetchAllPaginated<any>((from, to) =>
@@ -296,8 +346,9 @@ export async function GET(req: Request) {
         .select("id, event_type, profile_id, device_id, ip_hash, metadata, created_at")
         .order("created_at", { ascending: false })
         .limit(100),
-      loadSupportQueriesSafe(supabase),
+      loadSupportQueriesListSafe(supabase),
       loadProfileSubjectsSafe(supabase),
+      loadOverviewStatsRpc(supabase),
     ]);
 
     if (subjErr || eventsErr) {
@@ -340,10 +391,35 @@ export async function GET(req: Request) {
       created_at: ev.created_at,
     }));
 
-    const securityEventsTotal = await loadSecurityEventsTotalSafe(
-      supabase,
-      sanitizedEvents.length
-    );
+    let supportOverview: SupportOverviewResult;
+    let securityEventsTotal: number;
+    if (rpcStats) {
+      supportOverview = {
+        supportQueries: supportListRes.supportQueries,
+        openSupportCount: rpcStats.supportOpen + rpcStats.supportInProgress,
+        supportStats: {
+          open: rpcStats.supportOpen,
+          in_progress: rpcStats.supportInProgress,
+          resolved: rpcStats.supportResolved,
+          total: rpcStats.supportTotal,
+          truncated: rpcStats.supportTotal > supportListRes.supportQueries.length,
+        },
+      };
+      securityEventsTotal = rpcStats.securityEventsTotal;
+    } else {
+      const [fallbackSupport, fallbackEventsTotal] = await Promise.all([
+        supportListRes.missing
+          ? Promise.resolve<SupportOverviewResult>({
+              supportQueries: [],
+              openSupportCount: 0,
+              supportStats: { open: 0, in_progress: 0, resolved: 0, total: 0, truncated: false },
+            })
+          : loadSupportExactCountsSafe(supabase, supportListRes.supportQueries),
+        loadSecurityEventsTotalSafe(supabase, sanitizedEvents.length),
+      ]);
+      supportOverview = fallbackSupport;
+      securityEventsTotal = fallbackEventsTotal;
+    }
 
     return NextResponse.json(
       {

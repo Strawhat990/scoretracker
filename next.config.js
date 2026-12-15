@@ -16,6 +16,7 @@ const csp = [
   "base-uri 'self'",
   "form-action 'self'",
   "report-uri /api/csp-report",
+  "report-to csp-endpoint",
   ...(isDev ? [] : ["upgrade-insecure-requests"]),
 ].join("; ");
 
@@ -27,13 +28,13 @@ const nextConfig = {
     unoptimized: true,
   },
   experimental: {
-    optimizePackageImports: ["recharts"],
+    optimizePackageImports: ["recharts", "motion"],
   },
   async redirects() {
     return [
       {
         source: "/:path*",
-        has: [{ type: "host", value: "mba-grade-tracker.vercel.app" }],
+        has: [{ type: "host", value: "mba-grade-tracker\\.vercel\\.app" }],
         destination: "https://scoretracker-lyart.vercel.app/:path*",
         permanent: false,
       },
@@ -72,6 +73,16 @@ const nextConfig = {
         source: "/recover",
         headers: [
           { key: "Cache-Control", value: "private, no-store, no-cache, must-revalidate" },
+          { key: "Vary", value: "Cookie" },
+          { key: "X-Robots-Tag", value: "noindex, nofollow" },
+          { key: "Cross-Origin-Resource-Policy", value: "same-origin" },
+        ],
+      },
+      {
+        source: "/recover/:path*",
+        headers: [
+          { key: "Cache-Control", value: "private, no-store, no-cache, must-revalidate" },
+          { key: "Vary", value: "Cookie" },
           { key: "X-Robots-Tag", value: "noindex, nofollow" },
           { key: "Cross-Origin-Resource-Policy", value: "same-origin" },
         ],
@@ -83,7 +94,37 @@ const nextConfig = {
         ],
       },
       {
+        source: "/apple-icon.png",
+        headers: [
+          { key: "Cache-Control", value: "public, max-age=86400, stale-while-revalidate=604800" },
+        ],
+      },
+      {
+        source: "/favicon.ico",
+        headers: [
+          { key: "Cache-Control", value: "public, max-age=86400, stale-while-revalidate=604800" },
+        ],
+      },
+      {
         source: "/opengraph-image.png",
+        headers: [
+          { key: "Cache-Control", value: "public, max-age=86400, stale-while-revalidate=604800" },
+        ],
+      },
+      {
+        source: "/robots.txt",
+        headers: [
+          { key: "Cache-Control", value: "public, max-age=3600, stale-while-revalidate=86400" },
+        ],
+      },
+      {
+        source: "/sitemap.xml",
+        headers: [
+          { key: "Cache-Control", value: "public, max-age=3600, stale-while-revalidate=86400" },
+        ],
+      },
+      {
+        source: "/.well-known/security.txt",
         headers: [
           { key: "Cache-Control", value: "public, max-age=86400, stale-while-revalidate=604800" },
         ],
@@ -105,6 +146,7 @@ const nextConfig = {
         source: "/:path*",
         headers: [
           { key: "Content-Security-Policy", value: csp },
+          { key: "Reporting-Endpoints", value: 'csp-endpoint="/api/csp-report"' },
           { key: "Strict-Transport-Security", value: "max-age=63072000; includeSubDomains; preload" },
           { key: "X-Content-Type-Options", value: "nosniff" },
           { key: "X-Frame-Options", value: "DENY" },

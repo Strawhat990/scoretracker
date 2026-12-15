@@ -271,86 +271,122 @@ export async function PUT(req: Request) {
         return NextResponse.json({ error: "Failed to load default subjects" }, { status: 500 });
       }
 
-      const { error: delErr } = await supabase
-        .from("profile_subjects")
-        .delete()
-        .eq("profile_id", auth.profileId);
+      const defaultCodes = defaults.map((d) => d.code);
+      let resetHandledByRpc = false;
 
-      if (delErr) {
-        if (isMissingRelationError(delErr)) {
-          logEvent("error", "subjects_reset_migration_missing", {
-            requestId,
-            route: "/api/subjects",
-            code: delErr.code,
-            error: delErr.message,
-          });
-          return NextResponse.json(
-            { error: "Custom subjects require the latest database migration." },
-            { status: 503 }
+      if (typeof supabase?.rpc === "function") {
+        try {
+          const { data: resetRows, error: resetRpcErr } = await supabase.rpc(
+            "reset_profile_subjects",
+            {
+              p_profile_id: auth.profileId,
+              p_default_codes: defaultCodes,
+              p_purge_marks: false,
+            }
           );
+          if (
+            !resetRpcErr &&
+            Array.isArray(resetRows) &&
+            resetRows.length > 0 &&
+            "reset_done" in resetRows[0] &&
+            resetRows[0].reset_done
+          ) {
+            resetHandledByRpc = true;
+          } else if (resetRpcErr && !isMissingRelationError(resetRpcErr)) {
+            logEvent("error", "subjects_reset_rpc_failed", {
+              requestId,
+              route: "/api/subjects",
+              error: resetRpcErr.message,
+            });
+            return NextResponse.json({ error: "Failed to reset subjects" }, { status: 500 });
+          }
+        } catch {
+          resetHandledByRpc = false;
         }
-        logEvent("error", "subjects_reset_failed", {
-          requestId,
-          route: "/api/subjects",
-          error: delErr.message,
-        });
-        return NextResponse.json({ error: "Failed to reset subjects" }, { status: 500 });
       }
 
-      const profTable = supabase.from("profiles") as unknown as {
-        update?: (patch: Record<string, unknown>) => {
-          eq: (col: string, val: string) => PromiseLike<{
-            error: { code?: string; message: string } | null;
-          }>;
-        };
-      };
-      if (typeof profTable?.update === "function") {
-        const { error: profResetErr } = await profTable
-          .update({ has_custom_subjects: false, updated_at: new Date().toISOString() })
-          .eq("id", auth.profileId);
-        if (profResetErr && !isMissingRelationError(profResetErr)) {
-          logEvent("error", "subjects_reset_profile_flag_failed", {
+      if (!resetHandledByRpc) {
+        const { error: delErr } = await supabase
+          .from("profile_subjects")
+          .delete()
+          .eq("profile_id", auth.profileId);
+
+        if (delErr) {
+          if (isMissingRelationError(delErr)) {
+            logEvent("error", "subjects_reset_migration_missing", {
+              requestId,
+              route: "/api/subjects",
+              code: delErr.code,
+              error: delErr.message,
+            });
+            return NextResponse.json(
+              { error: "Custom subjects require the latest database migration." },
+              { status: 503 }
+            );
+          }
+          logEvent("error", "subjects_reset_failed", {
             requestId,
             route: "/api/subjects",
-            error: profResetErr.message,
+            error: delErr.message,
           });
           return NextResponse.json({ error: "Failed to reset subjects" }, { status: 500 });
         }
-      }
 
-      const defaultCodes = new Set(defaults.map((d) => d.code));
-      const marksTable = supabase.from("marks") as unknown as {
-        select?: (...args: unknown[]) => any;
-        delete?: (...args: unknown[]) => any;
-      };
-      if (typeof marksTable?.select === "function" && typeof marksTable?.delete === "function") {
-        const { data: markRows, error: marksListErr } = await marksTable
-          .select("subject_code")
-          .eq("profile_id", auth.profileId);
-        if (marksListErr) {
-          logEvent("error", "subjects_reset_marks_lookup_failed", {
-            requestId,
-            route: "/api/subjects",
-            error: marksListErr.message,
-          });
-          return NextResponse.json({ error: "Failed to clean up custom subject marks" }, { status: 500 });
+        const profTable = supabase.from("profiles") as unknown as {
+          update?: (patch: Record<string, unknown>) => {
+            eq: (col: string, val: string) => PromiseLike<{
+              error: { code?: string; message: string } | null;
+            }>;
+          };
+        };
+        if (typeof profTable?.update === "function") {
+          const { error: profResetErr } = await profTable
+            .update({ has_custom_subjects: false, updated_at: new Date().toISOString() })
+            .eq("id", auth.profileId);
+          if (profResetErr && !isMissingRelationError(profResetErr)) {
+            logEvent("error", "subjects_reset_profile_flag_failed", {
+              requestId,
+              route: "/api/subjects",
+              error: profResetErr.message,
+            });
+            return NextResponse.json({ error: "Failed to reset subjects" }, { status: 500 });
+          }
         }
-        const customCodes = Array.isArray(markRows)
-          ? markRows
-              .map((r: { subject_code?: string }) => r.subject_code)
-              .filter((c): c is string => typeof c === "string" && !defaultCodes.has(c))
-          : [];
-        if (customCodes.length > 0) {
-          const delMarksQuery = marksTable.delete().eq("profile_id", auth.profileId);
-          if (typeof delMarksQuery?.in === "function") {
-            const { error: marksDelErr } = await delMarksQuery.in("subject_code", customCodes);
-            if (marksDelErr) {
-              logEvent("error", "subjects_reset_marks_delete_failed", {
-                requestId,
-                route: "/api/subjects",
-                error: marksDelErr.message,
-              });
-              return NextResponse.json({ error: "Failed to clean up custom subject marks" }, { status: 500 });
+
+        const defaultCodeSet = new Set(defaultCodes);
+        const marksTable = supabase.from("marks") as unknown as {
+          select?: (...args: unknown[]) => any;
+          delete?: (...args: unknown[]) => any;
+        };
+        if (typeof marksTable?.select === "function" && typeof marksTable?.delete === "function") {
+          const { data: markRows, error: marksListErr } = await marksTable
+            .select("subject_code")
+            .eq("profile_id", auth.profileId);
+          if (marksListErr) {
+            logEvent("error", "subjects_reset_marks_lookup_failed", {
+              requestId,
+              route: "/api/subjects",
+              error: marksListErr.message,
+            });
+            return NextResponse.json({ error: "Failed to clean up custom subject marks" }, { status: 500 });
+          }
+          const customCodes = Array.isArray(markRows)
+            ? markRows
+                .map((r: { subject_code?: string }) => r.subject_code)
+                .filter((c): c is string => typeof c === "string" && !defaultCodeSet.has(c))
+            : [];
+          if (customCodes.length > 0) {
+            const delMarksQuery = marksTable.delete().eq("profile_id", auth.profileId);
+            if (typeof delMarksQuery?.in === "function") {
+              const { error: marksDelErr } = await delMarksQuery.in("subject_code", customCodes);
+              if (marksDelErr) {
+                logEvent("error", "subjects_reset_marks_delete_failed", {
+                  requestId,
+                  route: "/api/subjects",
+                  error: marksDelErr.message,
+                });
+                return NextResponse.json({ error: "Failed to clean up custom subject marks" }, { status: 500 });
+              }
             }
           }
         }
@@ -380,12 +416,55 @@ export async function PUT(req: Request) {
             sort_order: idx + 1,
           }));
 
+    const seenOrderCodes = new Set<string>();
     for (const item of items) {
+      if (seenOrderCodes.has(item.code)) {
+        return NextResponse.json(
+          { error: `Duplicate subject code in reorder payload: ${item.code}` },
+          { status: 400 }
+        );
+      }
+      seenOrderCodes.add(item.code);
       if (!existingCodes.has(item.code)) {
         return NextResponse.json(
           { error: `Unknown subject code: ${item.code}` },
           { status: 400 }
         );
+      }
+    }
+
+    const rowByCode = new Map(ensured.rows.map((r) => [r.code, r]));
+    const normalizedItems = items.map((item) => ({
+      code: item.code,
+      trimester: item.trimester ?? rowByCode.get(item.code)?.trimester ?? 1,
+      sort_order: item.sort_order,
+    }));
+
+    if (typeof supabase?.rpc === "function") {
+      try {
+        const { data: rpcRows, error: rpcErr } = await supabase.rpc("reorder_profile_subjects", {
+          p_profile_id: auth.profileId,
+          p_items: normalizedItems,
+        });
+        if (!rpcErr && Array.isArray(rpcRows) && rpcRows.length > 0 && "code" in rpcRows[0]) {
+          return NextResponse.json(
+            {
+              ok: true,
+              subjects: (rpcRows as ProfileSubjectDbRow[]).map(mapProfileSubjectRow),
+            },
+            { headers: NO_STORE_HEADERS }
+          );
+        }
+        if (rpcErr && !isMissingRelationError(rpcErr)) {
+          logEvent("error", "subjects_reorder_rpc_failed", {
+            requestId,
+            route: "/api/subjects",
+            error: rpcErr.message,
+          });
+          return NextResponse.json({ error: "Failed to reorder subjects" }, { status: 500 });
+        }
+      } catch {
+        /* fall back cleanly in mocks or pre-migration deploys */
       }
     }
 

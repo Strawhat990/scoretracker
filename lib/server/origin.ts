@@ -36,14 +36,14 @@ function isAllowedOrigin(origin: string, req: Request): boolean {
   } catch {
     reqUrlHost = undefined;
   }
-  const rawHost = forwardedHost || req.headers.get("host")?.trim() || reqUrlHost;
+  const rawHost = forwardedHost || (process.env.NODE_ENV !== "production" ? req.headers.get("host")?.trim() : undefined) || reqUrlHost;
 
   if (rawHost && HOST_HEADER_RE.test(rawHost)) {
     try {
       const parsed = new URL(origin);
       if (parsed.host === rawHost) {
         if (process.env.NODE_ENV !== "production") return true;
-        return parsed.protocol === "https:";
+        return parsed.protocol === "https:" && (Boolean(forwardedHost) || STATIC_ALLOWED_ORIGINS.has(origin) || parsed.host === reqUrlHost);
       }
     } catch {
       return false;
@@ -51,13 +51,22 @@ function isAllowedOrigin(origin: string, req: Request): boolean {
   }
 
   if (process.env.NODE_ENV !== "production") {
-    return origin.startsWith("http://localhost:") || origin.startsWith("http://127.0.0.1:");
+    try {
+      const parsed = new URL(origin);
+      return (
+        parsed.protocol === "http:" &&
+        (parsed.hostname === "localhost" || parsed.hostname === "127.0.0.1")
+      );
+    } catch {
+      return false;
+    }
   }
   return false;
 }
 
 /**
  * Enforces same-origin requests on mutating endpoints to block CSRF.
+ * In production, rejects mutations lacking Origin, Referer, and Sec-Fetch-Site.
  */
 export function verifySameOrigin(req: Request): boolean {
   const secFetchSite = req.headers.get("sec-fetch-site")?.toLowerCase();
@@ -77,6 +86,10 @@ export function verifySameOrigin(req: Request): boolean {
     } catch {
       return false;
     }
+  }
+
+  if (process.env.NODE_ENV === "production") {
+    return secFetchSite === "same-origin";
   }
 
   return true;

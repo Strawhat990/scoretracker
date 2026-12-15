@@ -1,9 +1,20 @@
 'use client';
 
+import dynamic from 'next/dynamic';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import PillNav, { type PillNavItem } from '@/components/reactbits/PillNav';
+import type { PillNavItem } from '@/components/reactbits/PillNav';
 import { useUiSound } from '@/lib/sounds/useUiSound';
+
+const PillNav = dynamic(() => import('@/components/reactbits/PillNav'), {
+  ssr: false,
+  loading: () => (
+    <div
+      className="h-[52px] w-full rounded-full border border-white/10 bg-[#161618]/90 backdrop-blur-md"
+      aria-hidden="true"
+    />
+  ),
+});
 
 const NAV_ITEMS: PillNavItem[] = [
   { label: 'Tracker', href: '/' },

@@ -1,7 +1,8 @@
 import { NextResponse } from "next/server";
 import crypto from "crypto";
 import { attachSessionCookie, authenticateDevice } from "@/lib/server/auth";
-import { logSecurityEvent } from "@/lib/server/audit";
+import { logSecurityEvent, logSecurityEventBackground } from "@/lib/server/audit";
+import { getServerEnv } from "@/lib/server/env";
 import { getRequestId, logEvent } from "@/lib/server/logger";
 import { verifyJsonContentType, verifySameOrigin } from "@/lib/server/origin";
 import {
@@ -11,10 +12,10 @@ import {
   hmacHex,
   normalizeRecoveryKey,
   sha256Hex,
-  verifySecretScrypt,
+  verifySecretScryptAsync,
 } from "@/lib/server/crypto";
 import { canonicalFoldLower, escapeLikeExact } from "@/lib/server/normalize";
-import { checkRateLimit } from "@/lib/server/rateLimit";
+import { checkMemoryRateLimit, checkRateLimit } from "@/lib/server/rateLimit";
 import { getSupabaseAdmin } from "@/lib/server/supabaseAdmin";
 import { readJsonBody, recoverSchema } from "@/lib/server/validation";
 
@@ -29,15 +30,11 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: "Unsupported content type" }, { status: 415 });
     }
     const ipHash = getClientIpHash(req);
-    const [rl, globalRl] = await Promise.all([
-      checkRateLimit(`recover:${ipHash}`, 5, 900, true),
-      checkRateLimit("recover_global", 30, 900, true),
-    ]);
-    if (!rl.allowed || !globalRl.allowed) {
-      const retryAfter = Math.max(rl.retryAfterSeconds, globalRl.retryAfterSeconds);
+    const memRl = checkMemoryRateLimit(`recover_mem:${ipHash}`, 20, 60);
+    if (!memRl.allowed) {
       return NextResponse.json(
-        { error: "Too many recovery attempts. Please wait 15 minutes." },
-        { status: 429, headers: { "Retry-After": String(retryAfter) } }
+        { error: "Too many recovery attempts. Please wait briefly." },
+        { status: 429, headers: { "Retry-After": String(memRl.retryAfterSeconds) } }
       );
     }
 
@@ -52,22 +49,55 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: "Invalid recovery input" }, { status: 400 });
     }
 
+    const [rl, globalRl] = await Promise.all([
+      checkRateLimit(`recover:${ipHash}`, 5, 900, true),
+      checkRateLimit("recover_global", 30, 900, true),
+    ]);
+    if (!rl.allowed || !globalRl.allowed) {
+      const retryAfter = Math.max(rl.retryAfterSeconds, globalRl.retryAfterSeconds);
+      return NextResponse.json(
+        { error: "Too many recovery attempts. Please wait 15 minutes." },
+        { status: 429, headers: { "Retry-After": String(retryAfter) } }
+      );
+    }
+
     const supabase = getSupabaseAdmin();
     let matchedProfileId: string | null = null;
     let matchedProfileName: string | null = null;
 
     if (parsed.data.mode === "key") {
       const normalized = normalizeRecoveryKey(parsed.data.recoveryKey);
-      const keyHash = hmacHex(normalized, "recovery_key");
-      const { data: profile } = await supabase
+      const { recoveryKeyPepper, legacyRecoveryKeySecret } = getServerEnv();
+      const keyHash = hmacHex(normalized, "recovery_key", recoveryKeyPepper);
+      const { data: profile, error: keyErr } = await supabase
         .from("profiles")
         .select("id, name")
         .eq("recovery_key_hash", keyHash)
         .maybeSingle();
 
+      if (keyErr) {
+        logEvent("error", "recovery_key_lookup_failed", { requestId, route: "/api/recover", error: keyErr.message });
+        return NextResponse.json({ error: "Failed to verify recovery key" }, { status: 500 });
+      }
+
       if (profile) {
         matchedProfileId = profile.id;
         matchedProfileName = profile.name;
+      } else if (legacyRecoveryKeySecret) {
+        const legacyHash = hmacHex(normalized, "recovery_key", legacyRecoveryKeySecret);
+        const { data: legacyProfile, error: legacyErr } = await supabase
+          .from("profiles")
+          .select("id, name")
+          .eq("recovery_key_hash", legacyHash)
+          .maybeSingle();
+        if (legacyErr) {
+          logEvent("error", "recovery_key_legacy_lookup_failed", { requestId, route: "/api/recover", error: legacyErr.message });
+          return NextResponse.json({ error: "Failed to verify recovery key" }, { status: 500 });
+        }
+        if (legacyProfile) {
+          matchedProfileId = legacyProfile.id;
+          matchedProfileName = legacyProfile.name;
+        }
       }
     } else {
       const regNo = parsed.data.regNo.trim();
@@ -103,12 +133,16 @@ export async function POST(req: Request) {
       ) {
         candidates = rpcCandidates;
       } else {
-        const { data: fallbackCandidates } = await supabase
+        const { data: fallbackCandidates, error: fallbackErr } = await supabase
           .from("profiles")
           .select("id, name, reg_no, recovery_pin_hash")
           .not("recovery_pin_hash", "is", null)
           .ilike("reg_no", escapeLikeExact(regNo))
           .limit(20);
+        if (fallbackErr) {
+          logEvent("error", "recovery_pin_lookup_failed", { requestId, route: "/api/recover", error: fallbackErr.message });
+          return NextResponse.json({ error: "Failed to verify recovery PIN" }, { status: 500 });
+        }
         candidates = fallbackCandidates ?? [];
       }
 
@@ -120,11 +154,11 @@ export async function POST(req: Request) {
       );
 
       if (exactRows.length === 0) {
-        verifySecretScrypt(parsed.data.pin, DUMMY_SCRYPT_HASH);
+        await verifySecretScryptAsync(parsed.data.pin, DUMMY_SCRYPT_HASH);
       } else {
         const pinMatched: { id: string; name: string | null }[] = [];
         for (const row of exactRows) {
-          if (row.recovery_pin_hash && verifySecretScrypt(parsed.data.pin, row.recovery_pin_hash)) {
+          if (row.recovery_pin_hash && (await verifySecretScryptAsync(parsed.data.pin, row.recovery_pin_hash))) {
             pinMatched.push({ id: row.id, name: row.name });
           }
         }
@@ -146,7 +180,7 @@ export async function POST(req: Request) {
     }
 
     if (!matchedProfileId) {
-      await logSecurityEvent({
+      await logSecurityEventBackground({
         eventType: "recovery_failed",
         ipHash,
         metadata: { mode: parsed.data.mode },
@@ -164,7 +198,7 @@ export async function POST(req: Request) {
     const issuedSecret = generateDeviceSecret();
     const secretHash = sha256Hex(issuedSecret);
 
-    if (existingAuth) {
+    if (existingAuth && existingAuth.profileId === matchedProfileId) {
       targetDeviceId = existingAuth.deviceId;
       const { error: updErr } = await supabase
         .from("devices")
@@ -174,10 +208,11 @@ export async function POST(req: Request) {
           claimed_at: now,
           last_seen_at: now,
         })
-        .eq("device_id", targetDeviceId);
+        .eq("device_id", targetDeviceId)
+        .is("revoked_at", null);
 
       if (updErr) {
-        console.error("Recover link error:", updErr.message);
+        logEvent("error", "recover_device_link_failed", { requestId, route: "/api/recover", error: updErr.message });
         return NextResponse.json({ error: "Failed to link device" }, { status: 500 });
       }
     } else {
@@ -190,12 +225,12 @@ export async function POST(req: Request) {
         last_seen_at: now,
       });
       if (insErr) {
-        console.error("Recover device creation error:", insErr.message);
+        logEvent("error", "recover_device_insert_failed", { requestId, route: "/api/recover", error: insErr.message });
         return NextResponse.json({ error: "Failed to register device" }, { status: 500 });
       }
     }
 
-    await logSecurityEvent({
+    await logSecurityEventBackground({
       eventType: "recovery_succeeded",
       profileId: matchedProfileId,
       deviceId: targetDeviceId,

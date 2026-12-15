@@ -2,7 +2,7 @@
 import crypto from "crypto";
 import readline from "readline";
 
-const SCRYPT_PARAMS = { N: 2048, r: 8, p: 1, maxmem: 4 * 1024 * 1024 };
+const SCRYPT_PARAMS = { N: 16384, r: 8, p: 1, maxmem: 32 * 1024 * 1024 };
 
 function hashPassword(password) {
   const salt = crypto.randomBytes(16).toString("hex");

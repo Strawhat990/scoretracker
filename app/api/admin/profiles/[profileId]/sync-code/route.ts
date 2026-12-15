@@ -1,10 +1,11 @@
 import { NextResponse } from "next/server";
 import { requireAdminAsync } from "@/lib/server/adminAuth";
-import { logSecurityEvent } from "@/lib/server/audit";
+import { logSecurityEventBackground } from "@/lib/server/audit";
 import { getClientIpHash } from "@/lib/server/crypto";
 import { allocateSyncCode } from "@/lib/server/marksHelpers";
 import { getRequestId, logEvent } from "@/lib/server/logger";
 import { verifySameOriginStrict } from "@/lib/server/origin";
+import { checkMemoryRateLimit } from "@/lib/server/rateLimit";
 import { getSupabaseAdmin } from "@/lib/server/supabaseAdmin";
 import { uuidSchema } from "@/lib/server/validation";
 
@@ -23,6 +24,13 @@ export async function POST(
     const admin = await requireAdminAsync(req);
     if (!admin) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    }
+    const adminRl = checkMemoryRateLimit(`admin_mut:${admin.username}`, 120, 60);
+    if (!adminRl.allowed) {
+      return NextResponse.json(
+        { error: "Too many admin actions. Please pause briefly." },
+        { status: 429, headers: { "Retry-After": String(adminRl.retryAfterSeconds) } }
+      );
     }
 
     const profileId = context.params.profileId?.trim();
@@ -51,7 +59,7 @@ export async function POST(
     }
     const code = allocated.code;
 
-    await logSecurityEvent({
+    await logSecurityEventBackground({
       eventType: "admin_sync_code_created",
       profileId,
       ipHash: getClientIpHash(req),

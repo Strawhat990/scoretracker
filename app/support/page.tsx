@@ -1,6 +1,8 @@
 import type { Metadata } from "next";
 import SupportClient from "@/components/SupportClient";
 
+export const revalidate = 3600;
+
 export const metadata: Metadata = {
   title: "Support — MBA Grade Tracker",
   description:

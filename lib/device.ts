@@ -66,6 +66,19 @@ export function clearLocalSession(): void {
   clearProfileCaches();
 }
 
+/**
+ * Clears both local storage caches and the HttpOnly session cookie on the server.
+ */
+export async function resetBrowserSession(): Promise<void> {
+  if (typeof window === "undefined") return;
+  try {
+    await apiFetch("/api/session/reset", { method: "POST" }, 4000);
+  } catch {
+    /* still clear local storage if offline */
+  }
+  clearLocalSession();
+}
+
 export function readDashboardCache(): CachedDashboardSnapshot | null {
   if (typeof window === "undefined") return null;
   try {
@@ -75,14 +88,32 @@ export function readDashboardCache(): CachedDashboardSnapshot | null {
     if (!parsed?.data || !Array.isArray(parsed.data.subjects) || !parsed.data.profileId) {
       return null;
     }
+    const safeSubjects = parsed.data.subjects
+      .filter(
+        (s): s is Subject =>
+          Boolean(s) && typeof s === "object" && !Array.isArray(s) && typeof s.code === "string"
+      )
+      .map((s) => ({
+        ...s,
+        split_up: Array.isArray(s.split_up) ? s.split_up : undefined,
+      }));
+    const safeMarks = Array.isArray(parsed.data.marks)
+      ? parsed.data.marks.filter(
+          (m): m is Marks =>
+            Boolean(m) && typeof m === "object" && !Array.isArray(m) && typeof m.subject_code === "string"
+        )
+      : [];
+    const safeExtraMarks = Array.isArray(parsed.data.extraMarks)
+      ? parsed.data.extraMarks.filter(
+          (e): e is { type: ExtraKey; marks: number | null } =>
+            Boolean(e) && typeof e === "object" && !Array.isArray(e) && typeof e.type === "string"
+        )
+      : [];
     const normalizedData: DashboardResponse = {
       ...parsed.data,
-      subjects: parsed.data.subjects.map((s) => ({
-        ...s,
-        split_up: Array.isArray(s?.split_up) ? s.split_up : undefined,
-      })),
-      marks: Array.isArray(parsed.data.marks) ? parsed.data.marks : [],
-      extraMarks: Array.isArray(parsed.data.extraMarks) ? parsed.data.extraMarks : [],
+      subjects: safeSubjects,
+      marks: safeMarks,
+      extraMarks: safeExtraMarks,
       profile: {
         name: parsed.data.profile?.name ?? null,
         reg_no: parsed.data.profile?.reg_no ?? null,
@@ -309,12 +340,12 @@ async function parseJsonSafe(res: Response): Promise<any> {
   return res.json().catch(() => null);
 }
 
-async function putWithKeepalive(
+async function putWithKeepalive<T = unknown>(
   url: string,
   payload: unknown,
   fallbackError: string,
   keepalive: boolean
-): Promise<void> {
+): Promise<T | null> {
   const res = await apiFetch(url, {
     method: "PUT",
     body: JSON.stringify(payload),
@@ -324,6 +355,8 @@ async function putWithKeepalive(
     const err = await parseJsonSafe(res);
     throw new ApiError(res.status, err?.error ?? fallbackError);
   }
+  if (keepalive) return null;
+  return (await parseJsonSafe(res)) as T | null;
 }
 
 async function requestJsonOrThrow<T>(
@@ -343,27 +376,36 @@ async function requestJsonOrThrow<T>(
   return (data ?? {}) as T;
 }
 
-let sessionInitPromise: Promise<{ deviceId: string; profileId: string }> | null = null;
+let sessionInitPromise: Promise<{
+  deviceId: string;
+  profileId: string;
+  dashboard?: DashboardResponse;
+}> | null = null;
 
 /**
  * Initializes or silently upgrades this browser's device session.
- * Existing devices holding only `mba-tracker:device-id` are upgraded once
- * with zero prompt and zero data loss.
+ * Optionally bundles the dashboard payload on first init to avoid a 2-RTT cold start.
  */
-export async function ensureSession(): Promise<{
+export async function ensureSession(options?: {
+  includeDashboard?: boolean;
+}): Promise<{
   deviceId: string;
   profileId: string;
+  dashboard?: DashboardResponse;
 }> {
   if (sessionInitPromise) return sessionInitPromise;
 
+  const includeDashboard = Boolean(options?.includeDashboard);
   sessionInitPromise = (async () => {
+    const prevProfileId = localStorage.getItem(PROFILE_ID_KEY);
     const legacyDeviceId = localStorage.getItem(DEVICE_ID_KEY) ?? undefined;
     const initialSecret = localStorage.getItem(DEVICE_SECRET_KEY) ?? undefined;
 
     const makeBody = (secret?: string) => {
-      const payload: Record<string, string> = {};
+      const payload: Record<string, unknown> = {};
       if (legacyDeviceId) payload.legacyDeviceId = legacyDeviceId;
       if (secret) payload.deviceSecret = secret;
+      if (includeDashboard) payload.includeDashboard = true;
       return JSON.stringify(payload);
     };
 
@@ -399,6 +441,11 @@ export async function ensureSession(): Promise<{
       throw new ApiError(res.status, data?.error ?? "Failed to initialize device session");
     }
 
+    if (data.status === "created" && prevProfileId && data.profileId && prevProfileId !== data.profileId) {
+      clearPendingDrafts();
+      clearProfileCaches();
+    }
+
     if (data.deviceId) localStorage.setItem(DEVICE_ID_KEY, data.deviceId);
     if (data.profileId) localStorage.setItem(PROFILE_ID_KEY, data.profileId);
     if (data.deviceSecret) localStorage.setItem(DEVICE_SECRET_KEY, data.deviceSecret);
@@ -406,6 +453,7 @@ export async function ensureSession(): Promise<{
     return {
       deviceId: data.deviceId as string,
       profileId: data.profileId as string,
+      ...(data.dashboard ? { dashboard: data.dashboard as DashboardResponse } : {}),
     };
   })().finally(() => {
     sessionInitPromise = null;
@@ -415,15 +463,15 @@ export async function ensureSession(): Promise<{
 }
 
 /**
- * Loads full dashboard in one authenticated round-trip when already upgraded,
- * or performs silent upgrade first for legacy devices.
+ * Loads full dashboard in 1 HTTP RTT via `/api/dashboard` (or single-RTT
+ * `/api/session/init?includeDashboard=1` on fresh browsers / missing session).
  */
 export async function loadDashboard(): Promise<DashboardResponse> {
-  const hasSecret = Boolean(
-    localStorage.getItem(DEVICE_ID_KEY) && localStorage.getItem(DEVICE_SECRET_KEY)
+  const hasKnownSessionHint = Boolean(
+    localStorage.getItem(DEVICE_ID_KEY) || localStorage.getItem(PROFILE_ID_KEY)
   );
 
-  if (hasSecret) {
+  if (hasKnownSessionHint) {
     const fastRes = await apiFetch("/api/dashboard", { method: "GET" });
     if (fastRes.ok) {
       const json = (await fastRes.json()) as DashboardResponse;
@@ -436,7 +484,14 @@ export async function loadDashboard(): Promise<DashboardResponse> {
     }
   }
 
-  await ensureSession();
+  const session = await ensureSession({ includeDashboard: true });
+  if (session.dashboard) {
+    if (session.dashboard.profileId) {
+      localStorage.setItem(PROFILE_ID_KEY, session.dashboard.profileId);
+    }
+    return session.dashboard;
+  }
+
   const res = await apiFetch("/api/dashboard", { method: "GET" });
   const json = await parseJsonSafe(res);
   if (!res.ok || !json) {
@@ -450,13 +505,16 @@ export async function saveSubjectMarks(
   subjectCode: string,
   patch: Partial<Marks>,
   keepalive = false
-): Promise<void> {
-  await putWithKeepalive(
+): Promise<{ marks?: Marks; updatedAt?: string } | void> {
+  const res = await putWithKeepalive<{ ok?: boolean; marks?: Marks; updatedAt?: string }>(
     `/api/marks/${encodeURIComponent(subjectCode)}`,
     patch,
     "Failed to save marks",
     keepalive
   );
+  if (res && (res.marks || res.updatedAt)) {
+    return { marks: res.marks, updatedAt: res.updatedAt };
+  }
 }
 
 export async function saveExtraMark(
@@ -509,6 +567,7 @@ export async function redeemSyncCode(code: string): Promise<string> {
   }
   clearPendingDrafts();
   clearProfileCaches();
+  if (data.deviceId) localStorage.setItem(DEVICE_ID_KEY, data.deviceId);
   localStorage.setItem(PROFILE_ID_KEY, data.profileId);
   if (data.deviceSecret) localStorage.setItem(DEVICE_SECRET_KEY, data.deviceSecret);
   localStorage.setItem(RECOVERY_DONE_KEY, "true");

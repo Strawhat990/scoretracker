@@ -5,11 +5,14 @@ import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
   DEVICE_ID_KEY,
+  PENDING_EXTRA_KEY,
+  PENDING_MARKS_KEY,
   RECOVERY_DONE_KEY,
   formatUserError,
   isAuthRejectionError,
   loadDashboard,
   recoverAccount,
+  safeJsonParse,
 } from "@/lib/device";
 import { RecoverCardSkeleton } from "@/components/PageSkeletons";
 import { IS_DEV_UI_PREVIEW } from "@/lib/previewData";
@@ -30,9 +33,29 @@ export default function RecoverPage() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [isOffline, setIsOffline] = useState(false);
+  const [hasUnsyncedDrafts, setHasUnsyncedDrafts] = useState(false);
 
   useEffect(() => {
     setIsOffline(typeof navigator !== "undefined" && navigator.onLine === false);
+    try {
+      const pendingMarks = safeJsonParse<Record<string, unknown>>(
+        localStorage.getItem(PENDING_MARKS_KEY) ?? ""
+      );
+      const pendingExtra = safeJsonParse<Record<string, unknown>>(
+        localStorage.getItem(PENDING_EXTRA_KEY) ?? ""
+      );
+      const marksCount =
+        pendingMarks && typeof pendingMarks === "object" && !Array.isArray(pendingMarks)
+          ? Object.keys(pendingMarks).length
+          : 0;
+      const extraCount =
+        pendingExtra && typeof pendingExtra === "object" && !Array.isArray(pendingExtra)
+          ? Object.keys(pendingExtra).length
+          : 0;
+      setHasUnsyncedDrafts(marksCount > 0 || extraCount > 0);
+    } catch {
+      setHasUnsyncedDrafts(false);
+    }
     const onOnline = () => setIsOffline(false);
     const onOffline = () => setIsOffline(true);
     window.addEventListener("online", onOnline);
@@ -160,6 +183,14 @@ export default function RecoverPage() {
             {isOffline && (
               <div className="mb-4 rounded-xl border border-amber-400/25 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
                 Offline — connect to the internet to verify and restore your account.
+              </div>
+            )}
+            {hasUnsyncedDrafts && (
+              <div className="mb-4 rounded-xl border border-amber-400/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-100">
+                This device has unsynced local mark edits. Restoring another account discards unsaved local edits on this browser.{" "}
+                <Link href="/" className="underline decoration-[#C81E32] underline-offset-2 text-white hover:text-[#FCA5A5]">
+                  Return to dashboard
+                </Link>
               </div>
             )}
             <div className="mb-5 flex rounded-[10px] bg-white/5 p-1">

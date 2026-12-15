@@ -1,9 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { playSound, setSoundMuted } from './react-bits-sound';
-import pebble from './pebble';
-import notch from './notch';
+import type { Recipe } from './react-bits-sound';
 
 const STORAGE_KEY = 'mba-tracker:sound-enabled';
 const SYNC_EVENT = 'mba-tracker:sound-sync';
@@ -13,6 +11,36 @@ export interface UseUiSoundResult {
   toggle: () => void;
   playTap: () => void;
   playTick: () => void;
+}
+
+interface LoadedSoundEngine {
+  playSound: (sound: Recipe, options?: { volume?: number; playbackRate?: number; variation?: number }) => Promise<void>;
+  setSoundMuted: (muted: boolean) => void;
+  pebble: Recipe;
+  notch: Recipe;
+}
+
+let cachedEngine: LoadedSoundEngine | null = null;
+let enginePromise: Promise<LoadedSoundEngine> | null = null;
+
+function loadSoundEngine(): Promise<LoadedSoundEngine> {
+  if (cachedEngine) return Promise.resolve(cachedEngine);
+  if (!enginePromise) {
+    enginePromise = Promise.all([
+      import('./react-bits-sound'),
+      import('./pebble'),
+      import('./notch'),
+    ]).then(([soundMod, pebbleMod, notchMod]) => {
+      cachedEngine = {
+        playSound: soundMod.playSound,
+        setSoundMuted: soundMod.setSoundMuted,
+        pebble: pebbleMod.default,
+        notch: notchMod.default,
+      };
+      return cachedEngine;
+    });
+  }
+  return enginePromise;
 }
 
 function readStoredPreference(): boolean {
@@ -32,13 +60,21 @@ export function useUiSound(): UseUiSoundResult {
     const initial = readStoredPreference();
     enabledRef.current = initial;
     setEnabled(initial);
-    setSoundMuted(!initial);
+    if (initial) {
+      void loadSoundEngine().then((eng) => {
+        eng.setSoundMuted(!enabledRef.current);
+      });
+    }
 
     const onSync = (event: Event) => {
       const next = Boolean((event as CustomEvent<boolean>).detail);
       enabledRef.current = next;
       setEnabled(next);
-      setSoundMuted(!next);
+      if (next || cachedEngine) {
+        void loadSoundEngine().then((eng) => {
+          eng.setSoundMuted(!enabledRef.current);
+        });
+      }
     };
 
     const onStorage = (event: StorageEvent) => {
@@ -46,7 +82,11 @@ export function useUiSound(): UseUiSoundResult {
       const next = event.newValue === 'true';
       enabledRef.current = next;
       setEnabled(next);
-      setSoundMuted(!next);
+      if (next || cachedEngine) {
+        void loadSoundEngine().then((eng) => {
+          eng.setSoundMuted(!enabledRef.current);
+        });
+      }
     };
 
     window.addEventListener(SYNC_EVENT, onSync);
@@ -61,7 +101,11 @@ export function useUiSound(): UseUiSoundResult {
     const next = !enabledRef.current;
     enabledRef.current = next;
     setEnabled(next);
-    setSoundMuted(!next);
+    if (next || cachedEngine) {
+      void loadSoundEngine().then((eng) => {
+        eng.setSoundMuted(!enabledRef.current);
+      });
+    }
     try {
       window.localStorage.setItem(STORAGE_KEY, String(next));
     } catch {
@@ -74,14 +118,20 @@ export function useUiSound(): UseUiSoundResult {
 
   const playTap = useCallback(() => {
     if (!enabledRef.current) return;
-    setSoundMuted(false);
-    playSound(pebble, { variation: 0.06 }).catch(() => undefined);
+    void loadSoundEngine().then((eng) => {
+      if (!enabledRef.current) return;
+      eng.setSoundMuted(false);
+      eng.playSound(eng.pebble, { variation: 0.06 }).catch(() => undefined);
+    });
   }, []);
 
   const playTick = useCallback(() => {
     if (!enabledRef.current) return;
-    setSoundMuted(false);
-    playSound(notch, { variation: 0.06 }).catch(() => undefined);
+    void loadSoundEngine().then((eng) => {
+      if (!enabledRef.current) return;
+      eng.setSoundMuted(false);
+      eng.playSound(eng.notch, { variation: 0.06 }).catch(() => undefined);
+    });
   }, []);
 
   return { enabled, toggle, playTap, playTick };

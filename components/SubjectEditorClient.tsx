@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { CSSProperties, useCallback, useEffect, useMemo, useState } from "react";
+import { CSSProperties, memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Subject, SubjectComponent } from "@/types";
 import { getDefaultSplitUp } from "@/lib/grading";
 import { DEV_PREVIEW_SUBJECTS, IS_DEV_UI_PREVIEW } from "@/lib/previewData";
@@ -10,7 +10,6 @@ import {
   DASHBOARD_CACHE_KEY,
   DEVICE_ID_KEY,
   PROFILE_ID_KEY,
-  clearLocalSession,
   createSubject,
   deleteSubject,
   ensureSession,
@@ -20,6 +19,7 @@ import {
   isNetworkError,
   readDashboardCache,
   reorderOrResetSubjects,
+  resetBrowserSession,
   updateCachedSubjectsAndPending,
   updateSubject,
 } from "@/lib/device";
@@ -722,6 +722,129 @@ function SplitUpBuilder({
   );
 }
 
+const SUBJECT_CARD_STYLE = {
+  "--accent": "#C81E32",
+  "--glow": "rgba(200,30,50,0.38)",
+} as CSSProperties;
+
+interface SubjectCardRowProps {
+  subject: Subject;
+  mutationsBlocked: boolean;
+  onEdit: (subject: Subject) => void;
+  onArchive: (subject: Subject) => void;
+}
+
+const SubjectCardRow = memo(function SubjectCardRow({
+  subject,
+  mutationsBlocked,
+  onEdit,
+  onArchive,
+}: SubjectCardRowProps) {
+  const color = useMemo(
+    () => getSubjectColor(subject.code, subject.color_hex),
+    [subject.code, subject.color_hex]
+  );
+  const splitUp = useMemo(
+    () =>
+      subject.split_up?.length
+        ? subject.split_up
+        : getDefaultSplitUp(subject.code),
+    [subject.split_up, subject.code]
+  );
+  const totalWeight = useMemo(
+    () => Number(splitUp.reduce((acc, c) => acc + c.weight, 0).toFixed(1)),
+    [splitUp]
+  );
+
+  return (
+    <SpotlightCard
+      spotlightColor="#C81E32"
+      intensity={0.26}
+      className="glass-card p-4 sm:p-5"
+      style={SUBJECT_CARD_STYLE}
+    >
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-center gap-2">
+            <span
+              className="h-2.5 w-2.5 shrink-0 rounded-full"
+              style={{
+                backgroundColor: color.accent,
+                boxShadow: `0 0 10px ${color.glow}`,
+              }}
+            />
+            <span
+              className="font-mono text-xs font-bold tracking-wide"
+              style={{ color: color.accent }}
+            >
+              {subject.code}
+            </span>
+            <span className="font-mono text-xs text-white/65">
+              {subject.short_name}
+            </span>
+            {subject.is_custom && (
+              <span className="rounded-full border border-[#C81E32]/40 bg-[#C81E32]/20 px-2 py-0.5 font-mono text-[10px] text-white">
+                Custom
+              </span>
+            )}
+            <span
+              className={`rounded-full px-2 py-0.5 font-mono text-[10px] ${
+                Math.abs(totalWeight - 100) < 0.05
+                  ? "border border-white/10 bg-white/[0.04] text-white/60"
+                  : "border border-amber-400/30 bg-amber-500/10 text-amber-200"
+              }`}
+            >
+              Weight {totalWeight}
+            </span>
+          </div>
+
+          <h3 className="mt-1 truncate font-serif text-base font-semibold text-white sm:text-lg">
+            {subject.full_name}
+          </h3>
+
+          <div className="mt-2.5 flex flex-wrap gap-1.5">
+            {splitUp.map((comp) => (
+              <span
+                key={comp.key}
+                className="inline-flex items-center gap-1 rounded-lg border border-white/[0.08] bg-white/[0.035] px-2 py-0.5 font-mono text-[10px] text-white/75"
+              >
+                <span>{comp.shortLabel}</span>
+                <span className="text-white/45">
+                  {comp.weight}
+                  {comp.maxRaw !== comp.weight ? `/${comp.maxRaw}` : ""}
+                </span>
+                {comp.subItems && (
+                  <span className="text-[#FCA5A5]">
+                    ({comp.subItems.count}×{comp.subItems.maxEach})
+                  </span>
+                )}
+              </span>
+            ))}
+          </div>
+        </div>
+
+        <div className="flex shrink-0 flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => onEdit(subject)}
+            className="btn-press inline-flex h-8 items-center rounded-xl border border-white/15 bg-white/[0.06] px-3 font-mono text-[11px] font-semibold text-white/85 transition-colors hover:border-white/30 hover:bg-white/10"
+          >
+            Edit Split-up
+          </button>
+          <button
+            type="button"
+            disabled={mutationsBlocked}
+            onClick={() => onArchive(subject)}
+            className="btn-press inline-flex h-8 items-center rounded-xl border border-white/10 bg-white/[0.03] px-3 font-mono text-[11px] text-white/60 transition-colors hover:border-amber-400/30 hover:bg-amber-500/10 hover:text-amber-200 disabled:cursor-not-allowed disabled:opacity-40"
+          >
+            Archive
+          </button>
+        </div>
+      </div>
+    </SpotlightCard>
+  );
+});
+
 export default function SubjectEditorClient({
   initialSubjects = [],
 }: {
@@ -795,9 +918,18 @@ export default function SubjectEditorClient({
     setLoadError(null);
     setAuthError(null);
     try {
-      const session = await ensureSession();
-      setHasSession(Boolean(session?.profileId));
-      const res = await fetchSubjects(true);
+      let res;
+      try {
+        res = await fetchSubjects(true);
+        setHasSession(true);
+      } catch (firstErr: unknown) {
+        if (!isAuthRejectionError(firstErr)) {
+          throw firstErr;
+        }
+        const session = await ensureSession();
+        setHasSession(Boolean(session?.profileId));
+        res = await fetchSubjects(true);
+      }
       if (Array.isArray(res.subjects)) {
         setSubjects(res.subjects);
         updateCachedSubjectsAndPending(res.subjects);
@@ -958,7 +1090,12 @@ export default function SubjectEditorClient({
     [trimesters]
   );
 
-  const refreshSubjectsList = useCallback(async (fallbackList?: Subject[]) => {
+  const refreshSubjectsList = useCallback(async (providedList?: Subject[]) => {
+    if (Array.isArray(providedList)) {
+      setSubjects(providedList);
+      updateCachedSubjectsAndPending(providedList);
+      return providedList;
+    }
     try {
       const full = await fetchSubjects(true);
       if (Array.isArray(full.subjects)) {
@@ -967,12 +1104,7 @@ export default function SubjectEditorClient({
         return full.subjects;
       }
     } catch {
-      /* fall through to fallbackList */
-    }
-    if (Array.isArray(fallbackList)) {
-      setSubjects(fallbackList);
-      updateCachedSubjectsAndPending(fallbackList);
-      return fallbackList;
+      /* ignore reload fallback error */
     }
     return [];
   }, []);
@@ -1357,6 +1489,19 @@ export default function SubjectEditorClient({
     }
   };
 
+  const editSubjectHandlerRef = useRef(openEditModal);
+  editSubjectHandlerRef.current = openEditModal;
+  const archiveSubjectHandlerRef = useRef(handleArchiveSubject);
+  archiveSubjectHandlerRef.current = handleArchiveSubject;
+
+  const handleEditSubjectRow = useCallback((subject: Subject) => {
+    editSubjectHandlerRef.current(subject);
+  }, []);
+
+  const handleArchiveSubjectRow = useCallback((subject: Subject) => {
+    void archiveSubjectHandlerRef.current(subject);
+  }, []);
+
   const wizardStep2Summary = useMemo(
     () => parseAndValidateRows(wizardRows),
     [wizardRows]
@@ -1453,8 +1598,7 @@ export default function SubjectEditorClient({
             <button
               type="button"
               onClick={() => {
-                clearLocalSession();
-                window.location.reload();
+                void resetBrowserSession().then(() => window.location.reload());
               }}
               className="inline-flex h-8 items-center rounded-full border border-white/15 bg-white/5 px-3 font-mono text-[11px] text-white/70 hover:bg-white/10"
             >
@@ -1925,109 +2069,15 @@ export default function SubjectEditorClient({
           </div>
         ) : (
           <div className="space-y-3">
-            {activeSubjects.map((subject) => {
-              const color = getSubjectColor(subject.code, subject.color_hex);
-              const splitUp = subject.split_up?.length
-                ? subject.split_up
-                : getDefaultSplitUp(subject.code);
-              const totalWeight = Number(
-                splitUp.reduce((acc, c) => acc + c.weight, 0).toFixed(1)
-              );
-
-              return (
-                <SpotlightCard
-                  key={subject.code}
-                  spotlightColor="#C81E32"
-                  intensity={0.26}
-                  className="glass-card p-4 sm:p-5"
-                  style={
-                    {
-                      "--accent": "#C81E32",
-                      "--glow": "rgba(200,30,50,0.38)",
-                    } as CSSProperties
-                  }
-                >
-                  <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-                    <div className="min-w-0 flex-1">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span
-                          className="h-2.5 w-2.5 shrink-0 rounded-full"
-                          style={{
-                            backgroundColor: color.accent,
-                            boxShadow: `0 0 10px ${color.glow}`,
-                          }}
-                        />
-                        <span
-                          className="font-mono text-xs font-bold tracking-wide"
-                          style={{ color: color.accent }}
-                        >
-                          {subject.code}
-                        </span>
-                        <span className="font-mono text-xs text-white/65">
-                          {subject.short_name}
-                        </span>
-                        {subject.is_custom && (
-                          <span className="rounded-full border border-[#C81E32]/40 bg-[#C81E32]/20 px-2 py-0.5 font-mono text-[10px] text-white">
-                            Custom
-                          </span>
-                        )}
-                        <span
-                          className={`rounded-full px-2 py-0.5 font-mono text-[10px] ${
-                            Math.abs(totalWeight - 100) < 0.05
-                              ? "border border-white/10 bg-white/[0.04] text-white/60"
-                              : "border border-amber-400/30 bg-amber-500/10 text-amber-200"
-                          }`}
-                        >
-                          Weight {totalWeight}
-                        </span>
-                      </div>
-
-                      <h3 className="mt-1 truncate font-serif text-base font-semibold text-white sm:text-lg">
-                        {subject.full_name}
-                      </h3>
-
-                      <div className="mt-2.5 flex flex-wrap gap-1.5">
-                        {splitUp.map((comp) => (
-                          <span
-                            key={comp.key}
-                            className="inline-flex items-center gap-1 rounded-lg border border-white/[0.08] bg-white/[0.035] px-2 py-0.5 font-mono text-[10px] text-white/75"
-                          >
-                            <span>{comp.shortLabel}</span>
-                            <span className="text-white/45">
-                              {comp.weight}
-                              {comp.maxRaw !== comp.weight ? `/${comp.maxRaw}` : ""}
-                            </span>
-                            {comp.subItems && (
-                              <span className="text-[#FCA5A5]">
-                                ({comp.subItems.count}×{comp.subItems.maxEach})
-                              </span>
-                            )}
-                          </span>
-                        ))}
-                      </div>
-                    </div>
-
-                    <div className="flex shrink-0 flex-wrap items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={() => openEditModal(subject)}
-                        className="btn-press inline-flex h-8 items-center rounded-xl border border-white/15 bg-white/[0.06] px-3 font-mono text-[11px] font-semibold text-white/85 transition-colors hover:border-white/30 hover:bg-white/10"
-                      >
-                        Edit Split-up
-                      </button>
-                      <button
-                        type="button"
-                        disabled={mutationsBlocked}
-                        onClick={() => void handleArchiveSubject(subject)}
-                        className="btn-press inline-flex h-8 items-center rounded-xl border border-white/10 bg-white/[0.03] px-3 font-mono text-[11px] text-white/60 transition-colors hover:border-amber-400/30 hover:bg-amber-500/10 hover:text-amber-200 disabled:cursor-not-allowed disabled:opacity-40"
-                      >
-                        Archive
-                      </button>
-                    </div>
-                  </div>
-                </SpotlightCard>
-              );
-            })}
+            {activeSubjects.map((subject) => (
+              <SubjectCardRow
+                key={subject.code}
+                subject={subject}
+                mutationsBlocked={mutationsBlocked}
+                onEdit={handleEditSubjectRow}
+                onArchive={handleArchiveSubjectRow}
+              />
+            ))}
           </div>
         )}
       </section>

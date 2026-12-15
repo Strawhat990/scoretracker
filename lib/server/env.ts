@@ -1,9 +1,13 @@
 import "server-only";
+import { canonicalizeIdentifier } from "./normalize";
+
+const BASE32_RE = /^[A-Z2-7]{16,}$/;
 
 export function getServerEnv() {
   const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
   const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
   const sessionSecret = process.env.SESSION_SIGNING_SECRET;
+  const explicitRecoveryPepper = process.env.RECOVERY_KEY_PEPPER?.trim();
 
   if (!supabaseUrl) {
     throw new Error("Missing NEXT_PUBLIC_SUPABASE_URL");
@@ -14,11 +18,16 @@ export function getServerEnv() {
   if (!sessionSecret || sessionSecret.length < 32) {
     throw new Error("Missing or short SESSION_SIGNING_SECRET (min 32 chars)");
   }
+  if (explicitRecoveryPepper && explicitRecoveryPepper.length < 32) {
+    throw new Error("RECOVERY_KEY_PEPPER must be at least 32 characters when configured");
+  }
 
   return {
     supabaseUrl,
     serviceRoleKey,
     sessionSecret,
+    recoveryKeyPepper: explicitRecoveryPepper || sessionSecret,
+    legacyRecoveryKeySecret: explicitRecoveryPepper ? sessionSecret : null,
   };
 }
 
@@ -30,7 +39,8 @@ export interface AdminEnv {
 }
 
 export function getAdminEnv(): AdminEnv | null {
-  const adminUsername = process.env.ADMIN_USERNAME?.trim();
+  const rawUsername = process.env.ADMIN_USERNAME;
+  const adminUsername = rawUsername ? canonicalizeIdentifier(rawUsername) : "";
   const adminPasswordHash = process.env.ADMIN_PASSWORD_HASH?.trim();
   const sessionSecret = process.env.SESSION_SIGNING_SECRET;
   const adminTotpSecret = process.env.ADMIN_TOTP_SECRET?.trim() || undefined;
@@ -44,6 +54,13 @@ export function getAdminEnv(): AdminEnv | null {
     sessionSecret.length < 32
   ) {
     return null;
+  }
+
+  if (adminTotpSecret) {
+    const cleaned = adminTotpSecret.replace(/[\s-]+/g, "").replace(/=+$/, "").toUpperCase();
+    if (!BASE32_RE.test(cleaned)) {
+      return null;
+    }
   }
 
   if (requireTotp && !adminTotpSecret) {

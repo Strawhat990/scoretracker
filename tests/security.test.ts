@@ -1,5 +1,7 @@
 import crypto from "crypto";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import fs from "fs";
+import path from "path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   generateRecoveryKey,
   hashSecretScrypt,
@@ -4239,5 +4241,330 @@ describe("wave 4 flow, connection, and security hardening invariants", () => {
     } finally {
       vi.unstubAllGlobals();
     }
+  });
+});
+
+describe("wave 5/6 architecture, crypto & RPC regression invariants", () => {
+  const prevEnv = { ...process.env };
+
+  beforeEach(() => {
+    vi.resetModules();
+    vi.doUnmock("@/lib/server/supabaseAdmin");
+    process.env = {
+      ...prevEnv,
+      NODE_ENV: "test",
+      SESSION_SIGNING_SECRET: TEST_SECRET,
+      RECOVERY_KEY_PEPPER: "fedcba9876543210fedcba9876543210fedcba9876543210",
+      NEXT_PUBLIC_SUPABASE_URL: "https://example.supabase.co",
+      SUPABASE_URL: "https://example.supabase.co",
+      SUPABASE_SERVICE_ROLE_KEY: "service-role-test-key-1234567890",
+      ADMIN_USERNAME: "philip_admin",
+    };
+  });
+
+  afterEach(() => {
+    process.env = { ...prevEnv };
+    vi.doUnmock("@/lib/server/supabaseAdmin");
+    vi.unstubAllGlobals();
+  });
+
+  it("invalidates pre-rotation session cookies issued before claimed_at when sv claim is absent", async () => {
+    const { verifyCookiePayloadAgainstDevice, SESSION_MAX_AGE } = await import("@/lib/server/auth");
+    const claimedMs = Date.UTC(2026, 11, 15, 12, 0, 0);
+    const claimedAt = new Date(claimedMs).toISOString();
+    const claimedSec = Math.floor(claimedMs / 1000);
+
+    const device = {
+      device_id: "550e8400-e29b-41d4-a716-446655440000",
+      profile_id: "11111111-1111-4111-8111-111111111111",
+      secret_hash: "a".repeat(64),
+      revoked_at: null,
+      claimed_at: claimedAt,
+      last_seen_at: claimedAt,
+    };
+
+    // Cookie issued 1 hour BEFORE claimed_at without `sv` -> rejected
+    const preClaimRes = verifyCookiePayloadAgainstDevice(
+      { deviceId: device.device_id, exp: claimedSec - 3600 + SESSION_MAX_AGE },
+      device
+    );
+    expect(preClaimRes).toBeNull();
+
+    // Cookie issued AFTER claimed_at with valid `sv` -> accepted cleanly
+    const postClaimValid = verifyCookiePayloadAgainstDevice(
+      {
+        deviceId: device.device_id,
+        exp: claimedSec + SESSION_MAX_AGE,
+        sv: device.secret_hash.slice(0, 16),
+      },
+      device
+    );
+    expect(postClaimValid).not.toBeNull();
+    expect(postClaimValid!.needsCookieRefresh).toBe(false);
+
+    // Revoked device -> always rejected
+    const revokedRes = verifyCookiePayloadAgainstDevice(
+      {
+        deviceId: device.device_id,
+        exp: claimedSec + SESSION_MAX_AGE,
+        sv: device.secret_hash.slice(0, 16),
+      },
+      { ...device, revoked_at: claimedAt }
+    );
+    expect(revokedRes).toBeNull();
+  });
+
+  it("fails closed on TOTP replay DB error in production and burns previous step", async () => {
+    const base32 = "JBSWY3DPEHPK3PXP";
+    const nowMs = 1_700_000_000_000;
+    const step = Math.floor(nowMs / 1000 / 30);
+
+    const rpcMock = vi.fn(async (): Promise<any> => ({ data: null, error: { message: "db unreachable" } }));
+    const upsertMock = vi.fn(async () => ({ error: null }));
+    vi.doMock("@/lib/server/supabaseAdmin", () => ({
+      isSupabaseConfigured: () => true,
+      getSupabaseAdmin: () => ({
+        rpc: rpcMock,
+        from: () => ({ upsert: upsertMock }),
+      }),
+    }));
+
+    (process.env as Record<string, string | undefined>).NODE_ENV = "production";
+    const { generateTotpCode, verifyTotpCodeAsync, clearTotpReplayCache } = await import(
+      "@/lib/server/totp"
+    );
+    clearTotpReplayCache();
+
+    const code = generateTotpCode(base32, nowMs)!;
+    const failClosedResult = await verifyTotpCodeAsync(base32, code, { nowMs });
+    expect(failClosedResult).toBe(false);
+    expect(rpcMock).toHaveBeenCalledTimes(1);
+    expect(upsertMock).not.toHaveBeenCalled();
+
+    // Succeeding RPC marks accepted AND burns step - 1
+    clearTotpReplayCache();
+    rpcMock.mockImplementation(async () => ({ data: [{ allowed: true }], error: null }));
+    const okResult = await verifyTotpCodeAsync(base32, code, { nowMs });
+    expect(okResult).toBe(true);
+    expect(rpcMock).toHaveBeenCalledTimes(2);
+    expect(upsertMock).toHaveBeenCalledTimes(1);
+    expect(String((upsertMock.mock.calls[0] as any[])[0]?.key)).toMatch(
+      new RegExp(`^admin_totp_step:[0-9a-f]+:${step - 1}$`)
+    );
+  });
+
+  it("rejects excessive JSON nesting depth, reserved subItems keys, and empty profile updates", async () => {
+    const {
+      readJsonBody,
+      subjectSplitUpComponentSchema,
+      profileUpdateSchema,
+      adminProfilePatchSchema,
+    } = await import("@/lib/server/validation");
+
+    // 25 levels deep exceeds maxDepth=20
+    let deep: Record<string, unknown> = { a: 1 };
+    for (let i = 0; i < 25; i++) {
+      deep = { nested: deep };
+    }
+
+    const deepReq = new Request("http://localhost/api/profile", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(deep),
+    });
+    expect(await readJsonBody(deepReq)).toEqual({
+      ok: false,
+      status: 400,
+      error: "Invalid JSON keys",
+    });
+
+    // subItems.keys cannot claim legacy top-level columns like "cia1" or "end_sem"
+    const badComp = subjectSplitUpComponentSchema.safeParse({
+      key: "project",
+      label: "Project",
+      shortLabel: "PRJ",
+      group: "internal",
+      maxRaw: 20,
+      weight: 20,
+      subItems: {
+        count: 2,
+        maxEach: 10,
+        mode: "sum",
+        keys: ["cia1", "proj_2"],
+      },
+    });
+    expect(badComp.success).toBe(false);
+
+    // Empty PATCH payloads are rejected by schema
+    expect(profileUpdateSchema.safeParse({}).success).toBe(false);
+    expect(adminProfilePatchSchema.safeParse({}).success).toBe(false);
+  });
+
+  it("uses save_device_mark atomic RPC cleanly and rotates device_id on redeem_sync_code RPC", async () => {
+    const upsertSpy = vi.fn(async () => ({ error: null }));
+    const rpcSpy = vi.fn(async (fnName: string): Promise<any> => {
+      if (fnName === "save_device_mark") {
+        return {
+          data: [
+            {
+              subject_code: "MBA131",
+              cia1: 12,
+              cia2: 18,
+              custom_marks: { quiz1: 9 },
+              updated_at: "2026-12-15T00:00:00Z",
+            },
+          ],
+          error: null,
+        };
+      }
+      if (fnName === "redeem_sync_code") {
+        return {
+          data: [
+            {
+              redeemed: true,
+              profile_id: "33333333-3333-4333-8333-333333333333",
+              device_id: "44444444-4444-4444-8444-444444444444",
+            },
+          ],
+          error: null,
+        };
+      }
+      return { data: [{ allowed: true }], error: null };
+    });
+
+    const mockSupabase: any = {
+      rpc: rpcSpy,
+      from: (table: string) => {
+        if (table === "marks") {
+          return {
+            upsert: upsertSpy,
+            update: () => ({ eq: () => ({ eq: async () => ({ error: null }) }) }),
+          };
+        }
+        return {
+          select: () => ({
+            eq: () => ({
+              maybeSingle: async () => ({
+                data: {
+                  device_id: "11111111-1111-4111-8111-111111111111",
+                  profile_id: "22222222-2222-4222-8222-222222222222",
+                  secret_hash: null,
+                  revoked_at: null,
+                  claimed_at: null,
+                  last_seen_at: null,
+                },
+                error: null,
+              }),
+              single: async () => ({ data: null, error: null }),
+            }),
+          }),
+          insert: async () => ({ error: null }),
+          update: () => ({ eq: async () => ({ error: null }) }),
+        };
+      },
+    };
+
+    const { saveMarksPatchAtomic } = await import("@/lib/server/marksHelpers");
+    const { getDefaultSplitUp } = await import("@/lib/grading");
+
+    const rpcResult = await saveMarksPatchAtomic(
+      mockSupabase,
+      "22222222-2222-4222-8222-222222222222",
+      "MBA131",
+      getDefaultSplitUp("MBA131"),
+      { cia1: 12, custom_marks: { quiz1: 9 } },
+      null,
+      "2026-12-15T00:00:00Z"
+    );
+    expect(rpcResult.error).toBeNull();
+    expect(rpcResult.row?.cia2).toBe(18);
+    expect(upsertSpy).not.toHaveBeenCalled();
+
+    // Verify fallback path triggers when RPC reports missing function (42883)
+    rpcSpy.mockImplementationOnce(async () => ({
+      data: null,
+      error: { code: "42883", message: "function public.save_device_mark does not exist" } as any,
+    }));
+    const fallbackResult = await saveMarksPatchAtomic(
+      mockSupabase,
+      "22222222-2222-4222-8222-222222222222",
+      "MBA131",
+      getDefaultSplitUp("MBA131"),
+      { cia1: 14 },
+      null,
+      "2026-12-15T00:01:00Z"
+    );
+    expect(fallbackResult.error).toBeNull();
+    expect(upsertSpy).toHaveBeenCalledTimes(1);
+
+    // Verify /api/sync/redeem returns fresh rotated deviceId & cookie bound to that deviceId
+    vi.resetModules();
+    vi.doMock("@/lib/server/supabaseAdmin", () => ({
+      isSupabaseConfigured: () => true,
+      getSupabaseAdmin: () => mockSupabase,
+    }));
+    const { signSessionToken } = await import("@/lib/server/crypto");
+    const { POST: redeemPost } = await import("@/app/api/sync/redeem/route");
+    const oldCookie = signSessionToken("11111111-1111-4111-8111-111111111111", TEST_SECRET);
+    const redeemRes = await redeemPost(
+      new Request("https://scoretracker-lyart.vercel.app/api/sync/redeem", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Origin: "https://scoretracker-lyart.vercel.app",
+          cookie: `mba_device_session=${encodeURIComponent(oldCookie)}`,
+        },
+        body: JSON.stringify({ code: "123456" }),
+      })
+    );
+    expect(redeemRes.status).toBe(200);
+    const redeemJson = await redeemRes.json();
+    expect(redeemJson.deviceId).toBe("44444444-4444-4444-8444-444444444444");
+    expect(redeemJson.profileId).toBe("33333333-3333-4333-8333-333333333333");
+    const setCookieHeader = redeemRes.headers.get("set-cookie") ?? "";
+    const parsedCookie = parseCookieHeader(setCookieHeader, "mba_device_session");
+    expect(verifySessionToken(parsedCookie, TEST_SECRET)?.deviceId).toBe(
+      "44444444-4444-4444-8444-444444444444"
+    );
+  });
+
+  it("enforces Wave 1/6 migration, Electron CSP, and encrypted backup workflow invariants", () => {
+    const mig16 = fs.readFileSync(
+      path.join(process.cwd(), "supabase", "migrations", "20261216_atomic_rpcs_and_hardening.sql"),
+      "utf8"
+    );
+    const mig17 = fs.readFileSync(
+      path.join(process.cwd(), "supabase", "migrations", "20261217_indexes_concurrently.sql"),
+      "utf8"
+    );
+    expect(mig16).not.toMatch(/\bCREATE\s+(?:OR\s+REPLACE\s+)?VIEW\b/i);
+    expect(mig16).not.toMatch(/\b(?:USING|WITH\s+CHECK)\s*\(\s*true\s*\)/i);
+    expect(mig17).not.toMatch(/\bBEGIN\b/i);
+    expect(mig17).toMatch(/CREATE UNIQUE INDEX CONCURRENTLY/i);
+
+    const offlineHtml = fs.readFileSync(
+      path.join(process.cwd(), "electron", "offline.html"),
+      "utf8"
+    );
+    expect(offlineHtml).toContain("script-src 'self'");
+    expect(offlineHtml).not.toMatch(/script-src[^;]*'unsafe-inline'/);
+
+    const electronMain = fs.readFileSync(
+      path.join(process.cwd(), "electron", "main.ts"),
+      "utf8"
+    );
+    expect(electronMain).toContain("devTools: !app.isPackaged");
+    expect(electronMain).toContain("setPermissionCheckHandler");
+    expect(electronMain).toContain('"will-redirect"');
+    expect(electronMain).toContain("confirmAndOpenExternalHttps");
+
+    const backupYml = fs.readFileSync(
+      path.join(process.cwd(), ".github", "workflows", "supabase-backup.yml"),
+      "utf8"
+    );
+    expect(backupYml).toContain("BACKUP_PASSPHRASE");
+    expect(backupYml).toContain("path: ${{ env.ENC_FILE }}");
+    expect(backupYml).not.toContain("unencrypted custom dump");
+    expect(backupYml).toMatch(/actions\/upload-artifact@[0-9a-f]{40}/);
   });
 });

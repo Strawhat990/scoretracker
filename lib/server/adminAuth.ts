@@ -11,6 +11,7 @@ import {
   sha256Hex,
   timingSafeEqualHexAgainstBuf,
   verifySecretScrypt,
+  verifySecretScryptAsync,
 } from "./crypto";
 import { AdminEnv, getAdminEnv } from "./env";
 import { canonicalizeIdentifier } from "./normalize";
@@ -77,6 +78,24 @@ export function verifyAdminCredentials(
   return usernameMatches && passwordMatches;
 }
 
+export async function verifyAdminCredentialsAsync(
+  username: string,
+  password: string,
+  envOverride?: AdminEnv
+): Promise<boolean> {
+  const env = envOverride ?? getAdminEnv();
+  if (!env) {
+    await verifySecretScryptAsync(password, DUMMY_SCRYPT_HASH);
+    return false;
+  }
+
+  const { usernameBuf } = getDerivedAdminMeta(env);
+  const normalizedUsername = canonicalizeIdentifier(username);
+  const usernameMatches = crypto.timingSafeEqual(sha256Buf(normalizedUsername), usernameBuf);
+  const passwordMatches = await verifySecretScryptAsync(password, env.adminPasswordHash);
+  return usernameMatches && passwordMatches;
+}
+
 export function signAdminSessionToken(username: string, envOverride?: AdminEnv): string {
   const env = envOverride ?? getAdminEnv();
   if (!env) {
@@ -120,10 +139,12 @@ export function verifyAdminSessionToken(
 
     const { usernameBuf, binding } = getDerivedAdminMeta(env);
     const now = Math.floor(Date.now() / 1000);
+    const actualV = typeof parsed?.v === "string" ? Buffer.from(parsed.v, "utf8") : null;
+    const expectedV = Buffer.from(binding, "utf8");
     const bindingMatches =
-      typeof parsed?.v === "string" &&
-      parsed.v.length === binding.length &&
-      crypto.timingSafeEqual(Buffer.from(parsed.v, "utf8"), Buffer.from(binding, "utf8"));
+      actualV !== null &&
+      actualV.length === expectedV.length &&
+      crypto.timingSafeEqual(actualV, expectedV);
 
     if (
       parsed?.sub !== "admin" ||
@@ -164,8 +185,11 @@ export function clearAdminSessionCookie(res: NextResponse): void {
   });
 }
 
-export async function revokeAdminToken(jti: string | undefined, exp: number): Promise<void> {
-  if (!jti) return;
+export async function revokeAdminToken(
+  jti: string | undefined,
+  exp: number
+): Promise<{ ok: boolean }> {
+  if (!jti) return { ok: true };
   const nowSec = Math.floor(Date.now() / 1000);
   pruneRevokedMemory(nowSec);
   revokedJtiMemory.set(jti, exp);
@@ -173,17 +197,31 @@ export async function revokeAdminToken(jti: string | undefined, exp: number): Pr
   try {
     const supabase = getSupabaseAdmin();
     const expiresAt = new Date(exp * 1000).toISOString();
-    await supabase
+    const { error } = await supabase
       .from("admin_revoked_tokens")
       .upsert({ jti, expires_at: expiresAt }, { onConflict: "jti" });
+
+    if (error) {
+      if (error.code === "42P01" || error.code === "PGRST205") {
+        if (process.env.NODE_ENV === "production") {
+          console.error("admin_revoked_tokens table missing during logout in production");
+          return { ok: false };
+        }
+        return { ok: true };
+      }
+      console.error("Failed to persist admin token revocation:", error.message);
+      return { ok: false };
+    }
 
     if (Math.random() < 0.1) {
       Promise.resolve(
         supabase.from("admin_revoked_tokens").delete().lt("expires_at", new Date().toISOString())
       ).catch(() => {});
     }
-  } catch {
-    /* non-fatal if migration not yet applied or unit-test env */
+    return { ok: true };
+  } catch (err) {
+    console.error("Admin token revocation error:", err);
+    return { ok: process.env.NODE_ENV !== "production" };
   }
 }
 
@@ -227,7 +265,7 @@ export async function isAdminTokenRevoked(jti: string | undefined): Promise<bool
   }
 }
 
-export function requireAdmin(req: Request, envOverride?: AdminEnv): AuthenticatedAdmin | null {
+function requireAdminSync(req: Request, envOverride?: AdminEnv): AuthenticatedAdmin | null {
   const token = parseCookieHeader(req.headers.get("cookie"), ADMIN_SESSION_COOKIE_NAME);
   const payload = verifyAdminSessionToken(token, envOverride);
   if (!payload) return null;
@@ -244,13 +282,13 @@ export async function requireAdminAsync(
   req: Request,
   envOverride?: AdminEnv
 ): Promise<AuthenticatedAdmin | null> {
-  const admin = requireAdmin(req, envOverride);
+  const admin = requireAdminSync(req, envOverride);
   if (!admin) return null;
   if (await isAdminTokenRevoked(admin.jti)) return null;
   return admin;
 }
 
-export function getAdminSessionFromCookies(): AuthenticatedAdmin | null {
+function getAdminSessionFromCookiesSync(): AuthenticatedAdmin | null {
   try {
     const token = cookies().get(ADMIN_SESSION_COOKIE_NAME)?.value;
     const payload = verifyAdminSessionToken(token);
@@ -262,7 +300,7 @@ export function getAdminSessionFromCookies(): AuthenticatedAdmin | null {
 }
 
 export async function getAdminSessionFromCookiesAsync(): Promise<AuthenticatedAdmin | null> {
-  const admin = getAdminSessionFromCookies();
+  const admin = getAdminSessionFromCookiesSync();
   if (!admin) return null;
   if (await isAdminTokenRevoked(admin.jti)) return null;
   return admin;

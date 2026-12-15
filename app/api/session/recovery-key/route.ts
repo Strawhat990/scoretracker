@@ -1,8 +1,9 @@
 import { NextResponse } from "next/server";
 import { authenticateDevice } from "@/lib/server/auth";
-import { logSecurityEvent } from "@/lib/server/audit";
+import { logSecurityEventBackground } from "@/lib/server/audit";
+import { getServerEnv } from "@/lib/server/env";
 import { getRequestId, logEvent } from "@/lib/server/logger";
-import { verifySameOrigin } from "@/lib/server/origin";
+import { verifyJsonContentType, verifySameOrigin } from "@/lib/server/origin";
 import {
   generateRecoveryKey,
   getClientIpHash,
@@ -19,6 +20,9 @@ export async function POST(req: Request) {
       logEvent("warn", "csrf_origin_rejected", { requestId, route: "/api/session/recovery-key" });
       return NextResponse.json({ error: "Forbidden origin" }, { status: 403 });
     }
+    if (!verifyJsonContentType(req)) {
+      return NextResponse.json({ error: "Unsupported content type" }, { status: 415 });
+    }
     const auth = await authenticateDevice(req);
     if (!auth) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
@@ -33,7 +37,12 @@ export async function POST(req: Request) {
     }
 
     const recoveryKey = generateRecoveryKey();
-    const recoveryKeyHash = hmacHex(normalizeRecoveryKey(recoveryKey), "recovery_key");
+    const { recoveryKeyPepper } = getServerEnv();
+    const recoveryKeyHash = hmacHex(
+      normalizeRecoveryKey(recoveryKey),
+      "recovery_key",
+      recoveryKeyPepper
+    );
 
     const supabase = getSupabaseAdmin();
     const { error } = await supabase
@@ -49,7 +58,7 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: "Failed to generate recovery key" }, { status: 500 });
     }
 
-    await logSecurityEvent({
+    await logSecurityEventBackground({
       eventType: "recovery_key_generated",
       profileId: auth.profileId,
       deviceId: auth.deviceId,

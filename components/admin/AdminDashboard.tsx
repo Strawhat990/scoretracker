@@ -2,7 +2,7 @@
 
 import dynamic from "next/dynamic";
 import Link from "next/link";
-import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { computeGrade, getDefaultSplitUp, hasEnteredMarks } from "@/lib/grading";
 import { fetchWithTimeout, formatUserError } from "@/lib/device";
@@ -119,7 +119,7 @@ interface SupportQueryCardProps {
   onUnauthorized: () => void;
 }
 
-function SupportQueryCard({
+const SupportQueryCard = memo(function SupportQueryCard({
   query,
   linkedProfile,
   onOpenStudent,
@@ -416,7 +416,100 @@ function SupportQueryCard({
       </div>
     </article>
   );
+});
+
+const STUDENTS_PAGE_SIZE = 50;
+
+interface EnrichedProfileRow {
+  profile: AdminProfile;
+  marks: Marks[];
+  marksByCode: Map<string, Marks> | undefined;
+  devices: AdminDevice[];
+  subjectsByCode: Map<string, Subject>;
+  totalTrimSubjects: number;
+  hasCustomSubjects: boolean;
+  avg: number;
+  enteredSubjects: number;
+  trimEvaluatedTotals: [string, number][];
+  anyMarks: boolean;
+  lastSeen: string | null;
+  hasLegacyDevice: boolean;
 }
+
+const StudentRow = memo(function StudentRow({
+  item,
+  onManage,
+}: {
+  item: EnrichedProfileRow;
+  onManage: (profileId: string) => void;
+}) {
+  return (
+    <tr className="border-b border-white/[0.05] transition-colors hover:bg-white/[0.03]">
+      <td className="px-4 py-3">
+        <div className="flex items-center gap-1.5">
+          <p className="font-medium text-white">
+            {item.profile.name || <span className="italic text-white/35">Unnamed</span>}
+          </p>
+          {item.hasCustomSubjects && (
+            <span className="rounded-full border border-[#C81E32]/40 bg-[#C81E32]/20 px-1.5 py-0.5 font-mono text-[9px] text-white">
+              Custom
+            </span>
+          )}
+        </div>
+        <p className="font-mono text-[10px] text-white/30">{item.profile.id.slice(0, 8)}…</p>
+      </td>
+      <td className="px-4 py-3 font-mono text-white/75">{item.profile.reg_no || "—"}</td>
+      <td className="px-4 py-3 text-right font-mono font-semibold text-[#FCA5A5]">
+        {item.avg.toFixed(1)}
+        <span className="text-white/30">/100</span>
+      </td>
+      <td className="px-4 py-3 text-center font-mono text-white/70">
+        {item.enteredSubjects}/{item.totalTrimSubjects}
+      </td>
+      <td className="px-4 py-3">
+        <div className="flex flex-wrap gap-1">
+          {item.profile.hasRecoveryPin && (
+            <span className="rounded-full bg-emerald-500/15 px-2 py-0.5 font-mono text-[10px] text-emerald-300">
+              PIN
+            </span>
+          )}
+          {item.profile.hasRecoveryKey && (
+            <span className="rounded-full bg-[#C81E32]/25 px-2 py-0.5 font-mono text-[10px] text-white">
+              Key
+            </span>
+          )}
+          {!item.profile.hasRecoveryPin && !item.profile.hasRecoveryKey && (
+            <span className="rounded-full bg-amber-500/10 px-2 py-0.5 font-mono text-[10px] text-amber-300/80">
+              None
+            </span>
+          )}
+        </div>
+      </td>
+      <td className="px-4 py-3 text-center font-mono text-white/70">
+        {item.devices.length}
+        {item.hasLegacyDevice && (
+          <span className="ml-1 text-[10px] text-amber-300" title="Legacy unclaimed">
+            *
+          </span>
+        )}
+      </td>
+      <td className="px-4 py-3 font-mono text-[11px] text-white/45">
+        {item.lastSeen
+          ? new Date(item.lastSeen).toLocaleDateString()
+          : item.profile.created_date}
+      </td>
+      <td className="px-4 py-3 text-right">
+        <button
+          type="button"
+          onClick={() => onManage(item.profile.id)}
+          className="inline-flex h-7 items-center justify-center rounded-lg border border-[#C81E32]/45 bg-[#C81E32]/20 px-3 font-mono text-[11px] font-semibold text-white hover:bg-[#C81E32]/35"
+        >
+          Manage
+        </button>
+      </td>
+    </tr>
+  );
+});
 
 export default function AdminDashboard({ username }: AdminDashboardProps) {
   const router = useRouter();
@@ -436,6 +529,19 @@ export default function AdminDashboard({ username }: AdminDashboardProps) {
   const deferredSupportSearch = useDeferredValue(supportSearch);
   const [sortBy, setSortBy] = useState<SortKey>("avg_desc");
   const [selectedProfileId, setSelectedProfileId] = useState<string | null>(null);
+  const [studentPage, setStudentPage] = useState(1);
+
+  const handleManageProfile = useCallback((profileId: string) => {
+    setSelectedProfileId(profileId);
+  }, []);
+
+  const handleUnauthorized = useCallback(() => {
+    router.refresh();
+  }, [router]);
+
+  useEffect(() => {
+    setStudentPage(1);
+  }, [search, filter, sortBy, trimester]);
 
   const loadOverview = useCallback(async () => {
     setError(null);
@@ -725,6 +831,13 @@ export default function AdminDashboard({ username }: AdminDashboardProps) {
         return bTime > aTime ? 1 : bTime < aTime ? -1 : 0;
       });
   }, [enrichedProfiles, filter, deferredSearch, sortBy]);
+
+  const studentTotalPages = Math.max(1, Math.ceil(filteredProfiles.length / STUDENTS_PAGE_SIZE));
+  const clampedStudentPage = Math.min(studentPage, studentTotalPages);
+  const pagedProfiles = useMemo(() => {
+    const start = (clampedStudentPage - 1) * STUDENTS_PAGE_SIZE;
+    return filteredProfiles.slice(start, start + STUDENTS_PAGE_SIZE);
+  }, [filteredProfiles, clampedStudentPage]);
 
   const stats = useMemo(() => {
     let withMarksCount = 0;
@@ -1286,80 +1399,12 @@ export default function AdminDashboard({ username }: AdminDashboardProps) {
                   </tr>
                 </thead>
                 <tbody>
-                  {filteredProfiles.map((item) => (
-                    <tr
+                  {pagedProfiles.map((item) => (
+                    <StudentRow
                       key={item.profile.id}
-                      className="border-b border-white/[0.05] transition-colors hover:bg-white/[0.03]"
-                    >
-                      <td className="px-4 py-3">
-                        <div className="flex items-center gap-1.5">
-                          <p className="font-medium text-white">
-                            {item.profile.name || (
-                              <span className="italic text-white/35">Unnamed</span>
-                            )}
-                          </p>
-                          {item.hasCustomSubjects && (
-                            <span className="rounded-full border border-[#C81E32]/40 bg-[#C81E32]/20 px-1.5 py-0.5 font-mono text-[9px] text-white">
-                              Custom
-                            </span>
-                          )}
-                        </div>
-                        <p className="font-mono text-[10px] text-white/30">
-                          {item.profile.id.slice(0, 8)}…
-                        </p>
-                      </td>
-                      <td className="px-4 py-3 font-mono text-white/75">
-                        {item.profile.reg_no || "—"}
-                      </td>
-                      <td className="px-4 py-3 text-right font-mono font-semibold text-[#FCA5A5]">
-                        {item.avg.toFixed(1)}
-                        <span className="text-white/30">/100</span>
-                      </td>
-                      <td className="px-4 py-3 text-center font-mono text-white/70">
-                        {item.enteredSubjects}/{item.totalTrimSubjects}
-                      </td>
-                      <td className="px-4 py-3">
-                        <div className="flex flex-wrap gap-1">
-                          {item.profile.hasRecoveryPin && (
-                            <span className="rounded-full bg-emerald-500/15 px-2 py-0.5 font-mono text-[10px] text-emerald-300">
-                              PIN
-                            </span>
-                          )}
-                          {item.profile.hasRecoveryKey && (
-                            <span className="rounded-full bg-[#C81E32]/25 px-2 py-0.5 font-mono text-[10px] text-white">
-                              Key
-                            </span>
-                          )}
-                          {!item.profile.hasRecoveryPin && !item.profile.hasRecoveryKey && (
-                            <span className="rounded-full bg-amber-500/10 px-2 py-0.5 font-mono text-[10px] text-amber-300/80">
-                              None
-                            </span>
-                          )}
-                        </div>
-                      </td>
-                      <td className="px-4 py-3 text-center font-mono text-white/70">
-                        {item.devices.length}
-                        {item.hasLegacyDevice && (
-                          <span className="ml-1 text-[10px] text-amber-300" title="Legacy unclaimed">
-                            *
-                          </span>
-                        )}
-                      </td>
-                      <td className="px-4 py-3 font-mono text-[11px] text-white/45">
-                        {item.lastSeen
-                          ? new Date(item.lastSeen).toLocaleDateString()
-                          : item.profile.created_date}
-                      </td>
-                      <td className="px-4 py-3 text-right">
-                        <button
-                          type="button"
-                          onClick={() => setSelectedProfileId(item.profile.id)}
-                          className="inline-flex h-7 items-center justify-center rounded-lg border border-[#C81E32]/45 bg-[#C81E32]/20 px-3 font-mono text-[11px] font-semibold text-white hover:bg-[#C81E32]/35"
-                        >
-                          Manage
-                        </button>
-                      </td>
-                    </tr>
+                      item={item}
+                      onManage={handleManageProfile}
+                    />
                   ))}
                   {filteredProfiles.length === 0 && (
                     <tr>
@@ -1371,6 +1416,36 @@ export default function AdminDashboard({ username }: AdminDashboardProps) {
                 </tbody>
               </table>
             </div>
+            {filteredProfiles.length > STUDENTS_PAGE_SIZE && (
+              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-white/10 px-4 py-2.5 font-mono text-[11px] text-white/60">
+                <span>
+                  Showing {(clampedStudentPage - 1) * STUDENTS_PAGE_SIZE + 1}–
+                  {Math.min(clampedStudentPage * STUDENTS_PAGE_SIZE, filteredProfiles.length)} of{" "}
+                  {filteredProfiles.length}
+                </span>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={clampedStudentPage <= 1}
+                    onClick={() => setStudentPage((p) => Math.max(1, p - 1))}
+                    className="inline-flex h-7 items-center rounded-lg border border-white/15 bg-white/[0.04] px-2.5 text-white/75 hover:bg-white/10 disabled:opacity-40"
+                  >
+                    Prev
+                  </button>
+                  <span>
+                    Page {clampedStudentPage}/{studentTotalPages}
+                  </span>
+                  <button
+                    type="button"
+                    disabled={clampedStudentPage >= studentTotalPages}
+                    onClick={() => setStudentPage((p) => Math.min(studentTotalPages, p + 1))}
+                    className="inline-flex h-7 items-center rounded-lg border border-white/15 bg-white/[0.04] px-2.5 text-white/75 hover:bg-white/10 disabled:opacity-40"
+                  >
+                    Next
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
         </section>
       )}
@@ -1494,10 +1569,10 @@ export default function AdminDashboard({ username }: AdminDashboardProps) {
                   key={q.id}
                   query={q}
                   linkedProfile={q.profile_id ? (profileById.get(q.profile_id) ?? null) : null}
-                  onOpenStudent={(pid) => setSelectedProfileId(pid)}
+                  onOpenStudent={handleManageProfile}
                   onUpdated={handleSupportUpdated}
                   onDeleted={handleSupportDeleted}
-                  onUnauthorized={() => router.refresh()}
+                  onUnauthorized={handleUnauthorized}
                 />
               ))}
             </div>

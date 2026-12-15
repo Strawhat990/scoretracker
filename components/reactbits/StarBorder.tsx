@@ -477,7 +477,7 @@ const StarBorder = <T extends React.ElementType = 'button'>({
         resizePending = false;
         applyMeasure();
       }
-      if (!alive) return;
+      if (!alive || document.hidden) return;
       const s = settingsRef.current;
       const dt = Math.min(0.05, Math.max(0.001, (now - last) / 1000));
       last = now;
@@ -546,11 +546,11 @@ const StarBorder = <T extends React.ElementType = 'button'>({
         dust.length > 0;
       const moving = Math.abs(state.motion) > 0.05 || cruise !== 0 || state.lap >= 0;
       const showing = state.reveal > 0.002 || revealTarget > 0;
-      if (state.visible && (settling || (moving && showing) || state.hovered)) raf = requestAnimationFrame(frame);
+      if (state.visible && !document.hidden && (settling || (moving && showing) || state.hovered)) raf = requestAnimationFrame(frame);
     };
 
     const wake = () => {
-      if (raf || !alive || !state.visible) return;
+      if (raf || !alive || !state.visible || document.hidden) return;
       last = performance.now();
       raf = requestAnimationFrame(frame);
     };
@@ -604,6 +604,10 @@ const StarBorder = <T extends React.ElementType = 'button'>({
       if (state.visible) wake();
     });
     visibility.observe(root);
+    const onVisibility = () => {
+      if (!document.hidden && state.visible) wake();
+    };
+    document.addEventListener('visibilitychange', onVisibility);
     root.addEventListener('pointerenter', onEnter);
     root.addEventListener('pointerleave', onLeave);
     root.addEventListener('pointerdown', onDown);
@@ -618,6 +622,7 @@ const StarBorder = <T extends React.ElementType = 'button'>({
       cancelAnimationFrame(raf);
       resizeObserver.disconnect();
       visibility.disconnect();
+      document.removeEventListener('visibilitychange', onVisibility);
       root.removeEventListener('pointerenter', onEnter);
       root.removeEventListener('pointerleave', onLeave);
       root.removeEventListener('pointerdown', onDown);
@@ -629,7 +634,7 @@ const StarBorder = <T extends React.ElementType = 'button'>({
 
   useEffect(() => {
     wakeRef.current?.();
-  });
+  }, [theme, color, trailColor, duration, thickness, radius, trailLength, stars, glow, sparkle, direction, hover, clickPulse]);
 
   return (
     <Component

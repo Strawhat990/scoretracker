@@ -8,7 +8,7 @@
     "start": "next start",
     "lint": "next lint",
     "test": "vitest run",
-    "electron:compile": "tsc --project electron/tsconfig.json && node -e \"require('fs').copyFileSync('electron/offline.html','dist-electron/offline.html')\"",
+    "electron:compile": "tsc --project electron/tsconfig.json && node -e \"const fs=require('fs');fs.mkdirSync('dist-electron/resources',{recursive:true});fs.copyFileSync('electron/offline.html','dist-electron/offline.html');fs.copyFileSync('electron/offline.js','dist-electron/offline.js');fs.copyFileSync('electron/resources/icon.png','dist-electron/resources/icon.png')\"",
     "electron:dev": "npm run electron:compile && electron dist-electron/main.js",
     "electron:build": "npm run electron:compile && electron-builder --config electron-builder.json",
     "electron:build:win": "npm run electron:compile && electron-builder --win --config electron-builder.json"

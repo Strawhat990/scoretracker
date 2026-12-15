@@ -19,7 +19,8 @@ const RESERVED_MARK_META_KEYS = new Set([
 ]);
 
 function hasForbiddenObjectKeys(value: unknown, depth = 0): boolean {
-  if (depth > 20 || value === null || typeof value !== "object") return false;
+  if (depth > 20) return true;
+  if (value === null || typeof value !== "object") return false;
   if (Array.isArray(value)) {
     return value.some((item) => hasForbiddenObjectKeys(item, depth + 1));
   }
@@ -131,6 +132,7 @@ export const sessionInitSchema = z
   .object({
     legacyDeviceId: uuidSchema.optional(),
     deviceSecret: z.string().min(16).max(256).optional(),
+    includeDashboard: z.boolean().optional(),
   })
   .strict();
 
@@ -166,7 +168,11 @@ export const profileUpdateSchema = z
       .pipe(z.string().regex(/^\d{4,6}$/, "Recovery PIN must be 4 to 6 digits"))
       .optional(),
   })
-  .strict();
+  .strict()
+  .refine(
+    (d) => d.name !== undefined || d.reg_no !== undefined || d.recoveryPin !== undefined,
+    "At least one field to update is required"
+  );
 
 export const syncRedeemSchema = z
   .object({
@@ -236,7 +242,16 @@ export const adminProfilePatchSchema = z
     clearRecoveryPin: z.boolean().optional(),
     clearRecoveryKey: z.boolean().optional(),
   })
-  .strict();
+  .strict()
+  .refine(
+    (d) =>
+      d.name !== undefined ||
+      d.reg_no !== undefined ||
+      d.recoveryPin !== undefined ||
+      d.clearRecoveryPin !== undefined ||
+      d.clearRecoveryKey !== undefined,
+    "At least one profile field to update is required"
+  );
 
 export const adminMarksPatchSchema = marksPatchSchema;
 
@@ -342,7 +357,10 @@ export const subjectSubItemsSchema = z
           .max(48)
           .transform(canonicalizeIdentifier)
           .pipe(z.string().regex(COMPONENT_KEY_RE))
-          .refine((k) => !RESERVED_MARK_META_KEYS.has(k), "Reserved sub-item key")
+          .refine(
+            (k) => !RESERVED_MARK_META_KEYS.has(k) && !LEGACY_MARK_KEYS.has(k),
+            "Reserved sub-item key"
+          )
       )
       .max(20)
       .optional(),

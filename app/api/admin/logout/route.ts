@@ -13,25 +13,46 @@ export const dynamic = "force-dynamic";
 
 export async function POST(req: Request) {
   const requestId = getRequestId(req);
-  if (!verifySameOriginStrict(req)) {
-    logEvent("warn", "csrf_origin_rejected", { requestId, route: "/api/admin/logout" });
-    return NextResponse.json({ error: "Forbidden origin" }, { status: 403 });
-  }
+  try {
+    if (!verifySameOriginStrict(req)) {
+      logEvent("warn", "csrf_origin_rejected", { requestId, route: "/api/admin/logout" });
+      return NextResponse.json({ error: "Forbidden origin" }, { status: 403 });
+    }
 
-  const admin = await requireAdminAsync(req);
-  if (admin) {
-    await revokeAdminToken(admin.jti, admin.exp);
-    await logSecurityEvent({
-      eventType: "admin_logout",
-      ipHash: getClientIpHash(req),
-      metadata: { username: admin.username },
+    const admin = await requireAdminAsync(req);
+    if (admin) {
+      const revoked = await revokeAdminToken(admin.jti, admin.exp);
+      if (!revoked.ok) {
+        logEvent("error", "admin_logout_revocation_failed", {
+          requestId,
+          route: "/api/admin/logout",
+          username: admin.username,
+        });
+      }
+      await logSecurityEvent({
+        eventType: "admin_logout",
+        ipHash: getClientIpHash(req),
+        metadata: { username: admin.username, revokedPersisted: revoked.ok },
+      });
+    }
+
+    const res = NextResponse.json(
+      { ok: true },
+      { headers: { "Cache-Control": "no-store", "x-request-id": requestId } }
+    );
+    clearAdminSessionCookie(res);
+    return res;
+  } catch (err) {
+    logEvent("error", "admin_logout_error", {
+      requestId,
+      route: "/api/admin/logout",
+      err,
     });
+    const res = NextResponse.json(
+      { error: "Failed to sign out cleanly" },
+      { status: 500, headers: { "Cache-Control": "no-store", "x-request-id": requestId } }
+    );
+    clearAdminSessionCookie(res);
+    return res;
   }
-
-  const res = NextResponse.json(
-    { ok: true },
-    { headers: { "Cache-Control": "no-store" } }
-  );
-  clearAdminSessionCookie(res);
-  return res;
 }

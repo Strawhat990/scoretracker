@@ -1,10 +1,11 @@
 import { NextResponse } from "next/server";
 import { requireAdminAsync } from "@/lib/server/adminAuth";
-import { logSecurityEvent } from "@/lib/server/audit";
+import { logSecurityEventBackground } from "@/lib/server/audit";
 import { getClientIpHash, hashSecretScrypt } from "@/lib/server/crypto";
 import { getRequestId, logEvent } from "@/lib/server/logger";
 import { verifyJsonContentType, verifySameOriginStrict } from "@/lib/server/origin";
 import { checkRegNoCollision } from "@/lib/server/profileHelpers";
+import { checkMemoryRateLimit } from "@/lib/server/rateLimit";
 import { getSupabaseAdmin } from "@/lib/server/supabaseAdmin";
 import { adminProfilePatchSchema, readJsonBody, uuidSchema } from "@/lib/server/validation";
 
@@ -26,6 +27,13 @@ export async function PATCH(
     const admin = await requireAdminAsync(req);
     if (!admin) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    }
+    const adminRl = checkMemoryRateLimit(`admin_mut:${admin.username}`, 120, 60);
+    if (!adminRl.allowed) {
+      return NextResponse.json(
+        { error: "Too many admin actions. Please pause briefly." },
+        { status: 429, headers: { "Retry-After": String(adminRl.retryAfterSeconds) } }
+      );
     }
 
     const profileId = context.params.profileId?.trim();
@@ -105,7 +113,7 @@ export async function PATCH(
       return NextResponse.json({ error: "Failed to update profile" }, { status: 500 });
     }
 
-    await logSecurityEvent({
+    await logSecurityEventBackground({
       eventType: "admin_profile_updated",
       profileId,
       ipHash: getClientIpHash(req),
@@ -143,6 +151,13 @@ export async function DELETE(
     if (!admin) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
+    const adminRl = checkMemoryRateLimit(`admin_mut:${admin.username}`, 120, 60);
+    if (!adminRl.allowed) {
+      return NextResponse.json(
+        { error: "Too many admin actions. Please pause briefly." },
+        { status: 429, headers: { "Retry-After": String(adminRl.retryAfterSeconds) } }
+      );
+    }
 
     const profileId = context.params.profileId?.trim();
     if (!uuidSchema.safeParse(profileId).success) {
@@ -174,14 +189,14 @@ export async function DELETE(
       return NextResponse.json({ error: "Failed to delete profile" }, { status: 500 });
     }
 
-    await logSecurityEvent({
+    await logSecurityEventBackground({
       eventType: "admin_profile_deleted",
       ipHash: getClientIpHash(req),
       metadata: {
         admin: admin.username,
         deletedProfileId: profileId,
-        name: existing.name,
-        reg_no: existing.reg_no,
+        hadName: Boolean(existing.name),
+        hadRegNo: Boolean(existing.reg_no),
       },
     });
 

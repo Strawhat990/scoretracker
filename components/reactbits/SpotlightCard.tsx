@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useMemo, useRef } from 'react';
 
 export type SpotlightShape = 'circle' | 'beam';
 
@@ -77,6 +77,59 @@ const falloff = (color: string, softness: number) => {
   return list.join(', ');
 };
 
+type SpotlightSubscriber = {
+  onMove: (x: number, y: number, target: EventTarget | null) => void;
+  onOut: () => void;
+  onUp: (pointerType: string) => void;
+  onScroll: () => void;
+  onVisibility: () => void;
+};
+
+const spotlightSubscribers = new Set<SpotlightSubscriber>();
+let globalListenersAttached = false;
+
+const handleGlobalMove = (event: PointerEvent) => {
+  spotlightSubscribers.forEach(sub => sub.onMove(event.clientX, event.clientY, event.target));
+};
+const handleGlobalOut = (event: PointerEvent) => {
+  if (event.relatedTarget) return;
+  spotlightSubscribers.forEach(sub => sub.onOut());
+};
+const handleGlobalUp = (event: PointerEvent) => {
+  spotlightSubscribers.forEach(sub => sub.onUp(event.pointerType));
+};
+const handleGlobalScroll = () => {
+  spotlightSubscribers.forEach(sub => sub.onScroll());
+};
+const handleGlobalVisibility = () => {
+  if (!document.hidden) spotlightSubscribers.forEach(sub => sub.onVisibility());
+};
+
+function subscribeSpotlight(sub: SpotlightSubscriber): () => void {
+  spotlightSubscribers.add(sub);
+  if (!globalListenersAttached && typeof window !== 'undefined') {
+    globalListenersAttached = true;
+    window.addEventListener('pointermove', handleGlobalMove, { passive: true });
+    window.addEventListener('pointerup', handleGlobalUp, { passive: true });
+    window.addEventListener('pointercancel', handleGlobalUp, { passive: true });
+    window.addEventListener('scroll', handleGlobalScroll, { capture: true, passive: true });
+    document.addEventListener('pointerout', handleGlobalOut);
+    document.addEventListener('visibilitychange', handleGlobalVisibility);
+  }
+  return () => {
+    spotlightSubscribers.delete(sub);
+    if (spotlightSubscribers.size === 0 && globalListenersAttached && typeof window !== 'undefined') {
+      globalListenersAttached = false;
+      window.removeEventListener('pointermove', handleGlobalMove);
+      window.removeEventListener('pointerup', handleGlobalUp);
+      window.removeEventListener('pointercancel', handleGlobalUp);
+      window.removeEventListener('scroll', handleGlobalScroll, { capture: true });
+      document.removeEventListener('pointerout', handleGlobalOut);
+      document.removeEventListener('visibilitychange', handleGlobalVisibility);
+    }
+  };
+}
+
 const SpotlightCard = ({
   children,
   className = '',
@@ -103,10 +156,12 @@ const SpotlightCard = ({
   const palette = THEMES[theme] ?? THEMES.dark;
   const color = spotlightColor ?? palette.light;
   const form = SHAPES.includes(shape) ? shape : 'circle';
+  const fill = useMemo(() => falloff(color, softness), [color, softness]);
+  const edge = useMemo(() => falloff(color, 1), [color]);
   const settings: Settings = {
     shape: form,
-    fill: falloff(color, softness),
-    edge: falloff(color, 1),
+    fill,
+    edge,
     size: Math.max(20, spotlightSize),
     intensity: clamp(intensity, 0, 1) * palette.fill,
     borderGlow: clamp(borderGlow, 0, 1) * palette.edge,
@@ -121,7 +176,7 @@ const SpotlightCard = ({
 
   useEffect(() => {
     wakeRef.current?.();
-  });
+  }, [color, softness, spotlightSize, intensity, borderGlow, proximity, smoothing, ambient, flare, grain, form]);
 
   useEffect(() => {
     const root = rootRef.current;
@@ -173,32 +228,35 @@ const SpotlightCard = ({
 
     const tick = (now: number) => {
       raf = 0;
-      if (!alive) return;
+      if (!alive || document.hidden) return;
       const s = settingsRef.current;
       const dt = Math.min(0.05, Math.max(0.001, (now - last) / 1000));
       last = now;
-      const rect = root.getBoundingClientRect();
+      const hasFocus = Boolean(focus && root.contains(focus));
       let tx = state.x;
       let ty = state.y;
       let target = 0;
-      if (focus && root.contains(focus)) {
-        const box = focus.getBoundingClientRect();
-        tx = box.left + box.width / 2 - rect.left;
-        ty = box.top + box.height / 2 - rect.top;
-        target = 1;
-      } else if (pointer.active) {
-        tx = pointer.x - rect.left;
-        ty = pointer.y - rect.top;
-        const gap = Math.hypot(Math.max(0, -tx, tx - rect.width), Math.max(0, -ty, ty - rect.height));
-        if (gap === 0) target = 1;
-        else if (s.proximity > 0) target = Math.max(0, 1 - gap / s.proximity) ** 2;
-      }
-      if (target < 0.6 && s.ambient && state.visible) {
-        if (!reduce) state.time += dt;
-        const drift = 0.6 - target;
-        tx += (rect.width * (0.5 + 0.34 * Math.sin(state.time * 0.43)) - tx) * (drift / 0.6);
-        ty += (rect.height * (0.5 + 0.3 * Math.sin(state.time * 0.61 + 1.3)) - ty) * (drift / 0.6);
-        target = 0.6;
+      if (state.visible || hasFocus) {
+        const rect = root.getBoundingClientRect();
+        if (hasFocus && focus) {
+          const box = focus.getBoundingClientRect();
+          tx = box.left + box.width / 2 - rect.left;
+          ty = box.top + box.height / 2 - rect.top;
+          target = 1;
+        } else if (pointer.active) {
+          tx = pointer.x - rect.left;
+          ty = pointer.y - rect.top;
+          const gap = Math.hypot(Math.max(0, -tx, tx - rect.width), Math.max(0, -ty, ty - rect.height));
+          if (gap === 0) target = 1;
+          else if (s.proximity > 0) target = Math.max(0, 1 - gap / s.proximity) ** 2;
+        }
+        if (target < 0.6 && s.ambient && state.visible) {
+          if (!reduce) state.time += dt;
+          const drift = 0.6 - target;
+          tx += (rect.width * (0.5 + 0.34 * Math.sin(state.time * 0.43)) - tx) * (drift / 0.6);
+          ty += (rect.height * (0.5 + 0.3 * Math.sin(state.time * 0.61 + 1.3)) - ty) * (drift / 0.6);
+          target = 0.6;
+        }
       }
       if (state.presence < 0.02 && target > 0 && !s.ambient) {
         state.x = tx;
@@ -220,20 +278,24 @@ const SpotlightCard = ({
     };
 
     const wake = () => {
-      if (raf || !alive) return;
+      if (raf || !alive || document.hidden) return;
       last = performance.now();
       raf = requestAnimationFrame(tick);
     };
     wakeRef.current = wake;
 
-    const onMove = (event: PointerEvent) => {
-      pointer.x = event.clientX;
-      pointer.y = event.clientY;
+    const onMove = (clientX: number, clientY: number, target: EventTarget | null) => {
+      pointer.x = clientX;
+      pointer.y = clientY;
       pointer.active = true;
-      if (state.presence > 0 || settingsRef.current.proximity > 0 || root.contains(event.target as Node | null)) wake();
+      if (
+        state.visible &&
+        (state.presence > 0 || settingsRef.current.proximity > 0 || root.contains(target as Node | null))
+      ) {
+        wake();
+      }
     };
-    const onOut = (event: PointerEvent) => {
-      if (event.relatedTarget) return;
+    const onOut = () => {
       pointer.active = false;
       wake();
     };
@@ -244,9 +306,9 @@ const SpotlightCard = ({
       state.pressed = true;
       wake();
     };
-    const onUp = (event: PointerEvent) => {
-      if (event.pointerType !== 'mouse') pointer.active = false;
-      if (!state.pressed && event.pointerType === 'mouse') return;
+    const onUp = (pointerType: string) => {
+      if (pointerType !== 'mouse') pointer.active = false;
+      if (!state.pressed && pointerType === 'mouse') return;
       state.pressed = false;
       wake();
     };
@@ -261,7 +323,10 @@ const SpotlightCard = ({
       wake();
     };
     const onScroll = () => {
-      if (pointer.active || state.presence > 0) wake();
+      if (state.visible && (pointer.active || state.presence > 0)) wake();
+    };
+    const onVisibility = () => {
+      if (state.visible) wake();
     };
 
     const observer = new IntersectionObserver(entries => {
@@ -269,11 +334,7 @@ const SpotlightCard = ({
       if (state.visible) wake();
     });
     observer.observe(root);
-    window.addEventListener('pointermove', onMove);
-    window.addEventListener('pointerup', onUp);
-    window.addEventListener('pointercancel', onUp);
-    window.addEventListener('scroll', onScroll, { capture: true, passive: true });
-    document.addEventListener('pointerout', onOut);
+    const unsubscribe = subscribeSpotlight({ onMove, onOut, onUp, onScroll, onVisibility });
     root.addEventListener('pointerdown', onDown);
     root.addEventListener('focusin', onFocusIn);
     root.addEventListener('focusout', onFocusOut);
@@ -283,11 +344,7 @@ const SpotlightCard = ({
       alive = false;
       cancelAnimationFrame(raf);
       observer.disconnect();
-      window.removeEventListener('pointermove', onMove);
-      window.removeEventListener('pointerup', onUp);
-      window.removeEventListener('pointercancel', onUp);
-      window.removeEventListener('scroll', onScroll, { capture: true });
-      document.removeEventListener('pointerout', onOut);
+      unsubscribe();
       root.removeEventListener('pointerdown', onDown);
       root.removeEventListener('focusin', onFocusIn);
       root.removeEventListener('focusout', onFocusOut);

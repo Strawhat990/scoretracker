@@ -64,18 +64,6 @@ export async function POST(req: Request) {
       );
     }
 
-    const [dbRl, globalRl] = await Promise.all([
-      checkRateLimit(`support_submit:${rlKey}`, 15, 3600, true),
-      checkRateLimit("support_global", 60, 3600, true),
-    ]);
-    if (!dbRl.allowed || !globalRl.allowed) {
-      const retryAfter = Math.max(dbRl.retryAfterSeconds, globalRl.retryAfterSeconds);
-      return NextResponse.json(
-        { error: "Too many support requests. Please try again later." },
-        { status: 429, headers: { "Retry-After": String(retryAfter) } }
-      );
-    }
-
     const bodyResult = await readJsonBody(req, { maxBytes: 24_576 });
     if (!bodyResult.ok) {
       return NextResponse.json({ error: bodyResult.error }, { status: bodyResult.status });
@@ -89,15 +77,20 @@ export async function POST(req: Request) {
       );
     }
 
-    let auth: { deviceId: string; profileId: string } | null = null;
-    try {
-      const session = await authenticateDevice(req);
-      if (session) {
-        auth = { deviceId: session.deviceId, profileId: session.profileId };
-      }
-    } catch {
-      auth = null;
+    const [dbRl, globalRl, session] = await Promise.all([
+      checkRateLimit(`support_submit:${rlKey}`, 15, 3600, true),
+      checkRateLimit("support_global", 60, 3600, true),
+      authenticateDevice(req).catch(() => null),
+    ]);
+    if (!dbRl.allowed || !globalRl.allowed) {
+      const retryAfter = Math.max(dbRl.retryAfterSeconds, globalRl.retryAfterSeconds);
+      return NextResponse.json(
+        { error: "Too many support requests. Please try again later." },
+        { status: 429, headers: { "Retry-After": String(retryAfter) } }
+      );
     }
+
+    const auth = session ? { deviceId: session.deviceId, profileId: session.profileId } : null;
 
     const supabase = getSupabaseAdmin();
     const { data: inserted, error: insErr } = await supabase

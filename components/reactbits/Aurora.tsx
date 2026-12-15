@@ -350,6 +350,7 @@ const Aurora = ({
       return rgb;
     };
     const palette = new Float32Array(MAX_STOPS * 3);
+    let cachedStopsKey = '';
 
     const view = { width: 1, height: 1 };
     const pointer = { x: 0, y: 0, inside: false };
@@ -366,7 +367,12 @@ const Aurora = ({
 
     const render = () => {
       const s = settingsRef.current;
-      unwrapHues(s.stops.map(value => toOklch(parse(value)))).forEach((stop, index) => palette.set(stop, index * 3));
+      const stopsKey = s.stops.join('|');
+      if (stopsKey !== cachedStopsKey) {
+        cachedStopsKey = stopsKey;
+        palette.fill(0);
+        unwrapHues(s.stops.map(value => toOklch(parse(value)))).forEach((stop, index) => palette.set(stop, index * 3));
+      }
       const reveal = state.reveal;
       gl.viewport(0, 0, canvas.width, canvas.height);
       gl.useProgram(program.program);
@@ -394,7 +400,12 @@ const Aurora = ({
       raf = 0;
       if (!visible || document.hidden) return;
       const s = settingsRef.current;
-      const dt = last ? clamp((now - last) / 1000, 0.0005, 0.05) : 1 / 60;
+      const engaged = s.mouseInteraction && pointer.inside && !reduce;
+      if (last && now - last < 32 && !engaged && state.reach < 0.01 && state.reveal >= 1 && !s.paused) {
+        raf = requestAnimationFrame(frame);
+        return;
+      }
+      const dt = last ? clamp((now - last) / 1000, 0.0005, 0.08) : 1 / 60;
       last = now;
       if (s.paused) {
         state.reveal = 1;
@@ -404,7 +415,6 @@ const Aurora = ({
       }
       const motion = reduce ? 0 : 1;
       state.clock += dt * s.speed * motion;
-      const engaged = s.mouseInteraction && pointer.inside && !reduce;
       const follow = 1 - Math.exp(-dt / 0.6);
       if (engaged) {
         const tx = (pointer.x - view.width / 2) / view.height;
@@ -463,6 +473,27 @@ const Aurora = ({
       wake();
     };
 
+    let pointerBound = false;
+    const syncPointerListeners = () => {
+      const wantsPointer = settingsRef.current.mouseInteraction;
+      if (wantsPointer && !pointerBound) {
+        pointerBound = true;
+        window.addEventListener('pointermove', onPointerMove, { passive: true });
+        window.addEventListener('pointerdown', onPointerMove, { passive: true });
+        window.addEventListener('pointerup', onPointerUp, { passive: true });
+        window.addEventListener('pointercancel', onPointerUp, { passive: true });
+        document.documentElement.addEventListener('pointerleave', onPointerLeave);
+      } else if (!wantsPointer && pointerBound) {
+        pointerBound = false;
+        pointer.inside = false;
+        window.removeEventListener('pointermove', onPointerMove);
+        window.removeEventListener('pointerdown', onPointerMove);
+        window.removeEventListener('pointerup', onPointerUp);
+        window.removeEventListener('pointercancel', onPointerUp);
+        document.documentElement.removeEventListener('pointerleave', onPointerLeave);
+      }
+    };
+
     const resizeObserver = new ResizeObserver(resize);
     resizeObserver.observe(container);
     const intersection = new IntersectionObserver(entries => {
@@ -473,16 +504,13 @@ const Aurora = ({
       }
     });
     intersection.observe(container);
-    window.addEventListener('pointermove', onPointerMove, { passive: true });
-    window.addEventListener('pointerdown', onPointerMove, { passive: true });
-    window.addEventListener('pointerup', onPointerUp, { passive: true });
-    window.addEventListener('pointercancel', onPointerUp, { passive: true });
-    document.documentElement.addEventListener('pointerleave', onPointerLeave);
+    syncPointerListeners();
     document.addEventListener('visibilitychange', onVisibility);
     resize();
 
     let lastDpr = settingsRef.current.dpr;
     wakeRef.current = () => {
+      syncPointerListeners();
       const s = settingsRef.current;
       if (s.dpr !== lastDpr) {
         lastDpr = s.dpr;
@@ -498,11 +526,13 @@ const Aurora = ({
       wakeRef.current = null;
       resizeObserver.disconnect();
       intersection.disconnect();
-      window.removeEventListener('pointermove', onPointerMove);
-      window.removeEventListener('pointerdown', onPointerMove);
-      window.removeEventListener('pointerup', onPointerUp);
-      window.removeEventListener('pointercancel', onPointerUp);
-      document.documentElement.removeEventListener('pointerleave', onPointerLeave);
+      if (pointerBound) {
+        window.removeEventListener('pointermove', onPointerMove);
+        window.removeEventListener('pointerdown', onPointerMove);
+        window.removeEventListener('pointerup', onPointerUp);
+        window.removeEventListener('pointercancel', onPointerUp);
+        document.documentElement.removeEventListener('pointerleave', onPointerLeave);
+      }
       document.removeEventListener('visibilitychange', onVisibility);
       gl.deleteProgram(program.program);
       gl.deleteBuffer(buffer);
@@ -513,7 +543,25 @@ const Aurora = ({
 
   useEffect(() => {
     wakeRef.current?.();
-  });
+  }, [
+    amplitude,
+    blend,
+    speed,
+    time,
+    height,
+    scale,
+    glow,
+    brightness,
+    layers,
+    direction,
+    mouseInteraction,
+    intro,
+    opacity,
+    lightMode,
+    paused,
+    dpr,
+    colorStops
+  ]);
 
   return (
     <div

@@ -40,7 +40,7 @@ export async function GET(req: Request) {
     const supabase = getSupabaseAdmin();
     const { error } = await supabase
       .from("subjects")
-      .select("code", { head: true, count: "exact" })
+      .select("code")
       .limit(1);
 
     const latencyMs = Date.now() - startedAt;

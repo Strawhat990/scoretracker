@@ -1,10 +1,10 @@
 import { NextResponse } from "next/server";
 import { authenticateDevice } from "@/lib/server/auth";
-import { logSecurityEvent } from "@/lib/server/audit";
+import { logSecurityEventBackground } from "@/lib/server/audit";
 import { getClientIpHash } from "@/lib/server/crypto";
 import { getRequestId, logEvent } from "@/lib/server/logger";
 import { allocateSyncCode } from "@/lib/server/marksHelpers";
-import { verifySameOrigin } from "@/lib/server/origin";
+import { verifyJsonContentType, verifySameOrigin } from "@/lib/server/origin";
 import { checkRateLimit } from "@/lib/server/rateLimit";
 import { getSupabaseAdmin } from "@/lib/server/supabaseAdmin";
 
@@ -14,6 +14,9 @@ export async function POST(req: Request) {
     if (!verifySameOrigin(req)) {
       logEvent("warn", "csrf_origin_rejected", { requestId, route: "/api/sync/create" });
       return NextResponse.json({ error: "Forbidden origin" }, { status: 403 });
+    }
+    if (!verifyJsonContentType(req)) {
+      return NextResponse.json({ error: "Unsupported content type" }, { status: 415 });
     }
     const auth = await authenticateDevice(req);
     if (!auth) {
@@ -35,7 +38,7 @@ export async function POST(req: Request) {
     }
     const code = allocated.code;
 
-    await logSecurityEvent({
+    await logSecurityEventBackground({
       eventType: "sync_code_created",
       profileId: auth.profileId,
       deviceId: auth.deviceId,

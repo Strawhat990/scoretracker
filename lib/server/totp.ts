@@ -204,13 +204,26 @@ export async function verifyTotpCodeAsync(
           p_max: 1,
           p_window_seconds: TOTP_REPLAY_TTL_SECONDS,
         });
-        if (!error && Array.isArray(data) && data.length > 0) {
+        if (error || !Array.isArray(data) || data.length === 0) {
+          if (process.env.NODE_ENV === "production") {
+            console.error("TOTP replay check RPC failed in production; failing closed:", error?.message);
+            return false;
+          }
+        } else {
           const allowed = Boolean((data[0] as { allowed?: unknown })?.allowed);
           if (!allowed) return false;
         }
+        // Also burn backward drift step in DB so cross-lambda step-1 replay is rejected
+        persistAcceptedTotpStep(matched.secretId, matched.step - 1);
+      } else if (process.env.NODE_ENV === "production") {
+        return false;
       }
-    } catch {
-      /* fall back to in-memory replay check when DB is unavailable */
+    } catch (err) {
+      if (process.env.NODE_ENV === "production") {
+        console.error("TOTP replay check error in production; failing closed:", err);
+        return false;
+      }
+      /* fall back to in-memory replay check when DB is unavailable in dev/test */
     }
   }
 

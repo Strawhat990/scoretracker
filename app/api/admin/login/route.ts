@@ -1,11 +1,11 @@
 import { NextResponse } from "next/server";
-import { attachAdminSessionCookie, verifyAdminCredentials } from "@/lib/server/adminAuth";
-import { logSecurityEvent } from "@/lib/server/audit";
+import { attachAdminSessionCookie, verifyAdminCredentialsAsync } from "@/lib/server/adminAuth";
+import { logSecurityEventBackground } from "@/lib/server/audit";
 import { getClientIpHash } from "@/lib/server/crypto";
 import { getAdminEnv } from "@/lib/server/env";
 import { getRequestId, logEvent } from "@/lib/server/logger";
 import { verifyJsonContentType, verifySameOriginStrict } from "@/lib/server/origin";
-import { checkRateLimit } from "@/lib/server/rateLimit";
+import { checkMemoryRateLimit, checkRateLimit } from "@/lib/server/rateLimit";
 import { verifyTotpCodeAsync } from "@/lib/server/totp";
 import { adminLoginSchema, readJsonBody } from "@/lib/server/validation";
 
@@ -33,6 +33,38 @@ export async function POST(req: Request) {
     }
 
     const ipHash = getClientIpHash(req);
+    const memRl = checkMemoryRateLimit(`admin_login_mem:${ipHash}`, 15, 60);
+    if (!memRl.allowed) {
+      return NextResponse.json(
+        { error: "Too many login attempts. Please wait briefly." },
+        {
+          status: 429,
+          headers: {
+            "Retry-After": String(memRl.retryAfterSeconds),
+            "Cache-Control": "no-store",
+            "x-request-id": requestId,
+          },
+        }
+      );
+    }
+
+    const bodyResult = await readJsonBody(req, { maxBytes: 8192 });
+    if (!bodyResult.ok) {
+      return NextResponse.json(
+        { error: bodyResult.error },
+        { status: bodyResult.status, headers: { "Cache-Control": "no-store" } }
+      );
+    }
+    const rawBody = bodyResult.data;
+
+    const parsed = adminLoginSchema.safeParse(rawBody);
+    if (!parsed.success) {
+      return NextResponse.json(
+        { error: "Username and password are required" },
+        { status: 400, headers: { "Cache-Control": "no-store" } }
+      );
+    }
+
     const [ipRl, globalRl] = await Promise.all([
       checkRateLimit(`admin_login_ip:${ipHash}`, 5, 900, true),
       checkRateLimit("admin_login_global", 25, 900, true),
@@ -59,24 +91,11 @@ export async function POST(req: Request) {
       );
     }
 
-    const bodyResult = await readJsonBody(req, { maxBytes: 8192 });
-    if (!bodyResult.ok) {
-      return NextResponse.json(
-        { error: bodyResult.error },
-        { status: bodyResult.status, headers: { "Cache-Control": "no-store" } }
-      );
-    }
-    const rawBody = bodyResult.data;
-
-    const parsed = adminLoginSchema.safeParse(rawBody);
-    if (!parsed.success) {
-      return NextResponse.json(
-        { error: "Username and password are required" },
-        { status: 400, headers: { "Cache-Control": "no-store" } }
-      );
-    }
-
-    const credentialsOk = verifyAdminCredentials(parsed.data.username, parsed.data.password, adminEnv);
+    const credentialsOk = await verifyAdminCredentialsAsync(
+      parsed.data.username,
+      parsed.data.password,
+      adminEnv
+    );
     const totpOk = adminEnv.adminTotpSecret
       ? await verifyTotpCodeAsync(adminEnv.adminTotpSecret, parsed.data.totp ?? "", {
           enforceReplay: credentialsOk,
@@ -84,7 +103,7 @@ export async function POST(req: Request) {
       : true;
 
     if (!credentialsOk || !totpOk) {
-      await logSecurityEvent({
+      await logSecurityEventBackground({
         eventType: "admin_login_failed",
         ipHash,
         metadata: {
@@ -105,7 +124,7 @@ export async function POST(req: Request) {
       );
     }
 
-    await logSecurityEvent({
+    await logSecurityEventBackground({
       eventType: "admin_login_succeeded",
       ipHash,
       metadata: {

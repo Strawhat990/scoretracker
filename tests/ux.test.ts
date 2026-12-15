@@ -1,3 +1,5 @@
+import fs from "fs";
+import path from "path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { normalizeNavHref } from "@/components/BottomPillNav";
 import { getExtraItemsForTrimester } from "@/lib/extraMarks";
@@ -6,17 +8,24 @@ import { SUBJECT_COLORS, colorFromHex, getSubjectColor, isValidHexColor } from "
 import {
   ApiError,
   DASHBOARD_CACHE_KEY,
+  DEVICE_ID_KEY,
+  DEVICE_SECRET_KEY,
   DashboardResponse,
   OPEN_SUBJECTS_KEY,
+  PENDING_EXTRA_KEY,
   PENDING_MARKS_KEY,
   PROFILE_DRAFT_KEY,
+  PROFILE_ID_KEY,
   PROFILE_PROMPT_DISMISSED_KEY,
   clearLocalSession,
+  ensureSession,
   formatUserError,
   isAuthRejectionError,
   isNetworkError,
   readDashboardCache,
   reconcileDashboardData,
+  redeemSyncCode,
+  resetBrowserSession,
   updateCachedSubjectsAndPending,
   writeDashboardCache,
 } from "@/lib/device";
@@ -428,5 +437,124 @@ describe("subject colors and navigation helpers", () => {
     expect(normalizeNavHref("/support/faq")).toBe("/support");
     expect(normalizeNavHref("/admin")).toBeUndefined();
     expect(normalizeNavHref("/recover")).toBeUndefined();
+  });
+});
+
+describe("wave 4-6 client resilience, cache filtering, and session hygiene", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("filters malformed entries from readDashboardCache instead of trusting corrupt JSON", () => {
+    const storage = createMockStorage();
+    vi.stubGlobal("window", { localStorage: storage });
+    vi.stubGlobal("localStorage", storage);
+
+    storage.setItem(
+      DASHBOARD_CACHE_KEY,
+      JSON.stringify({
+        cachedAt: 1700000000000,
+        data: {
+          deviceId: "dev-1",
+          profileId: "prof-1",
+          subjects: [
+            null,
+            { full_name: "Missing code" },
+            {
+              code: "MBA131",
+              short_name: "AC",
+              full_name: "Accounting",
+              sort_order: 1,
+              trimester: 1,
+              split_up: "not-an-array",
+            },
+          ],
+          marks: [42, { cia1: 5 }, { subject_code: "MBA131", cia1: 8 }],
+          extraMarks: [null, { marks: 5 }, { type: "mba_1_subject", marks: 75 }],
+          profile: { name: "Sam", reg_no: null },
+        },
+      })
+    );
+
+    const parsed = readDashboardCache();
+    expect(parsed).not.toBeNull();
+    expect(parsed!.data.subjects).toHaveLength(1);
+    expect(parsed!.data.subjects[0].code).toBe("MBA131");
+    expect(parsed!.data.subjects[0].split_up).toBeUndefined();
+    expect(parsed!.data.marks).toEqual([{ subject_code: "MBA131", cia1: 8 }]);
+    expect(parsed!.data.extraMarks).toEqual([{ type: "mba_1_subject", marks: 75 }]);
+  });
+
+  it("clears prior profile drafts when ensureSession binds a new profile and stores rotated deviceId on redeem", async () => {
+    const storage = createMockStorage({
+      [DEVICE_ID_KEY]: "old-dev",
+      [PROFILE_ID_KEY]: "old-prof",
+      [PENDING_MARKS_KEY]: JSON.stringify({ MBA131: { cia1: 9 } }),
+      [PENDING_EXTRA_KEY]: JSON.stringify({ mba_1_subject: 60 }),
+    });
+    vi.stubGlobal("window", { localStorage: storage });
+    vi.stubGlobal("localStorage", storage);
+
+    const inlineDashboard: DashboardResponse = {
+      deviceId: "new-dev",
+      profileId: "new-prof",
+      subjects: [],
+      marks: [],
+      extraMarks: [],
+      profile: { name: null, reg_no: null, hasRecoveryPin: false, hasRecoveryKey: false },
+    };
+
+    const fetchMock = vi.fn(async (url: string) => {
+      if (url === "/api/session/init") {
+        return new Response(
+          JSON.stringify({
+            status: "created",
+            deviceId: "new-dev",
+            profileId: "new-prof",
+            deviceSecret: "sec-new",
+            dashboard: inlineDashboard,
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
+      }
+      if (url === "/api/sync/redeem") {
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            deviceId: "rotated-dev",
+            profileId: "target-prof",
+            deviceSecret: "rotated-sec",
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
+      }
+      throw new Error("Offline");
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const initOut = await ensureSession({ includeDashboard: true });
+    expect(initOut.dashboard?.profileId).toBe("new-prof");
+    expect(storage.getItem(PENDING_MARKS_KEY)).toBeNull();
+    expect(storage.getItem(PENDING_EXTRA_KEY)).toBeNull();
+    expect(storage.getItem(DEVICE_SECRET_KEY)).toBe("sec-new");
+
+    const linkedProfile = await redeemSyncCode("123456");
+    expect(linkedProfile).toBe("target-prof");
+    expect(storage.getItem(DEVICE_ID_KEY)).toBe("rotated-dev");
+    expect(storage.getItem(PROFILE_ID_KEY)).toBe("target-prof");
+    expect(storage.getItem(DEVICE_SECRET_KEY)).toBe("rotated-sec");
+
+    await resetBrowserSession();
+    expect(storage.getItem(DEVICE_ID_KEY)).toBeNull();
+    expect(storage.getItem(DEVICE_SECRET_KEY)).toBeNull();
+  });
+
+  it("ensures SyncModal checks flushRes.ok === false before clearing or overwriting pending drafts", () => {
+    const src = fs.readFileSync(
+      path.join(process.cwd(), "components", "SyncModal.tsx"),
+      "utf8"
+    );
+    expect(src).toContain("onFlushPending?: () => Promise<{ ok: boolean; error?: string } | void>");
+    expect(src).toContain("flushRes && flushRes.ok === false");
   });
 });

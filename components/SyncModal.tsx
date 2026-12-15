@@ -14,7 +14,7 @@ interface SyncModalProps {
   hasSession?: boolean;
   isOffline?: boolean;
   hasPendingEdits?: boolean;
-  onFlushPending?: () => Promise<void> | void;
+  onFlushPending?: () => Promise<{ ok: boolean; error?: string } | void>;
   onLinked?: () => void;
   onClose: () => void;
   onSynced: () => void; // called after a successful redeem, to reload data
@@ -397,7 +397,14 @@ export default function SyncModal({
                         setFlushingEdits(true);
                         setErrorMsg("");
                         try {
-                          await onFlushPending();
+                          const flushRes = await onFlushPending();
+                          if (flushRes && flushRes.ok === false) {
+                            setErrorMsg(
+                              flushRes.error ?? "Could not finish syncing local edits. Try again."
+                            );
+                            setStatus("error");
+                            return;
+                          }
                           setConfirmOverwrite(false);
                         } catch {
                           setErrorMsg("Could not finish syncing local edits. Try again.");

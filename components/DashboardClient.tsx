@@ -77,7 +77,6 @@ import {
   PROFILE_DRAFT_KEY,
   PROFILE_ID_KEY,
   PROFILE_PROMPT_DISMISSED_KEY,
-  clearLocalSession,
   ensureSession,
   formatUserError,
   isAuthRejectionError,
@@ -85,6 +84,7 @@ import {
   loadDashboard,
   readDashboardCache,
   reconcileDashboardData,
+  resetBrowserSession,
   saveExtraMark,
   saveSubjectMarks,
   safeJsonParse,
@@ -134,6 +134,17 @@ function readJsonStorage<T>(key: string, fallback: T): T {
   } catch {
     return fallback;
   }
+}
+
+function readPlainObjectStorage<T extends Record<string, unknown>>(
+  key: string,
+  fallback: T
+): T {
+  const parsed = readJsonStorage<unknown>(key, fallback);
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    return { ...fallback };
+  }
+  return parsed as T;
 }
 
 function writeJsonStorage(key: string, value: unknown): void {
@@ -212,6 +223,7 @@ export default function DashboardClient({
   );
 
   const marksRef = useRef<MarksMap>({});
+  const extraMarksRef = useRef<ExtraMarksMap>(createEmptyExtraMarksMap());
   const pendingMarksRef = useRef<PendingMarksDrafts>({});
   const pendingExtraRef = useRef<PendingExtraDrafts>({});
   const saveTimers = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
@@ -223,6 +235,11 @@ export default function DashboardClient({
   const dashboardSnapshotRef = useRef<DashboardResponse | null>(null);
   const serverSyncedOnceRef = useRef(false);
   const reauthPromiseRef = useRef<Promise<boolean> | null>(null);
+  const syncEpochRef = useRef(0);
+  const mutationEpochRef = useRef(0);
+  const lastSubjectAckAtRef = useRef<Record<string, number>>({});
+  const lastExtraAckAtRef = useRef<Record<string, number>>({});
+  const syncChannelRef = useRef<BroadcastChannel | null>(null);
 
   const hasPendingDrafts = useCallback(
     () =>
@@ -354,11 +371,8 @@ export default function DashboardClient({
       if (inFlightKeysRef.current.has(key)) {
         if (!keepalive) {
           queuedFlushRef.current.add(key);
-          return;
         }
-        if (inFlightKeepaliveRef.current.has(key)) {
-          return;
-        }
+        return;
       }
 
       inFlightKeysRef.current.add(key);
@@ -473,7 +487,14 @@ export default function DashboardClient({
         if (Object.keys(currentPending).length === 0) {
           delete pendingMarksRef.current[subjectCode];
         }
-        writeJsonStorage(PENDING_MARKS_KEY, pendingMarksRef.current);
+        const storedLatest = readPlainObjectStorage<PendingMarksDrafts>(PENDING_MARKS_KEY, {});
+        if (pendingMarksRef.current[subjectCode]) {
+          storedLatest[subjectCode] = pendingMarksRef.current[subjectCode];
+        } else {
+          delete storedLatest[subjectCode];
+        }
+        writeJsonStorage(PENDING_MARKS_KEY, storedLatest);
+        syncChannelRef.current?.postMessage({ type: "drafts-updated" });
       };
 
       const revertAndClearSubject = () => {
@@ -504,13 +525,29 @@ export default function DashboardClient({
         return;
       }
 
+      let savedServerResult: { marks?: Marks; updatedAt?: string } | void;
       await executeQueuedSave(
         subjectCode,
         keepalive,
-        () => saveSubjectMarks(subjectCode, snapshot, keepalive),
+        async () => {
+          savedServerResult = await saveSubjectMarks(subjectCode, snapshot, keepalive);
+        },
         () => {
+          lastSubjectAckAtRef.current[subjectCode] = Date.now();
+          mutationEpochRef.current += 1;
           clearMatchingPending();
-          updateCachedSnapshotMarks(subjectCode, snapshot);
+          const reconciledPatch = savedServerResult?.marks ?? snapshot;
+          updateCachedSnapshotMarks(subjectCode, reconciledPatch);
+          if (savedServerResult?.marks) {
+            const unFlushed = pendingMarksRef.current[subjectCode];
+            const baseMerged = mergeMarksPatch(marksRef.current[subjectCode], savedServerResult.marks);
+            const nextSubjectMarks = unFlushed
+              ? mergeMarksPatch(baseMerged, unFlushed)
+              : baseMerged;
+            const nextMap = { ...marksRef.current, [subjectCode]: nextSubjectMarks };
+            marksRef.current = nextMap;
+            setMarks(nextMap);
+          }
         },
         revertAndClearSubject,
         () => {
@@ -532,7 +569,14 @@ export default function DashboardClient({
         if (pendingExtraRef.current[key] === val) {
           delete pendingExtraRef.current[key];
         }
-        writeJsonStorage(PENDING_EXTRA_KEY, pendingExtraRef.current);
+        const storedLatest = readPlainObjectStorage<PendingExtraDrafts>(PENDING_EXTRA_KEY, {});
+        if (key in pendingExtraRef.current) {
+          storedLatest[key] = pendingExtraRef.current[key];
+        } else {
+          delete storedLatest[key];
+        }
+        writeJsonStorage(PENDING_EXTRA_KEY, storedLatest);
+        syncChannelRef.current?.postMessage({ type: "drafts-updated" });
       };
 
       const revertAndClearExtra = () => {
@@ -544,7 +588,11 @@ export default function DashboardClient({
           key in pendingExtraRef.current
             ? (pendingExtraRef.current[key] ?? null)
             : (snapExtra?.marks ?? null);
-        setExtraMarks((prev) => ({ ...prev, [key]: restoredVal }));
+        setExtraMarks((prev) => {
+          const next = { ...prev, [key]: restoredVal };
+          extraMarksRef.current = next;
+          return next;
+        });
       };
 
       if (IS_DEV_UI_PREVIEW) {
@@ -559,6 +607,8 @@ export default function DashboardClient({
         keepalive,
         () => saveExtraMark(key, val, keepalive),
         () => {
+          lastExtraAckAtRef.current[key] = Date.now();
+          mutationEpochRef.current += 1;
           clearMatchingExtra();
           updateCachedSnapshotExtra(key, val);
         },
@@ -573,18 +623,35 @@ export default function DashboardClient({
   );
 
   const flushAllPending = useCallback(
-    async (keepalive = false) => {
+    async (keepalive = false): Promise<{ ok: boolean; error?: string }> => {
       Object.values(saveTimers.current).forEach(clearTimeout);
       const tasks: Promise<void>[] = [];
+      let sentCount = 0;
+
       for (const code of Object.keys(pendingMarksRef.current)) {
+        if (keepalive && failedKeysRef.current[code] === "auth_error") continue;
+        if (keepalive && sentCount >= 6) break;
+        sentCount++;
         tasks.push(flushSubject(code, keepalive));
       }
       for (const key of Object.keys(pendingExtraRef.current) as ExtraKey[]) {
+        if (keepalive && failedKeysRef.current[`extra_${key}`] === "auth_error") continue;
+        if (keepalive && sentCount >= 8) break;
+        sentCount++;
         tasks.push(flushExtra(key, keepalive));
       }
       await Promise.all(tasks);
+
+      const failedStates = Object.values(failedKeysRef.current);
+      if (failedStates.length > 0 || hasPendingDrafts()) {
+        return {
+          ok: false,
+          error: syncNotice ?? "Could not finish syncing local edits. Try again.",
+        };
+      }
+      return { ok: true };
     },
-    [flushExtra, flushSubject]
+    [flushExtra, flushSubject, hasPendingDrafts, syncNotice]
   );
 
   const applyDashboardSnapshot = useCallback(
@@ -608,6 +675,7 @@ export default function DashboardClient({
       setAllSubjects(resolvedSubjects);
       marksRef.current = marksMap;
       setMarks(marksMap);
+      extraMarksRef.current = extraMap;
       setExtraMarks(extraMap);
 
       if (resolvedSubjects.length > 0) {
@@ -645,11 +713,68 @@ export default function DashboardClient({
   );
 
   const syncFromServer = useCallback(async () => {
+    const reqSyncEpoch = ++syncEpochRef.current;
+    const syncStartedAt = Date.now();
+    const startMutEpoch = mutationEpochRef.current;
+
     try {
       const dashboard = await loadDashboard();
-      applyDashboardSnapshot(dashboard, { fromServer: true });
+      if (reqSyncEpoch !== syncEpochRef.current) return;
+
+      let resolvedDashboard = dashboard;
+      if (mutationEpochRef.current !== startMutEpoch) {
+        // Protect marks that were edited & acknowledged on client while GET /api/dashboard was in flight
+        const fresherCodes = new Set(
+          Object.entries(lastSubjectAckAtRef.current)
+            .filter(([, ackAt]) => ackAt >= syncStartedAt)
+            .map(([code]) => code)
+        );
+        const fresherExtras = new Set(
+          Object.entries(lastExtraAckAtRef.current)
+            .filter(([, ackAt]) => ackAt >= syncStartedAt)
+            .map(([k]) => k)
+        );
+
+        if (fresherCodes.size > 0 || fresherExtras.size > 0) {
+          const nextMarks = [...dashboard.marks];
+          for (const code of fresherCodes) {
+            const clientRow = marksRef.current[code];
+            if (!clientRow) continue;
+            const idx = nextMarks.findIndex((m) => m.subject_code === code);
+            if (idx >= 0) {
+              nextMarks[idx] = mergeMarksPatch(nextMarks[idx], clientRow) as Marks;
+            } else {
+              nextMarks.push({
+                profile_id: dashboard.profileId,
+                subject_code: code,
+                ...EMPTY_MARKS,
+                ...clientRow,
+              } as Marks);
+            }
+          }
+
+          const nextExtras = [...dashboard.extraMarks];
+          for (const key of fresherExtras) {
+            const val = extraMarksRef.current[key] ?? null;
+            const idx = nextExtras.findIndex((e) => e.type === key);
+            if (idx >= 0) {
+              nextExtras[idx] = { ...nextExtras[idx], marks: val };
+            } else {
+              nextExtras.push({ type: key as ExtraKey, marks: val });
+            }
+          }
+
+          resolvedDashboard = {
+            ...dashboard,
+            marks: nextMarks,
+            extraMarks: nextExtras,
+          };
+        }
+      }
+
+      applyDashboardSnapshot(resolvedDashboard, { fromServer: true });
       if (hasPendingDrafts()) {
-        flushAllPending(false);
+        void flushAllPending(false);
       } else {
         recomputeSaveState();
       }
@@ -711,8 +836,31 @@ export default function DashboardClient({
     }
 
     // Load any un-synced local drafts first so hydration & edits never lose work
-    pendingMarksRef.current = readJsonStorage<PendingMarksDrafts>(PENDING_MARKS_KEY, {});
-    pendingExtraRef.current = readJsonStorage<PendingExtraDrafts>(PENDING_EXTRA_KEY, {});
+    pendingMarksRef.current = readPlainObjectStorage<PendingMarksDrafts>(PENDING_MARKS_KEY, {});
+    pendingExtraRef.current = readPlainObjectStorage<PendingExtraDrafts>(PENDING_EXTRA_KEY, {});
+
+    if (typeof BroadcastChannel !== "undefined") {
+      try {
+        const bc = new BroadcastChannel("mba-tracker-sync");
+        syncChannelRef.current = bc;
+        bc.onmessage = (msg) => {
+          if (msg?.data?.type === "drafts-updated" && dashboardSnapshotRef.current) {
+            pendingMarksRef.current = readPlainObjectStorage<PendingMarksDrafts>(
+              PENDING_MARKS_KEY,
+              {}
+            );
+            pendingExtraRef.current = readPlainObjectStorage<PendingExtraDrafts>(
+              PENDING_EXTRA_KEY,
+              {}
+            );
+            const latest = readDashboardCache()?.data ?? dashboardSnapshotRef.current;
+            applyDashboardSnapshot(latest, { fromServer: false });
+          }
+        };
+      } catch {
+        syncChannelRef.current = null;
+      }
+    }
 
     if (IS_DEV_UI_PREVIEW) {
       applyDashboardSnapshot(DEV_PREVIEW_DASHBOARD, { fromServer: false });
@@ -780,8 +928,8 @@ export default function DashboardClient({
           e.key === DASHBOARD_CACHE_KEY) &&
         dashboardSnapshotRef.current
       ) {
-        pendingMarksRef.current = readJsonStorage<PendingMarksDrafts>(PENDING_MARKS_KEY, {});
-        pendingExtraRef.current = readJsonStorage<PendingExtraDrafts>(PENDING_EXTRA_KEY, {});
+        pendingMarksRef.current = readPlainObjectStorage<PendingMarksDrafts>(PENDING_MARKS_KEY, {});
+        pendingExtraRef.current = readPlainObjectStorage<PendingExtraDrafts>(PENDING_EXTRA_KEY, {});
         const latest = readDashboardCache()?.data ?? dashboardSnapshotRef.current;
         applyDashboardSnapshot(latest, { fromServer: false });
       }
@@ -795,6 +943,8 @@ export default function DashboardClient({
     window.addEventListener("storage", onStorage);
 
     return () => {
+      syncChannelRef.current?.close();
+      syncChannelRef.current = null;
       document.removeEventListener("visibilitychange", onVisibilityChange);
       window.removeEventListener("pagehide", onPageHide);
       window.removeEventListener("beforeunload", onBeforeUnload);
@@ -823,6 +973,10 @@ export default function DashboardClient({
   const scheduleDraftFlush = useCallback(
     (key: string, flushFn: () => void) => {
       clearTimeout(saveTimers.current[key]);
+      if (failedKeysRef.current[key] === "auth_error") {
+        recomputeSaveState();
+        return;
+      }
       if (typeof navigator !== "undefined" && navigator.onLine === false) {
         setIsOffline(true);
         failedKeysRef.current[key] = "offline";
@@ -853,6 +1007,7 @@ export default function DashboardClient({
         setSyncNotice(null);
       }
 
+      mutationEpochRef.current += 1;
       const nextMarksMap: MarksMap = {
         ...marksRef.current,
         [subjectCode]: mergeMarksPatch(marksRef.current[subjectCode], patch),
@@ -860,11 +1015,15 @@ export default function DashboardClient({
       marksRef.current = nextMarksMap;
       setMarks(nextMarksMap);
 
+      const mergedSubjectPending = mergeMarksPatch(pendingMarksRef.current[subjectCode], patch);
       pendingMarksRef.current = {
         ...pendingMarksRef.current,
-        [subjectCode]: mergeMarksPatch(pendingMarksRef.current[subjectCode], patch),
+        [subjectCode]: mergedSubjectPending,
       };
-      writeJsonStorage(PENDING_MARKS_KEY, pendingMarksRef.current);
+      const storedLatest = readPlainObjectStorage<PendingMarksDrafts>(PENDING_MARKS_KEY, {});
+      storedLatest[subjectCode] = mergeMarksPatch(storedLatest[subjectCode], patch);
+      writeJsonStorage(PENDING_MARKS_KEY, storedLatest);
+      syncChannelRef.current?.postMessage({ type: "drafts-updated" });
       scheduleDraftFlush(subjectCode, () => {
         void flushSubject(subjectCode);
       });
@@ -911,12 +1070,20 @@ export default function DashboardClient({
       if (!Object.values(failedKeysRef.current).includes("rejected")) {
         setSyncNotice(null);
       }
-      setExtraMarks((prev) => ({ ...prev, [extraKey]: val }));
+      mutationEpochRef.current += 1;
+      setExtraMarks((prev) => {
+        const next = { ...prev, [extraKey]: val };
+        extraMarksRef.current = next;
+        return next;
+      });
       pendingExtraRef.current = {
         ...pendingExtraRef.current,
         [extraKey]: val,
       };
-      writeJsonStorage(PENDING_EXTRA_KEY, pendingExtraRef.current);
+      const storedLatest = readPlainObjectStorage<PendingExtraDrafts>(PENDING_EXTRA_KEY, {});
+      storedLatest[extraKey] = val;
+      writeJsonStorage(PENDING_EXTRA_KEY, storedLatest);
+      syncChannelRef.current?.postMessage({ type: "drafts-updated" });
       scheduleDraftFlush(timerKey, () => {
         void flushExtra(extraKey);
       });
@@ -1023,8 +1190,7 @@ export default function DashboardClient({
               <button
                 type="button"
                 onClick={() => {
-                  clearLocalSession();
-                  window.location.reload();
+                  void resetBrowserSession().then(() => window.location.reload());
                 }}
                 className="inline-flex h-8 items-center justify-center rounded-full bg-rose-500/30 px-3.5 text-xs font-semibold text-rose-100 hover:bg-rose-500/45"
               >

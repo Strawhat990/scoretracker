@@ -1,5 +1,38 @@
-const CACHE_NAME = "mba-tracker-shell-v5";
-const SHELL_ROUTES = ["/", "/subjects", "/support"];
+const CACHE_NAME = "mba-tracker-shell-v6";
+const SHELL_ROUTES = ["/", "/subjects", "/support", "/recover"];
+const MAX_STATIC_ASSETS = 120;
+
+function extractStaticAssetUrls(html) {
+  const urls = new Set();
+  const re = /(?:src|href)=["'](\/_next\/static\/[^"'\s>]+)["']/g;
+  let match;
+  while ((match = re.exec(html)) !== null) {
+    urls.add(match[1]);
+  }
+  return Array.from(urls);
+}
+
+async function warmHtmlStaticAssets(cache, html) {
+  const assets = extractStaticAssetUrls(html).slice(0, 40);
+  await Promise.allSettled(
+    assets.map(async (assetUrl) => {
+      const existing = await cache.match(assetUrl);
+      if (existing) return;
+      const res = await fetch(assetUrl);
+      if (res && res.ok && res.type === "basic") {
+        await cache.put(assetUrl, res.clone());
+      }
+    })
+  );
+}
+
+async function trimStaticCache(cache) {
+  const keys = await cache.keys();
+  const staticKeys = keys.filter((req) => new URL(req.url).pathname.startsWith("/_next/static/"));
+  if (staticKeys.length <= MAX_STATIC_ASSETS) return;
+  const excess = staticKeys.length - MAX_STATIC_ASSETS;
+  await Promise.all(staticKeys.slice(0, excess).map((req) => cache.delete(req)));
+}
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
@@ -33,9 +66,25 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  // Immutable Next.js static chunks, fonts, and app icons: cache-first
+  // Immutable content-hashed Next.js static chunks: cache-first with bounded LRU pruning
+  if (url.pathname.startsWith("/_next/static/")) {
+    event.respondWith(
+      caches.open(CACHE_NAME).then(async (cache) => {
+        const cached = await cache.match(request);
+        if (cached) return cached;
+        const response = await fetch(request);
+        if (response && response.ok && response.type === "basic") {
+          await cache.put(request, response.clone()).catch(() => {});
+          void trimStaticCache(cache).catch(() => {});
+        }
+        return response;
+      })
+    );
+    return;
+  }
+
+  // Mutable app icons and OG image: stale-while-revalidate
   if (
-    url.pathname.startsWith("/_next/static/") ||
     url.pathname === "/icon.png" ||
     url.pathname === "/apple-icon.png" ||
     url.pathname === "/favicon.ico" ||
@@ -44,18 +93,27 @@ self.addEventListener("fetch", (event) => {
     event.respondWith(
       caches.open(CACHE_NAME).then(async (cache) => {
         const cached = await cache.match(request);
-        if (cached) return cached;
-        const response = await fetch(request);
-        if (response && response.ok && response.type === "basic") {
-          cache.put(request, response.clone()).catch(() => {});
+        const networkFetch = fetch(request)
+          .then((response) => {
+            if (response && response.ok && response.type === "basic") {
+              cache.put(request, response.clone()).catch(() => {});
+            }
+            return response;
+          })
+          .catch(() => null);
+        if (cached) {
+          event.waitUntil(networkFetch);
+          return cached;
         }
-        return response;
+        const live = await networkFetch;
+        if (live) return live;
+        return new Response(null, { status: 504 });
       })
     );
     return;
   }
 
-  // Full document navigations for shell routes: network-first, cache fallback when offline
+  // Full document navigations for shell routes: network-first, cache fallback + static asset warm
   const isDocNav = request.mode === "navigate" && !request.headers.get("RSC");
   if (isDocNav && SHELL_ROUTES.includes(url.pathname)) {
     event.respondWith(
@@ -64,7 +122,14 @@ self.addEventListener("fetch", (event) => {
           const response = await fetch(request);
           const contentType = response.headers.get("content-type") || "";
           if (response.ok && response.type === "basic" && contentType.includes("text/html")) {
-            cache.put(url.pathname, response.clone()).catch(() => {});
+            const copy = response.clone();
+            event.waitUntil(
+              cache
+                .put(url.pathname, response.clone())
+                .then(() => copy.text())
+                .then((html) => warmHtmlStaticAssets(cache, html))
+                .catch(() => {})
+            );
           }
           return response;
         } catch {

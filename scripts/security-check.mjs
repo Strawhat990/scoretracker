@@ -35,7 +35,46 @@ async function main() {
     rootRes.headers.get("referrer-policy") === "strict-origin-when-cross-origin",
     "Unexpected Referrer-Policy"
   );
+  assert(
+    rootRes.headers.get("reporting-endpoints")?.includes("/api/csp-report"),
+    "Missing Reporting-Endpoints header on /"
+  );
+  assert(
+    rootRes.headers.get("cross-origin-opener-policy") === "same-origin",
+    "Expected Cross-Origin-Opener-Policy: same-origin on /"
+  );
   assert(!rootRes.headers.get("x-powered-by"), "x-powered-by header must be disabled");
+
+  // 1b. Sensitive routes must never be publicly cached or indexed
+  for (const sensitivePath of ["/admin", "/recover"]) {
+    const res = await fetch(`${baseUrl}${sensitivePath}`, { redirect: "manual" });
+    assert(res.status === 200, `Expected 200 on ${sensitivePath}, got ${res.status}`);
+    const cc = res.headers.get("cache-control") ?? "";
+    assert(
+      cc.includes("no-store") && cc.includes("private"),
+      `Expected private no-store Cache-Control on ${sensitivePath}, got "${cc}"`
+    );
+    assert(
+      res.headers.get("x-robots-tag")?.includes("noindex"),
+      `Expected X-Robots-Tag noindex on ${sensitivePath}`
+    );
+    assert(
+      res.headers.get("cross-origin-resource-policy") === "same-origin",
+      `Expected Cross-Origin-Resource-Policy: same-origin on ${sensitivePath}`
+    );
+  }
+
+  // 1c. Service Worker headers must disallow HTTP caching
+  const swRes = await fetch(`${baseUrl}/sw.js`, { redirect: "manual" });
+  assert(swRes.status === 200, `Expected 200 on /sw.js, got ${swRes.status}`);
+  assert(
+    swRes.headers.get("cache-control")?.includes("no-store"),
+    "Expected no-store Cache-Control on /sw.js"
+  );
+  assert(
+    swRes.headers.get("service-worker-allowed") === "/",
+    "Expected Service-Worker-Allowed: / on /sw.js"
+  );
 
   // 2. Health endpoint
   const healthRes = await fetch(`${baseUrl}/api/health`);

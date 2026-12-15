@@ -270,21 +270,6 @@ export async function DELETE(
     }
 
     if (purgeMarks) {
-      const { error: marksDelErr } = await supabase
-        .from("marks")
-        .delete()
-        .eq("profile_id", auth.profileId)
-        .eq("subject_code", subjectCode);
-
-      if (marksDelErr) {
-        logEvent("error", "subject_purge_marks_failed", {
-          requestId,
-          route: "/api/subjects/[subjectCode]",
-          error: marksDelErr.message,
-        });
-        return NextResponse.json({ error: "Failed to purge subject marks" }, { status: 500 });
-      }
-
       const { error: subjDelErr } = await supabase
         .from("profile_subjects")
         .delete()
@@ -310,6 +295,21 @@ export async function DELETE(
           error: subjDelErr.message,
         });
         return NextResponse.json({ error: "Failed to delete subject" }, { status: 500 });
+      }
+
+      const { error: marksDelErr } = await supabase
+        .from("marks")
+        .delete()
+        .eq("profile_id", auth.profileId)
+        .eq("subject_code", subjectCode);
+
+      if (marksDelErr) {
+        logEvent("error", "subject_purge_marks_failed", {
+          requestId,
+          route: "/api/subjects/[subjectCode]",
+          error: marksDelErr.message,
+        });
+        return NextResponse.json({ error: "Failed to purge subject marks" }, { status: 500 });
       }
 
       const reloaded = await loadProfileSubjectsOrDefaults(supabase, auth.profileId, {

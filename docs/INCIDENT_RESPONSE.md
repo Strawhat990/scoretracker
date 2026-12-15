@@ -30,13 +30,17 @@
    ```
 3. Update environment variables in Vercel Project Settings (`Production` & `Preview`), then redeploy (`vercel --prod`).
 
-## 3. Compromised `SESSION_SIGNING_SECRET` or `SUPABASE_SERVICE_ROLE_KEY`
+## 3. Compromised `SESSION_SIGNING_SECRET`, `RECOVERY_KEY_PEPPER`, or `SUPABASE_SERVICE_ROLE_KEY`
 
 1. **Rotate `SUPABASE_SERVICE_ROLE_KEY`** in Supabase Dashboard -> Project Settings -> API, then update Vercel Env Vars and redeploy immediately.
 2. **Rotate `SESSION_SIGNING_SECRET`** (min 32 random chars / 64 hex chars):
    - Updating `SESSION_SIGNING_SECRET` invalidates existing `mba_device_session` cookies and `mba_admin_session` cookies.
    - Student devices that still hold their `mba-tracker:device-secret` in `localStorage` will transparently re-authenticate via `/api/dashboard` / `/api/session/init` header fallback without losing marks.
+   - Legacy devices carrying old cookies without `sv` that predate `devices.claimed_at` (post-rotation) are rejected automatically.
    - Re-generate any active sync codes or recovery keys if secret exposure occurred before rotation.
+3. **Rotate `RECOVERY_KEY_PEPPER` safely (Zero Lockout)**:
+   - RECOVERY_KEY_PEPPER separates recovery key hashing from cookie signing. Set a new `RECOVERY_KEY_PEPPER` (min 32 chars) while keeping the previous `SESSION_SIGNING_SECRET` fallback active only during migration, or encourage users to regenerate recovery keys on `/`.
+   - Students recovering via `/api/recover` receive fresh per-device secret + `sv` cookies without inheriting stale secrets across profiles.
 
 ## 4. Compromised Student Device
 
@@ -57,6 +61,7 @@ node scripts/security-check.mjs https://scoretracker-lyart.vercel.app
 ## 6. Database Backup & Restore Verification
 
 Automated daily backups run via [supabase-backup.yml](../.github/workflows/supabase-backup.yml) (`02:00 UTC`).
+Both `SUPABASE_DB_URL` and `BACKUP_PASSPHRASE` are mandatory when backups are enabled; runs **fail closed** if `BACKUP_PASSPHRASE` is missing (no unencrypted dumps are ever retained or uploaded), and credentials are passed via libpq environment variables inside a locked temp directory instead of CLI arguments.
 Configure GitHub Repository Secrets:
 - `SUPABASE_DB_URL`: Direct PostgreSQL connection string (`postgres://...`)
 - `BACKUP_PASSPHRASE`: Strong passphrase for `AES-256-CBC` (`PBKDF2`, 200,000 iterations)
@@ -92,7 +97,12 @@ vercel firewall diff
 
 - Once `/admin` shows **0 Unclaimed Legacy devices**, set `ALLOW_LEGACY_CLAIM=false` in Vercel.
 - Once active device cookies have refreshed `sv` claims, set `REQUIRE_COOKIE_SV=1` in Vercel.
-- Run `supabase/migrations/20261213_audit_retention_and_indexes.sql` in Supabase SQL Editor and schedule periodic cleanup:
+- Run `supabase/migrations/20261213_audit_retention_and_indexes.sql` and `supabase/migrations/20261216_atomic_rpcs_and_hardening.sql` (plus `20261217_indexes_concurrently.sql` non-transactionally) in Supabase SQL Editor and schedule periodic cleanup:
   ```sql
   SELECT * FROM public.prune_operational_tables(90);
   ```
+
+## 9. CSP Violation & Desktop Electron Triage
+
+- **CSP Reports (`/api/csp-report`)**: Violations emit structured JSON logs with event `csp_violation` (`violatedDirective`, `effectiveDirective`, `blockedUri`). Check Vercel runtime logs for repeated third-party script or frame injection attempts (`statusCode`, `ipTag`).
+- **Desktop Electron Builds (`electron/`)**: Packaged installers enforce `@electron/fuses` (`RunAsNode=false`, `EnableCookieEncryption=true`, `EnableEmbeddedAsarIntegrityValidation=true`, `OnlyLoadAppFromAsar=true`), disable DevTools (`devTools: false`, null app menu), deny web permissions by default, and prompt users via OS dialog before opening external `https://` links.

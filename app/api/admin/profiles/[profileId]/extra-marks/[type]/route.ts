@@ -1,9 +1,10 @@
 import { NextResponse } from "next/server";
 import { requireAdminAsync } from "@/lib/server/adminAuth";
-import { logSecurityEvent } from "@/lib/server/audit";
+import { logSecurityEventBackground } from "@/lib/server/audit";
 import { getClientIpHash } from "@/lib/server/crypto";
 import { getRequestId, logEvent } from "@/lib/server/logger";
 import { verifyJsonContentType, verifySameOriginStrict } from "@/lib/server/origin";
+import { checkMemoryRateLimit } from "@/lib/server/rateLimit";
 import { getSupabaseAdmin } from "@/lib/server/supabaseAdmin";
 import {
   EXTRA_MAX,
@@ -31,6 +32,13 @@ export async function PUT(
     const admin = await requireAdminAsync(req);
     if (!admin) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    }
+    const adminRl = checkMemoryRateLimit(`admin_mut:${admin.username}`, 120, 60);
+    if (!adminRl.allowed) {
+      return NextResponse.json(
+        { error: "Too many admin actions. Please pause briefly." },
+        { status: 429, headers: { "Retry-After": String(adminRl.retryAfterSeconds) } }
+      );
     }
 
     const profileId = context.params.profileId?.trim();
@@ -92,7 +100,7 @@ export async function PUT(
       return NextResponse.json({ error: "Failed to save extra marks" }, { status: 500 });
     }
 
-    await logSecurityEvent({
+    await logSecurityEventBackground({
       eventType: "admin_extra_marks_updated",
       profileId,
       ipHash: getClientIpHash(req),

@@ -1,9 +1,10 @@
 import { NextResponse } from "next/server";
 import { requireAdminAsync } from "@/lib/server/adminAuth";
-import { logSecurityEvent } from "@/lib/server/audit";
+import { logSecurityEventBackground } from "@/lib/server/audit";
 import { getClientIpHash } from "@/lib/server/crypto";
 import { getRequestId, logEvent } from "@/lib/server/logger";
 import { verifyJsonContentType, verifySameOriginStrict } from "@/lib/server/origin";
+import { checkMemoryRateLimit } from "@/lib/server/rateLimit";
 import { getSupabaseAdmin } from "@/lib/server/supabaseAdmin";
 import { adminDevicePatchSchema, readJsonBody, uuidSchema } from "@/lib/server/validation";
 
@@ -25,6 +26,13 @@ export async function PATCH(
     const admin = await requireAdminAsync(req);
     if (!admin) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    }
+    const adminRl = checkMemoryRateLimit(`admin_mut:${admin.username}`, 120, 60);
+    if (!adminRl.allowed) {
+      return NextResponse.json(
+        { error: "Too many admin actions. Please pause briefly." },
+        { status: 429, headers: { "Retry-After": String(adminRl.retryAfterSeconds) } }
+      );
     }
 
     const deviceId = context.params.deviceId?.trim();
@@ -69,7 +77,7 @@ export async function PATCH(
       return NextResponse.json({ error: "Failed to update device" }, { status: 500 });
     }
 
-    await logSecurityEvent({
+    await logSecurityEventBackground({
       eventType: parsed.data.revoked ? "admin_device_revoked" : "admin_device_restored",
       profileId: existing.profile_id,
       deviceId,

@@ -1,6 +1,6 @@
 "use client";
 
-import { memo, useEffect, useRef, useState, CSSProperties } from "react";
+import { memo, useEffect, useMemo, useRef, useState, CSSProperties } from "react";
 import { Subject, SubjectComponent, Marks } from "@/types";
 import {
   LEGACY_MARK_KEYS,
@@ -46,6 +46,15 @@ function formatNum(value: number): string {
   return Number.isInteger(value) ? String(value) : Number(value.toFixed(1)).toString();
 }
 
+const STAGGER_CARD_STYLES: CSSProperties[] = [0, 50, 100, 150].map(
+  (ms) =>
+    ({
+      "--accent": "#C81E32",
+      "--glow": "rgba(200,30,50,0.38)",
+      "--delay": `${ms}ms`,
+    }) as CSSProperties
+);
+
 function SubjectCard({
   subject,
   marks,
@@ -72,24 +81,24 @@ function SubjectCard({
     else el.setAttribute("inert", "");
   }, [open]);
 
-  const splitUp =
-    Array.isArray(subject.split_up) && subject.split_up.length > 0
-      ? subject.split_up
-      : getDefaultSplitUp(subject.code);
-  const internalComps = splitUp.filter((c) => c.group === "internal");
-  const endComps = splitUp.filter((c) => c.group === "end");
+  const splitUp = useMemo(
+    () =>
+      Array.isArray(subject.split_up) && subject.split_up.length > 0
+        ? subject.split_up
+        : getDefaultSplitUp(subject.code),
+    [subject.split_up, subject.code]
+  );
+  const internalComps = useMemo(() => splitUp.filter((c) => c.group === "internal"), [splitUp]);
+  const endComps = useMemo(() => splitUp.filter((c) => c.group === "end"), [splitUp]);
 
-  const grade = computeGrade(marks, splitUp);
-  const color = getSubjectColor(subject.code, subject.color_hex);
+  const grade = useMemo(() => computeGrade(marks, splitUp), [marks, splitUp]);
+  const color = useMemo(
+    () => getSubjectColor(subject.code, subject.color_hex),
+    [subject.code, subject.color_hex]
+  );
 
   // Stagger delay: first 4 cards get individual delays, rest arrive with card 4
-  const staggerDelay = Math.min(index, 3) * 50;
-
-  const cardStyle = {
-    "--accent": "#C81E32",
-    "--glow": "rgba(200,30,50,0.38)",
-    "--delay": `${staggerDelay}ms`,
-  } as CSSProperties;
+  const cardStyle = STAGGER_CARD_STYLES[Math.min(Math.max(0, index), 3)];
 
   const handleComponentChange = (comp: SubjectComponent, val: number | null) => {
     if (isLegacyMarkKey(comp.key)) {

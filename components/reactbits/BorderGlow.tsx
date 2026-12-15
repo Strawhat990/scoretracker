@@ -1,6 +1,6 @@
 'use client';
 
-import { useRef, useCallback, useState, useEffect, type CSSProperties, type ReactNode } from 'react';
+import { useRef, useCallback, useEffect, useMemo, type CSSProperties, type ReactNode } from 'react';
 
 export interface BorderGlowProps {
   children?: ReactNode;
@@ -106,96 +106,169 @@ const BorderGlow: React.FC<BorderGlowProps> = ({
   fillOpacity = 0.5,
 }) => {
   const cardRef = useRef<HTMLDivElement>(null);
-  const [isHovered, setIsHovered] = useState(false);
-  const [cursorAngle, setCursorAngle] = useState(45);
-  const [edgeProximity, setEdgeProximity] = useState(0);
-  const [sweepActive, setSweepActive] = useState(false);
+  const isHoveredRef = useRef(false);
+  const sweepActiveRef = useRef(false);
+  const cursorAngleRef = useRef(45);
+  const edgeProximityRef = useRef(0);
+  const glowPropsRef = useRef({ edgeSensitivity, fillOpacity });
+  glowPropsRef.current = { edgeSensitivity, fillOpacity };
 
-  const getCenterOfElement = useCallback((el: HTMLElement) => {
-    const { width, height } = el.getBoundingClientRect();
-    return [width / 2, height / 2];
+  const updateGlowVars = useCallback(() => {
+    const card = cardRef.current;
+    if (!card) return;
+    const { edgeSensitivity: sens, fillOpacity: fillOp } = glowPropsRef.current;
+    const colorSensitivity = sens + 20;
+    const isVisible = isHoveredRef.current || sweepActiveRef.current;
+    const proxPct = edgeProximityRef.current * 100;
+    const borderOpacity = isVisible
+      ? Math.max(0, (proxPct - colorSensitivity) / (100 - colorSensitivity))
+      : 0;
+    const glowOpacity = isVisible
+      ? Math.max(0, (proxPct - sens) / (100 - sens))
+      : 0;
+    card.style.setProperty('--bg-angle', `${cursorAngleRef.current.toFixed(3)}deg`);
+    card.style.setProperty('--bg-border-opacity', String(borderOpacity));
+    card.style.setProperty('--bg-fill-opacity', String(borderOpacity * fillOp));
+    card.style.setProperty('--bg-glow-opacity', String(glowOpacity));
+    card.style.setProperty('--bg-transition', isVisible ? 'opacity 0.25s ease-out' : 'opacity 0.75s ease-in-out');
   }, []);
-
-  const getEdgeProximity = useCallback((el: HTMLElement, x: number, y: number) => {
-    const [cx, cy] = getCenterOfElement(el);
-    const dx = x - cx;
-    const dy = y - cy;
-    let kx = Infinity;
-    let ky = Infinity;
-    if (dx !== 0) kx = cx / Math.abs(dx);
-    if (dy !== 0) ky = cy / Math.abs(dy);
-    return Math.min(Math.max(1 / Math.min(kx, ky), 0), 1);
-  }, [getCenterOfElement]);
-
-  const getCursorAngle = useCallback((el: HTMLElement, x: number, y: number) => {
-    const [cx, cy] = getCenterOfElement(el);
-    const dx = x - cx;
-    const dy = y - cy;
-    if (dx === 0 && dy === 0) return 0;
-    const radians = Math.atan2(dy, dx);
-    let degrees = radians * (180 / Math.PI) + 90;
-    if (degrees < 0) degrees += 360;
-    return degrees;
-  }, [getCenterOfElement]);
 
   const handlePointerMove = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
     const card = cardRef.current;
     if (!card) return;
     const rect = card.getBoundingClientRect();
-    const x = e.clientX - rect.left;
-    const y = e.clientY - rect.top;
-    setEdgeProximity(getEdgeProximity(card, x, y));
-    setCursorAngle(getCursorAngle(card, x, y));
-  }, [getEdgeProximity, getCursorAngle]);
+    const cx = rect.width / 2;
+    const cy = rect.height / 2;
+    const dx = e.clientX - rect.left - cx;
+    const dy = e.clientY - rect.top - cy;
+    let kx = Infinity;
+    let ky = Infinity;
+    if (dx !== 0) kx = cx / Math.abs(dx);
+    if (dy !== 0) ky = cy / Math.abs(dy);
+    edgeProximityRef.current = Math.min(Math.max(1 / Math.min(kx, ky), 0), 1);
+    if (dx === 0 && dy === 0) {
+      cursorAngleRef.current = 0;
+    } else {
+      let degrees = Math.atan2(dy, dx) * (180 / Math.PI) + 90;
+      if (degrees < 0) degrees += 360;
+      cursorAngleRef.current = degrees;
+    }
+    updateGlowVars();
+  }, [updateGlowVars]);
+
+  const handlePointerEnter = useCallback(() => {
+    isHoveredRef.current = true;
+    updateGlowVars();
+  }, [updateGlowVars]);
+
+  const handlePointerLeave = useCallback(() => {
+    isHoveredRef.current = false;
+    updateGlowVars();
+  }, [updateGlowVars]);
+
+  useEffect(() => {
+    updateGlowVars();
+  }, [edgeSensitivity, fillOpacity, updateGlowVars]);
 
   useEffect(() => {
     if (!animated) return;
     const angleStart = 110;
     const angleEnd = 465;
-    setSweepActive(true);
-    setCursorAngle(angleStart);
+    sweepActiveRef.current = true;
+    cursorAngleRef.current = angleStart;
+    updateGlowVars();
 
     const animations = [
-      animateValue({ duration: 500, onUpdate: v => setEdgeProximity(v / 100) }),
-      animateValue({ ease: easeInCubic, duration: 1500, end: 50, onUpdate: v => {
-        setCursorAngle((angleEnd - angleStart) * (v / 100) + angleStart);
-      }}),
-      animateValue({ ease: easeOutCubic, delay: 1500, duration: 2250, start: 50, end: 100, onUpdate: v => {
-        setCursorAngle((angleEnd - angleStart) * (v / 100) + angleStart);
-      }}),
-      animateValue({ ease: easeInCubic, delay: 2500, duration: 1500, start: 100, end: 0,
-        onUpdate: v => setEdgeProximity(v / 100),
-        onEnd: () => setSweepActive(false),
+      animateValue({
+        duration: 500,
+        onUpdate: v => {
+          edgeProximityRef.current = v / 100;
+          updateGlowVars();
+        },
+      }),
+      animateValue({
+        ease: easeInCubic,
+        duration: 1500,
+        end: 50,
+        onUpdate: v => {
+          cursorAngleRef.current = (angleEnd - angleStart) * (v / 100) + angleStart;
+          updateGlowVars();
+        },
+      }),
+      animateValue({
+        ease: easeOutCubic,
+        delay: 1500,
+        duration: 2250,
+        start: 50,
+        end: 100,
+        onUpdate: v => {
+          cursorAngleRef.current = (angleEnd - angleStart) * (v / 100) + angleStart;
+          updateGlowVars();
+        },
+      }),
+      animateValue({
+        ease: easeInCubic,
+        delay: 2500,
+        duration: 1500,
+        start: 100,
+        end: 0,
+        onUpdate: v => {
+          edgeProximityRef.current = v / 100;
+          updateGlowVars();
+        },
+        onEnd: () => {
+          sweepActiveRef.current = false;
+          updateGlowVars();
+        },
       }),
     ];
 
     return () => {
       animations.forEach(cancel => cancel());
-      setSweepActive(false);
+      sweepActiveRef.current = false;
+      updateGlowVars();
     };
-  }, [animated]);
+  }, [animated, updateGlowVars]);
 
-  const colorSensitivity = edgeSensitivity + 20;
-  const isVisible = isHovered || sweepActive;
-  const borderOpacity = isVisible
-    ? Math.max(0, (edgeProximity * 100 - colorSensitivity) / (100 - colorSensitivity))
-    : 0;
-  const glowOpacity = isVisible
-    ? Math.max(0, (edgeProximity * 100 - edgeSensitivity) / (100 - edgeSensitivity))
-    : 0;
+  const colorsKey = colors.join('|');
+  const { borderBackground, fillBackground } = useMemo(() => {
+    const meshGradients = buildMeshGradients(colors);
+    const borderBg = meshGradients.map(g => `${g} border-box`);
+    const fillBg = meshGradients.map(g => `${g} padding-box`);
+    return {
+      borderBackground: [
+        `linear-gradient(${backgroundColor} 0 100%) padding-box`,
+        'linear-gradient(rgb(255 255 255 / 0%) 0% 100%) border-box',
+        ...borderBg,
+      ].join(', '),
+      fillBackground: fillBg.join(', '),
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [colorsKey, backgroundColor]);
 
-  const meshGradients = buildMeshGradients(colors);
-  const borderBg = meshGradients.map(g => `${g} border-box`);
-  const fillBg = meshGradients.map(g => `${g} padding-box`);
-  const angleDeg = `${cursorAngle.toFixed(3)}deg`;
-  const lightSurface = isLightColor(backgroundColor);
+  const boxShadowStr = useMemo(
+    () => buildBoxShadow(glowColor, glowIntensity),
+    [glowColor, glowIntensity]
+  );
+  const lightSurface = useMemo(() => isLightColor(backgroundColor), [backgroundColor]);
+  const borderMask = `conic-gradient(from var(--bg-angle, 45deg) at center, black ${coneSpread}%, transparent ${coneSpread + 15}%, transparent ${100 - coneSpread - 15}%, black ${100 - coneSpread}%)`;
+  const fillMask = [
+    'linear-gradient(to bottom, black, black)',
+    'radial-gradient(ellipse at 50% 50%, black 40%, transparent 65%)',
+    'radial-gradient(ellipse at 66% 66%, black 5%, transparent 40%)',
+    'radial-gradient(ellipse at 33% 33%, black 5%, transparent 40%)',
+    'radial-gradient(ellipse at 66% 33%, black 5%, transparent 40%)',
+    'radial-gradient(ellipse at 33% 66%, black 5%, transparent 40%)',
+    'conic-gradient(from var(--bg-angle, 45deg) at center, transparent 5%, black 15%, black 85%, transparent 95%)',
+  ].join(', ');
+  const outerGlowMask = 'conic-gradient(from var(--bg-angle, 45deg) at center, black 2.5%, transparent 10%, transparent 90%, black 97.5%)';
 
   return (
     <div
       ref={cardRef}
       onPointerMove={handlePointerMove}
-      onPointerEnter={() => setIsHovered(true)}
-      onPointerLeave={() => setIsHovered(false)}
+      onPointerEnter={handlePointerEnter}
+      onPointerLeave={handlePointerLeave}
       className={`relative grid isolate border ${className}`}
       style={{
         background: backgroundColor,
@@ -213,15 +286,11 @@ const BorderGlow: React.FC<BorderGlowProps> = ({
         className="absolute inset-0 rounded-[inherit] -z-[1]"
         style={{
           border: '1px solid transparent',
-          background: [
-            `linear-gradient(${backgroundColor} 0 100%) padding-box`,
-            'linear-gradient(rgb(255 255 255 / 0%) 0% 100%) border-box',
-            ...borderBg,
-          ].join(', '),
-          opacity: borderOpacity,
-          maskImage: `conic-gradient(from ${angleDeg} at center, black ${coneSpread}%, transparent ${coneSpread + 15}%, transparent ${100 - coneSpread - 15}%, black ${100 - coneSpread}%)`,
-          WebkitMaskImage: `conic-gradient(from ${angleDeg} at center, black ${coneSpread}%, transparent ${coneSpread + 15}%, transparent ${100 - coneSpread - 15}%, black ${100 - coneSpread}%)`,
-          transition: isVisible ? 'opacity 0.25s ease-out' : 'opacity 0.75s ease-in-out',
+          background: borderBackground,
+          opacity: 'var(--bg-border-opacity, 0)' as unknown as number,
+          maskImage: borderMask,
+          WebkitMaskImage: borderMask,
+          transition: 'var(--bg-transition, opacity 0.75s ease-in-out)',
         }}
       />
 
@@ -230,30 +299,14 @@ const BorderGlow: React.FC<BorderGlowProps> = ({
         className="absolute inset-0 rounded-[inherit] -z-[1]"
         style={{
           border: '1px solid transparent',
-          background: fillBg.join(', '),
-          maskImage: [
-            'linear-gradient(to bottom, black, black)',
-            'radial-gradient(ellipse at 50% 50%, black 40%, transparent 65%)',
-            'radial-gradient(ellipse at 66% 66%, black 5%, transparent 40%)',
-            'radial-gradient(ellipse at 33% 33%, black 5%, transparent 40%)',
-            'radial-gradient(ellipse at 66% 33%, black 5%, transparent 40%)',
-            'radial-gradient(ellipse at 33% 66%, black 5%, transparent 40%)',
-            `conic-gradient(from ${angleDeg} at center, transparent 5%, black 15%, black 85%, transparent 95%)`,
-          ].join(', '),
-          WebkitMaskImage: [
-            'linear-gradient(to bottom, black, black)',
-            'radial-gradient(ellipse at 50% 50%, black 40%, transparent 65%)',
-            'radial-gradient(ellipse at 66% 66%, black 5%, transparent 40%)',
-            'radial-gradient(ellipse at 33% 33%, black 5%, transparent 40%)',
-            'radial-gradient(ellipse at 66% 33%, black 5%, transparent 40%)',
-            'radial-gradient(ellipse at 33% 66%, black 5%, transparent 40%)',
-            `conic-gradient(from ${angleDeg} at center, transparent 5%, black 15%, black 85%, transparent 95%)`,
-          ].join(', '),
+          background: fillBackground,
+          maskImage: fillMask,
+          WebkitMaskImage: fillMask,
           maskComposite: 'subtract, add, add, add, add, add',
           WebkitMaskComposite: 'source-out, source-over, source-over, source-over, source-over, source-over',
-          opacity: borderOpacity * fillOpacity,
+          opacity: 'var(--bg-fill-opacity, 0)' as unknown as number,
           mixBlendMode: lightSurface ? 'normal' : 'soft-light',
-          transition: isVisible ? 'opacity 0.25s ease-out' : 'opacity 0.75s ease-in-out',
+          transition: 'var(--bg-transition, opacity 0.75s ease-in-out)',
         } as CSSProperties}
       />
 
@@ -262,18 +315,18 @@ const BorderGlow: React.FC<BorderGlowProps> = ({
         className="absolute pointer-events-none z-[1] rounded-[inherit]"
         style={{
           inset: `${-glowRadius}px`,
-          maskImage: `conic-gradient(from ${angleDeg} at center, black 2.5%, transparent 10%, transparent 90%, black 97.5%)`,
-          WebkitMaskImage: `conic-gradient(from ${angleDeg} at center, black 2.5%, transparent 10%, transparent 90%, black 97.5%)`,
-          opacity: glowOpacity,
+          maskImage: outerGlowMask,
+          WebkitMaskImage: outerGlowMask,
+          opacity: 'var(--bg-glow-opacity, 0)' as unknown as number,
           mixBlendMode: lightSurface ? 'normal' : 'plus-lighter',
-          transition: isVisible ? 'opacity 0.25s ease-out' : 'opacity 0.75s ease-in-out',
+          transition: 'var(--bg-transition, opacity 0.75s ease-in-out)',
         } as CSSProperties}
       >
         <span
           className="absolute rounded-[inherit]"
           style={{
             inset: `${glowRadius}px`,
-            boxShadow: buildBoxShadow(glowColor, glowIntensity),
+            boxShadow: boxShadowStr,
           }}
         />
       </span>

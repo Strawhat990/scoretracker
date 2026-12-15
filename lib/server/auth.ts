@@ -10,13 +10,14 @@ import {
 } from "./crypto";
 import {
   checkMemoryRateLimit,
+  checkRateLimit,
   isMemoryRateLimited,
 } from "./rateLimit";
 import { getSupabaseAdmin } from "./supabaseAdmin";
 import { uuidSchema } from "./validation";
 
 export const SESSION_COOKIE_NAME = "mba_device_session";
-const SESSION_MAX_AGE = 60 * 60 * 24 * 365;
+export const SESSION_MAX_AGE = 60 * 60 * 24 * 365;
 const COOKIE_REFRESH_WINDOW_SECONDS = 60 * 60 * 24 * 30;
 
 export interface AuthenticatedDevice {
@@ -52,6 +53,53 @@ export function attachSessionCookie(
   });
 }
 
+export interface DeviceAuthRecord {
+  device_id: string;
+  profile_id: string;
+  secret_hash?: string | null;
+  revoked_at?: string | null;
+  claimed_at?: string | null;
+  last_seen_at?: string | null;
+}
+
+export function verifyCookiePayloadAgainstDevice(
+  cookiePayload: { deviceId: string; exp: number; sv?: string },
+  device: DeviceAuthRecord
+): AuthenticatedDevice | null {
+  if (device.revoked_at) return null;
+
+  const requireCookieSv = process.env.REQUIRE_COOKIE_SV === "1";
+  const secretMatches =
+    !device.secret_hash ||
+    (Boolean(cookiePayload.sv) &&
+      timingSafeEqualHex(cookiePayload.sv as string, device.secret_hash.slice(0, 16)));
+  const svValid = requireCookieSv ? secretMatches : !cookiePayload.sv || secretMatches;
+  if (!svValid) return null;
+
+  // Invalidate any pre-sv cookie issued before a device's secret rotated
+  if (!cookiePayload.sv && device.claimed_at) {
+    const claimedSec = Math.floor(Date.parse(device.claimed_at) / 1000);
+    const issuedSec = cookiePayload.exp - SESSION_MAX_AGE;
+    if (Number.isFinite(claimedSec) && issuedSec < claimedSec - 10) {
+      return null;
+    }
+  }
+
+  const nowSec = Math.floor(Date.now() / 1000);
+  const needsCookieRefresh =
+    (!cookiePayload.sv && Boolean(device.secret_hash)) ||
+    cookiePayload.exp - nowSec < COOKIE_REFRESH_WINDOW_SECONDS;
+
+  return {
+    deviceId: device.device_id,
+    profileId: device.profile_id,
+    via: "cookie",
+    lastSeenAt: device.last_seen_at ?? null,
+    secretHash: device.secret_hash ?? null,
+    needsCookieRefresh,
+  };
+}
+
 /**
  * Verifies caller identity via HttpOnly signed cookie or backup device-secret headers.
  * Always resolves profile_id server-side from `devices` to eliminate IDOR.
@@ -65,32 +113,16 @@ export async function authenticateDevice(req: Request): Promise<AuthenticatedDev
   if (cookiePayload && uuidSchema.safeParse(cookiePayload.deviceId).success) {
     const { data: device } = await supabase
       .from("devices")
-      .select("device_id, profile_id, secret_hash, revoked_at, last_seen_at")
+      .select("device_id, profile_id, secret_hash, revoked_at, claimed_at, last_seen_at")
       .eq("device_id", cookiePayload.deviceId)
       .maybeSingle();
 
-    if (device && !device.revoked_at) {
-      const requireCookieSv = process.env.REQUIRE_COOKIE_SV === "1";
-      const secretMatches =
-        !device.secret_hash ||
-        (Boolean(cookiePayload.sv) &&
-          timingSafeEqualHex(cookiePayload.sv as string, device.secret_hash.slice(0, 16)));
-      const svValid = requireCookieSv ? secretMatches : !cookiePayload.sv || secretMatches;
-
-      if (svValid) {
-        const nowSec = Math.floor(Date.now() / 1000);
-        const needsCookieRefresh =
-          (!cookiePayload.sv && Boolean(device.secret_hash)) ||
-          cookiePayload.exp - nowSec < COOKIE_REFRESH_WINDOW_SECONDS;
-        return {
-          deviceId: device.device_id,
-          profileId: device.profile_id,
-          via: "cookie",
-          lastSeenAt: device.last_seen_at ?? null,
-          secretHash: device.secret_hash ?? null,
-          needsCookieRefresh,
-        };
-      }
+    if (device) {
+      const verified = verifyCookiePayloadAgainstDevice(
+        cookiePayload,
+        device as DeviceAuthRecord
+      );
+      if (verified) return verified;
     }
   }
 
@@ -116,7 +148,7 @@ export async function authenticateDevice(req: Request): Promise<AuthenticatedDev
 
     const { data: device } = await supabase
       .from("devices")
-      .select("device_id, profile_id, secret_hash, revoked_at, last_seen_at")
+      .select("device_id, profile_id, secret_hash, revoked_at, claimed_at, last_seen_at")
       .eq("device_id", headerDeviceId)
       .maybeSingle();
 
@@ -137,6 +169,15 @@ export async function authenticateDevice(req: Request): Promise<AuthenticatedDev
     }
 
     checkMemoryRateLimit(failKey, 30, 900);
+    if (typeof supabase?.rpc === "function") {
+      const dbRl = await checkRateLimit(failKey, 30, 900, false);
+      if (!dbRl.allowed) {
+        for (let i = 0; i < 30; i++) {
+          if (isMemoryRateLimited(failKey, 30)) break;
+          checkMemoryRateLimit(failKey, 30, 900);
+        }
+      }
+    }
   }
 
   return null;

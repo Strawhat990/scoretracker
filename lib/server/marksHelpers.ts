@@ -12,6 +12,7 @@ import {
 } from "@/lib/grading";
 import { SUBJECT_COLORS } from "@/lib/subjectColors";
 import { Marks, Subject, SubjectComponent } from "@/types";
+import { runAfterResponse } from "./background";
 import { generateSixDigitCode, hmacHex } from "./crypto";
 import { logEvent } from "./logger";
 import { getCachedSubjects, isValidSubjectCode } from "./subjectsCache";
@@ -356,18 +357,20 @@ export async function resolveProfileSubject(
         return null;
       }
 
-      const { data: anyRow, error: anyErr } = await psTable
-        .select("id")
-        .eq("profile_id", profileId)
-        .limit(1)
-        .maybeSingle();
+      if (!customState.known) {
+        const { data: anyRow, error: anyErr } = await psTable
+          .select("id")
+          .eq("profile_id", profileId)
+          .limit(1)
+          .maybeSingle();
 
-      if (anyErr) {
-        if (!isMissingRelationError(anyErr)) {
-          throw new Error(anyErr.message);
+        if (anyErr) {
+          if (!isMissingRelationError(anyErr)) {
+            throw new Error(anyErr.message);
+          }
+        } else if (anyRow) {
+          return null;
         }
-      } else if (anyRow) {
-        return null;
       }
     }
   }
@@ -756,9 +759,87 @@ export async function saveMarksPatch(
     .upsert(merged, { onConflict: "profile_id,subject_code" });
 }
 
+function buildSqlRollupSpecs(
+  splitUp: SubjectComponent[],
+  providedKeys: Set<string>
+): Record<string, unknown>[] {
+  const specs: Record<string, unknown>[] = [];
+  for (const comp of splitUp) {
+    if (!comp.subItems || comp.subItems.count <= 0) continue;
+    const subKeys = getSubItemKeys(comp);
+    const touchedSub = subKeys.some((sk) => providedKeys.has(sk));
+    const touchedParent = providedKeys.has(comp.key);
+    if (!touchedSub && !touchedParent) continue;
+    specs.push({
+      parentKey: comp.key,
+      subKeys,
+      count: comp.subItems.count,
+      maxEach: comp.subItems.maxEach,
+      weight: comp.maxRaw,
+      mode: comp.subItems.mode,
+      touchedSub,
+    });
+  }
+  return specs;
+}
+
+/**
+ * Atomically saves a marks patch via `save_device_mark` RPC (eliminating concurrent
+ * custom_marks clobber, null-overwrites on row creation, and stale parent rollups),
+ * falling back cleanly to JS-merged update/upsert when the RPC is absent.
+ */
+export async function saveMarksPatchAtomic(
+  supabase: SupabaseClient,
+  profileId: string,
+  subjectCode: string,
+  splitUp: SubjectComponent[],
+  patch: DynamicMarkValues,
+  existing: (MarkValues & { custom_marks?: Record<string, number | null> | null }) | null | undefined,
+  now: string
+): Promise<{
+  error: { message: string; code?: string } | null;
+  row?: Partial<Marks> & Record<string, unknown>;
+}> {
+  const { legacyPatch, customPatch } = splitLegacyAndCustomPatch(patch);
+  const providedKeys = Array.from(
+    new Set([...Object.keys(legacyPatch), ...Object.keys(customPatch)])
+  );
+
+  if (typeof supabase?.rpc === "function") {
+    const providedSet = new Set(providedKeys);
+    const isMcq = isMcqSubject(subjectCode) && matchesDefaultSplitUp(subjectCode, splitUp);
+    const rollups = isMcq ? [] : buildSqlRollupSpecs(splitUp, providedSet);
+
+    try {
+      const { data, error } = await supabase.rpc("save_device_mark", {
+        p_profile_id: profileId,
+        p_subject_code: subjectCode,
+        p_legacy_patch: legacyPatch,
+        p_custom_patch: customPatch,
+        p_provided_keys: providedKeys,
+        p_is_mcq: isMcq,
+        p_rollups: rollups,
+        p_now: now,
+      });
+
+      if (!error && Array.isArray(data) && data.length > 0 && data[0]?.subject_code) {
+        return { error: null, row: data[0] as Partial<Marks> & Record<string, unknown> };
+      }
+      if (error && !isMissingRelationError(error)) {
+        return { error };
+      }
+    } catch {
+      /* fall back gracefully in isolated unit tests or pre-migration deploys */
+    }
+  }
+
+  const { error } = await saveMarksPatch(supabase, profileId, subjectCode, patch, existing, now);
+  return { error };
+}
+
 /**
  * Allocates a short-lived 6-digit sync code hashed with HMAC-SHA256 under a random surrogate PK,
- * verifying no active code collides on code_hash and probabilistically pruning expired codes.
+ * using atomic RPC when available and falling back to safe check-and-insert otherwise.
  */
 export async function allocateSyncCode(
   supabase: SupabaseClient,
@@ -770,12 +851,52 @@ export async function allocateSyncCode(
 
   if (Math.random() < 0.05) {
     const pruneBefore = new Date(nowMs - 24 * 60 * 60 * 1000).toISOString();
-    Promise.resolve(supabase.from("sync_codes").delete().lt("expires_at", pruneBefore)).catch(
-      () => {}
-    );
+    void runAfterResponse(async () => {
+      await supabase.from("sync_codes").delete().lt("expires_at", pruneBefore);
+    });
   }
 
-  // Expire any prior unused sync codes for this profile to shrink guess window
+  if (typeof supabase?.rpc === "function") {
+    let rpcMissing = false;
+    for (let attempt = 0; attempt < 5; attempt++) {
+      const code = generateSixDigitCode();
+      const codeHash = hmacHex(code, "sync_code");
+      const surrogateId = crypto.randomBytes(3).toString("hex");
+      try {
+        const { data, error } = await supabase.rpc("allocate_sync_code", {
+          p_profile_id: profileId,
+          p_code_hash: codeHash,
+          p_surrogate_code: surrogateId,
+          p_expires_at: expiresAt,
+          p_now: nowIso,
+        });
+        if (error) {
+          if (isMissingRelationError(error)) {
+            rpcMissing = true;
+            break;
+          }
+          console.error("Sync code RPC error:", error.message);
+          return { ok: false, error: "Failed to create sync code" };
+        }
+        if (Array.isArray(data) && data.length > 0 && "allocated" in data[0]) {
+          if (Boolean((data[0] as { allocated?: unknown }).allocated)) {
+            return { ok: true, code };
+          }
+          continue;
+        }
+        rpcMissing = true;
+        break;
+      } catch {
+        rpcMissing = true;
+        break;
+      }
+    }
+    if (!rpcMissing) {
+      return { ok: false, error: "Could not allocate sync code" };
+    }
+  }
+
+  // Fallback path for mocked Supabase stubs or pre-migration deploys
   const syncTable = supabase.from("sync_codes") as unknown as {
     update?: (patch: Record<string, unknown>) => {
       eq: (col: string, val: string) => {

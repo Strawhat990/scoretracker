@@ -1,6 +1,6 @@
 import "server-only";
 import { unstable_cache, unstable_noStore } from "next/cache";
-import { createClient } from "@supabase/supabase-js";
+import { createClient, SupabaseClient } from "@supabase/supabase-js";
 import { Subject } from "@/types";
 import { getSupabaseAdmin } from "./supabaseAdmin";
 
@@ -11,6 +11,8 @@ let cachedCodesAt = 0;
 let cachedCodesMissRefreshedAt = 0;
 let cachedSubjects: Subject[] | null = null;
 let cachedSubjectsAt = 0;
+let inFlightSubjects: Promise<{ data: Subject[] | null; error: { message: string } | null }> | null =
+  null;
 
 export function clearSubjectsCache(): void {
   cachedCodes = null;
@@ -18,11 +20,14 @@ export function clearSubjectsCache(): void {
   cachedCodesMissRefreshedAt = 0;
   cachedSubjects = null;
   cachedSubjectsAt = 0;
+  inFlightSubjects = null;
+  cachedStaticKey = "";
+  cachedStaticClient = null;
 }
 
 /**
  * Returns the static curriculum list from a short-lived server cache (5m TTL)
- * to eliminate redundant Supabase round-trips on dashboard & admin loads.
+ * with in-flight deduplication to eliminate duplicate cold-start queries.
  */
 export async function getCachedSubjects(): Promise<{
   data: Subject[] | null;
@@ -33,36 +38,59 @@ export async function getCachedSubjects(): Promise<{
     return { data: cachedSubjects, error: null };
   }
 
-  const supabase = getSupabaseAdmin();
-  const { data, error } = await supabase
-    .from("subjects")
-    .select("code, short_name, full_name, sort_order, trimester")
-    .order("sort_order");
-
-  if (error) {
-    return { data: null, error: { message: error.message } };
+  if (inFlightSubjects) {
+    return inFlightSubjects;
   }
 
-  const rows = (data ?? []) as Subject[];
-  if (rows.length > 0) {
-    cachedSubjects = rows;
-    cachedSubjectsAt = Date.now();
-    cachedCodes = new Set(rows.map((r) => r.code));
-    cachedCodesAt = cachedSubjectsAt;
+  inFlightSubjects = (async () => {
+    const supabase = getSupabaseAdmin();
+    const { data, error } = await supabase
+      .from("subjects")
+      .select("code, short_name, full_name, sort_order, trimester")
+      .order("sort_order");
+
+    if (error) {
+      return { data: null, error: { message: error.message } };
+    }
+
+    const rows = (data ?? []) as Subject[];
+    if (rows.length > 0) {
+      cachedSubjects = rows;
+      cachedSubjectsAt = Date.now();
+      cachedCodes = new Set(rows.map((r) => r.code));
+      cachedCodesAt = cachedSubjectsAt;
+    }
+    return { data: rows, error: null };
+  })().finally(() => {
+    inFlightSubjects = null;
+  });
+
+  return inFlightSubjects;
+}
+
+let cachedStaticKey = "";
+let cachedStaticClient: SupabaseClient | null = null;
+
+function getStaticSubjectsClient(supabaseUrl: string, serviceRoleKey: string): SupabaseClient {
+  const key = `${supabaseUrl}\0${serviceRoleKey}`;
+  if (cachedStaticClient && cachedStaticKey === key) {
+    return cachedStaticClient;
   }
-  return { data: rows, error: null };
+  cachedStaticKey = key;
+  cachedStaticClient = createClient(supabaseUrl, serviceRoleKey, {
+    auth: { persistSession: false, autoRefreshToken: false },
+    global: {
+      fetch: (input, init) => fetch(input, { ...init, cache: "no-store" }),
+    },
+  });
+  return cachedStaticClient;
 }
 
 async function fetchStaticSubjectsFromSupabase(
   supabaseUrl: string,
   serviceRoleKey: string
 ): Promise<Subject[]> {
-  const client = createClient(supabaseUrl, serviceRoleKey, {
-    auth: { persistSession: false, autoRefreshToken: false },
-    global: {
-      fetch: (input, init) => fetch(input, { ...init, cache: "no-store" }),
-    },
-  });
+  const client = getStaticSubjectsClient(supabaseUrl, serviceRoleKey);
   const { data, error } = await client
     .from("subjects")
     .select("code, short_name, full_name, sort_order, trimester")

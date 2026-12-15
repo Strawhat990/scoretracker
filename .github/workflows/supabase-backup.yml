@@ -8,14 +8,20 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: supabase-backup
+  cancel-in-progress: false
+
 jobs:
   pg-dump:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
-      - name: Check backup connection secret
+      - name: Validate backup secrets (fail closed without encryption key)
         id: check
         env:
           SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+          BACKUP_PASSPHRASE: ${{ secrets.BACKUP_PASSPHRASE }}
         run: |
           if [ -z "$SUPABASE_DB_URL" ]; then
             if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
@@ -24,9 +30,15 @@ jobs:
             fi
             echo "::warning::SUPABASE_DB_URL secret not configured; skipping scheduled pg_dump."
             echo "enabled=false" >> "$GITHUB_OUTPUT"
-          else
-            echo "enabled=true" >> "$GITHUB_OUTPUT"
+            exit 0
           fi
+
+          if [ -z "$BACKUP_PASSPHRASE" ]; then
+            echo "::error::BACKUP_PASSPHRASE secret is required; refusing to create an unencrypted backup."
+            exit 1
+          fi
+
+          echo "enabled=true" >> "$GITHUB_OUTPUT"
 
       - name: Install PostgreSQL 17 client
         if: steps.check.outputs.enabled == 'true'
@@ -40,33 +52,56 @@ jobs:
           SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
           BACKUP_PASSPHRASE: ${{ secrets.BACKUP_PASSPHRASE }}
         run: |
-          STAMP=$(date -u +%Y%m%d-%H%M%SZ)
-          DUMP_FILE="backup-${STAMP}.dump"
-          pg_dump --format=custom --no-owner --no-acl "$SUPABASE_DB_URL" -f "$DUMP_FILE"
-          pg_restore --list "$DUMP_FILE" > /dev/null
-          if [ -n "$BACKUP_PASSPHRASE" ]; then
-            ENC_FILE="${DUMP_FILE}.enc"
-            openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -salt \
-              -in "$DUMP_FILE" \
-              -out "$ENC_FILE" \
-              -pass env:BACKUP_PASSPHRASE
-            openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 \
-              -in "$ENC_FILE" \
-              -pass env:BACKUP_PASSPHRASE | pg_restore --list > /dev/null
-            rm -f "$DUMP_FILE"
-          else
-            if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-              echo "::error::BACKUP_PASSPHRASE secret is required for encrypted backup verification."
-              rm -f "$DUMP_FILE"
-              exit 1
-            fi
-            echo "::warning::BACKUP_PASSPHRASE not set; storing unencrypted custom dump artifact."
-          fi
+          set -euo pipefail
+          umask 077
+          WORK_DIR=$(mktemp -d)
+          cleanup() {
+            rm -rf "$WORK_DIR"
+          }
+          trap cleanup EXIT
 
-      - name: Upload backup artifact
+          STAMP=$(date -u +%Y%m%d-%H%M%SZ)
+          RAW_DUMP="${WORK_DIR}/backup-${STAMP}.dump"
+          ENC_TEMP="${WORK_DIR}/backup-${STAMP}.dump.enc"
+          FINAL_ENC="backup-${STAMP}.dump.enc"
+
+          # Parse SUPABASE_DB_URL via Node into libpq env vars so credentials never appear on CLI argv
+          eval "$(node -e '
+            const u = new URL(process.env.SUPABASE_DB_URL);
+            const pass = decodeURIComponent(u.password || "");
+            if (pass) console.error("::add-mask::" + pass);
+            const q = (v) => "\x27" + String(v).replace(/\x27/g, "\x27\\\x27\x27") + "\x27";
+            console.log("export PGHOST=" + q(u.hostname));
+            console.log("export PGPORT=" + q(u.port || "5432"));
+            console.log("export PGUSER=" + q(decodeURIComponent(u.username || "postgres")));
+            console.log("export PGPASSWORD=" + q(pass));
+            console.log("export PGDATABASE=" + q(u.pathname.replace(/^\//, "") || "postgres"));
+            console.log("export PGSSLMODE=" + q(u.searchParams.get("sslmode") || "require"));
+          ')"
+
+          pg_dump --format=custom --no-owner --no-acl -f "$RAW_DUMP"
+          unset PGPASSWORD
+
+          pg_restore --list "$RAW_DUMP" > /dev/null
+
+          openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -salt \
+            -in "$RAW_DUMP" \
+            -out "$ENC_TEMP" \
+            -pass env:BACKUP_PASSPHRASE
+          shred -u "$RAW_DUMP" 2>/dev/null || rm -f "$RAW_DUMP"
+
+          openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 \
+            -in "$ENC_TEMP" \
+            -pass env:BACKUP_PASSPHRASE | pg_restore --list > /dev/null
+
+          mv "$ENC_TEMP" "$FINAL_ENC"
+          echo "ENC_FILE=$FINAL_ENC" >> "$GITHUB_ENV"
+
+      - name: Upload encrypted backup artifact
         if: steps.check.outputs.enabled == 'true'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@b4b15b8c7c6ac21ea08fcf65892d2ee8f75cf882 # v4.4.3
         with:
           name: supabase-db-backup-${{ github.run_id }}
-          path: backup-*
+          path: ${{ env.ENC_FILE }}
+          if-no-files-found: error
           retention-days: 30

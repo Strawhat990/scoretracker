@@ -1,7 +1,9 @@
 'use client';
 
 import React, { Component, useEffect, useState, type ReactNode } from 'react';
-import Aurora from '@/components/reactbits/Aurora';
+import dynamic from 'next/dynamic';
+
+const Aurora = dynamic(() => import('@/components/reactbits/Aurora'), { ssr: false });
 
 class BackdropBoundary extends Component<{ children: ReactNode }, { hasError: boolean }> {
   state = { hasError: false };

@@ -20,6 +20,8 @@
 import {
   app,
   BrowserWindow,
+  dialog,
+  Menu,
   session,
   shell,
   ipcMain,
@@ -28,7 +30,7 @@ import {
 } from "electron";
 import fs from "fs";
 import path from "path";
-import { URL } from "url";
+import { pathToFileURL, URL } from "url";
 
 // ─── Configuration ───────────────────────────────────────────────────────────
 
@@ -62,6 +64,10 @@ const { appUrl: APP_URL, appOrigin: APP_ORIGIN, allowedOrigins: ALLOWED_ORIGINS 
   resolveAppTarget();
 
 const SESSION_PARTITION = "persist:mba-tracker"; // named = survives restarts
+const OFFLINE_HTML_PATH = path.join(__dirname, "offline.html");
+const OFFLINE_HTML_URL = pathToFileURL(OFFLINE_HTML_PATH).href;
+const ALLOWED_MAILTO_QUERY_KEYS = new Set(["subject", "body", "cc", "bcc"]);
+const EMAIL_ADDRESS_RE = /^[^\s@<>()]+@[^\s@<>()]+\.[^\s@<>()]+$/;
 
 function isAllowedOriginUrl(rawUrl: string): boolean {
   try {
@@ -85,15 +91,63 @@ function isSafeMailtoUrl(rawUrl: unknown): rawUrl is string {
   if (!rawUrl.toLowerCase().startsWith("mailto:")) return false;
   try {
     const parsed = new URL(rawUrl);
-    return parsed.protocol === "mailto:" && parsed.pathname.trim().length > 0;
+    if (
+      parsed.protocol !== "mailto:" ||
+      parsed.hostname !== "" ||
+      parsed.username !== "" ||
+      parsed.password !== ""
+    ) {
+      return false;
+    }
+    const recipients = decodeURIComponent(parsed.pathname)
+      .split(",")
+      .map((r) => r.trim())
+      .filter(Boolean);
+    if (recipients.length === 0 || recipients.length > 5) {
+      return false;
+    }
+    if (!recipients.every((r) => EMAIL_ADDRESS_RE.test(r))) {
+      return false;
+    }
+    for (const [key] of parsed.searchParams.entries()) {
+      if (!ALLOWED_MAILTO_QUERY_KEYS.has(key.toLowerCase())) {
+        return false;
+      }
+    }
+    return true;
   } catch {
     return false;
   }
 }
 
 function resolveWindowIcon(): string | undefined {
-  const candidate = path.join(__dirname, "..", "electron", "resources", "icon.png");
-  return fs.existsSync(candidate) ? candidate : undefined;
+  const packagedIcon = path.join(__dirname, "resources", "icon.png");
+  if (fs.existsSync(packagedIcon)) return packagedIcon;
+  const devIcon = path.join(__dirname, "..", "electron", "resources", "icon.png");
+  return fs.existsSync(devIcon) ? devIcon : undefined;
+}
+
+async function confirmAndOpenExternalHttps(parsed: URL): Promise<void> {
+  if (parsed.protocol !== "https:" || parsed.username || parsed.password) {
+    return;
+  }
+  const win = mainWindow && !mainWindow.isDestroyed() ? mainWindow : undefined;
+  const options: Electron.MessageBoxOptions = {
+    type: "question",
+    buttons: ["Open in Browser", "Cancel"],
+    defaultId: 1,
+    cancelId: 1,
+    noLink: true,
+    title: "Open External Link",
+    message: `Open external link in your default browser?`,
+    detail: `${parsed.origin}${parsed.pathname}`,
+  };
+  const { response } = win
+    ? await dialog.showMessageBox(win, options)
+    : await dialog.showMessageBox(options);
+  if (response === 0) {
+    await shell.openExternal(parsed.toString());
+  }
 }
 
 interface WindowState {
@@ -117,14 +171,20 @@ function attachNavigationGuards(
     event.preventDefault();
   });
 
-  // ── Block navigation to non-allow-listed origins ──────────────────────────
+  // ── Block navigation & redirects to non-allow-listed origins ────────────
   contents.on("will-navigate", (event, url) => {
     if (!isAllowedOriginUrl(url)) {
       event.preventDefault();
     }
   });
 
-  // ── Keep same-origin popups in-app; open external https/mailto externally ─
+  contents.on("will-redirect", (event, url) => {
+    if (!isAllowedOriginUrl(url)) {
+      event.preventDefault();
+    }
+  });
+
+  // ── Keep same-origin popups in-app; confirm external https / validated mailto ─
   contents.setWindowOpenHandler(({ url }) => {
     if (isAllowedOriginUrl(url)) {
       return {
@@ -132,13 +192,14 @@ function attachNavigationGuards(
         overrideBrowserWindowOptions: {
           parent: mainWindow ?? undefined,
           autoHideMenuBar: true,
-          backgroundColor: "#0a0e1a",
+          backgroundColor: "#161618",
           ...(windowIcon ? { icon: windowIcon } : {}),
           webPreferences: {
             contextIsolation: true,
             nodeIntegration: false,
             sandbox: true,
             webSecurity: true,
+            devTools: !app.isPackaged,
             allowRunningInsecureContent: false,
             experimentalFeatures: false,
             navigateOnDragDrop: false,
@@ -152,7 +213,7 @@ function attachNavigationGuards(
     try {
       const parsed = new URL(url);
       if (parsed.protocol === "https:") {
-        void shell.openExternal(parsed.toString()).catch(() => {});
+        void confirmAndOpenExternalHttps(parsed).catch(() => {});
       } else if (isSafeMailtoUrl(url)) {
         void shell.openExternal(url).catch(() => {});
       }
@@ -171,11 +232,11 @@ function createWindow(savedState: WindowState | null) {
   const ses = session.fromPartition(SESSION_PARTITION, { cache: true });
   const windowIcon = resolveWindowIcon();
 
-  // ── Permission handler: deny everything except clipboard-read (nice-to-have)
-  ses.setPermissionRequestHandler((_webContents, permission, callback) => {
-    const allowed = ["clipboard-read"].includes(permission);
-    callback(allowed);
+  // ── Permission handlers: deny all web permissions by default ────────────
+  ses.setPermissionRequestHandler((_webContents, _permission, callback) => {
+    callback(false);
   });
+  ses.setPermissionCheckHandler(() => false);
 
   // ── Block any third-party tracking / mixed-content on the partition
   ses.webRequest.onBeforeRequest(
@@ -193,16 +254,18 @@ function createWindow(savedState: WindowState | null) {
       : {}),
     minWidth: 380,
     minHeight: 540,
+    autoHideMenuBar: true,
     title: "MBA Grade Tracker",
     ...(windowIcon ? { icon: windowIcon } : {}),
     // macOS: use system title bar so window feels native on all platforms
     titleBarStyle: process.platform === "darwin" ? "hiddenInset" : "default",
-    backgroundColor: "#0a0e1a", // matches app background — no white flash on load
+    backgroundColor: "#161618", // Charcoal Black — matches theme with no flash on load
     webPreferences: {
       contextIsolation: true,         // renderer cannot reach Node APIs
       nodeIntegration: false,         // never expose Node to renderer
       sandbox: true,                  // renderer runs in OS sandbox
       webSecurity: true,              // enforce same-origin
+      devTools: !app.isPackaged,      // disable DevTools completely in packaged builds
       allowRunningInsecureContent: false,
       experimentalFeatures: false,
       navigateOnDragDrop: false,
@@ -220,7 +283,7 @@ function createWindow(savedState: WindowState | null) {
       if (!isMainFrame || errorCode === -3) return; // ignore ERR_ABORTED
       try {
         if (new URL(validatedURL).origin === APP_ORIGIN) {
-          mainWindow?.loadFile(path.join(__dirname, "offline.html"));
+          mainWindow?.loadFile(OFFLINE_HTML_PATH);
         }
       } catch {
         // ignore invalid validatedURL
@@ -324,6 +387,9 @@ if (!gotTheLock) {
   });
 
   app.whenReady().then(() => {
+    if (app.isPackaged) {
+      Menu.setApplicationMenu(null);
+    }
     const saved = restoreWindowState();
     createWindow(saved);
 
@@ -356,10 +422,14 @@ ipcMain.handle("get-native-theme", () => {
 });
 
 // Retry loading app URL from offline fallback page
-ipcMain.handle("retry-load", () => {
-  if (mainWindow && !mainWindow.isDestroyed()) {
-    mainWindow.loadURL(APP_URL);
+ipcMain.handle("retry-load", (event) => {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  if (event.sender.id !== mainWindow.webContents.id) return;
+  const senderUrl = event.senderFrame?.url ?? "";
+  if (senderUrl !== OFFLINE_HTML_URL && !isAllowedOriginUrl(senderUrl)) {
+    return;
   }
+  mainWindow.loadURL(APP_URL);
 });
 
 // Safely open validated mailto: links in the OS default mail client

@@ -618,7 +618,7 @@ const PillNav = ({
 
   useEffect(() => {
     engineRef.current?.refresh();
-  });
+  }, [activeIndex, items.length, hoverEffect, indicator, collapsed]);
 
   useIsomorphicLayoutEffect(() => {
     const root = rootRef.current;

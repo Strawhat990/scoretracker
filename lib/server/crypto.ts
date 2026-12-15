@@ -87,12 +87,20 @@ export function normalizeRecoveryKey(raw: string): string {
   return canonicalizeIdentifier(raw).toUpperCase();
 }
 
-export function hashSecretScrypt(value: string): string {
+export function hashSecretScrypt(
+  value: string,
+  options: { N?: number; r?: number; p?: number } = {}
+): string {
+  const N = options.N ?? DEFAULT_SCRYPT_PARAMS.N;
+  const r = options.r ?? DEFAULT_SCRYPT_PARAMS.r;
+  const p = options.p ?? DEFAULT_SCRYPT_PARAMS.p;
+  const requiredMem = 128 * N * r * p;
+  const maxmem = Math.max(DEFAULT_SCRYPT_PARAMS.maxmem, requiredMem * 2);
   const salt = crypto.randomBytes(16).toString("hex");
   const derived = crypto
-    .scryptSync(value, salt, 32, DEFAULT_SCRYPT_PARAMS)
+    .scryptSync(value, salt, 32, { N, r, p, maxmem })
     .toString("hex");
-  return `scrypt:${DEFAULT_SCRYPT_PARAMS.N}$${DEFAULT_SCRYPT_PARAMS.r}$${DEFAULT_SCRYPT_PARAMS.p}:${salt}:${derived}`;
+  return `scrypt:${N}$${r}$${p}:${salt}:${derived}`;
 }
 
 function parseScryptParams(spec: string): { N: number; r: number; p: number; maxmem: number } | null {
@@ -120,9 +128,13 @@ function parseScryptParams(spec: string): { N: number; r: number; p: number; max
   return { N, r, p, maxmem: Math.max(2 * 1024 * 1024, requiredMem * 2) };
 }
 
-export function verifySecretScrypt(value: string, stored: string): boolean {
+function decodeScryptSpec(stored: string): {
+  salt: string;
+  expectedBuf: Buffer;
+  params: { N: number; r: number; p: number; maxmem: number };
+} | null {
   const parts = stored.split(":");
-  if (parts[0] !== "scrypt") return false;
+  if (parts[0] !== "scrypt") return null;
 
   let salt: string;
   let expectedHex: string;
@@ -133,24 +145,49 @@ export function verifySecretScrypt(value: string, stored: string): boolean {
     params = LEGACY_SCRYPT_PARAMS;
   } else if (parts.length === 4) {
     const parsed = parseScryptParams(parts[1]);
-    if (!parsed) return false;
+    if (!parsed) return null;
     params = parsed;
     salt = parts[2];
     expectedHex = parts[3];
   } else {
-    return false;
+    return null;
   }
 
-  if (!salt || expectedHex.length !== 64) return false;
+  if (!salt || expectedHex.length !== 64) return null;
   const expectedBuf = Buffer.from(expectedHex, "hex");
-  if (expectedBuf.length !== 32) return false;
+  if (expectedBuf.length !== 32) return null;
+  return { salt, expectedBuf, params };
+}
+
+export function verifySecretScrypt(value: string, stored: string): boolean {
+  const decoded = decodeScryptSpec(stored);
+  if (!decoded) return false;
 
   try {
-    const actualBuf = crypto.scryptSync(value, salt, 32, params);
-    return crypto.timingSafeEqual(actualBuf, expectedBuf);
+    const actualBuf = crypto.scryptSync(value, decoded.salt, 32, decoded.params);
+    return crypto.timingSafeEqual(actualBuf, decoded.expectedBuf);
   } catch {
     return false;
   }
+}
+
+/**
+ * Non-blocking async scrypt verifier for high-cost hashes or multi-candidate loops
+ * so verification does not stall the Node.js event loop.
+ */
+export async function verifySecretScryptAsync(value: string, stored: string): Promise<boolean> {
+  const decoded = decodeScryptSpec(stored);
+  if (!decoded) return false;
+
+  return new Promise((resolve) => {
+    crypto.scrypt(value, decoded.salt, 32, decoded.params, (err, actualBuf) => {
+      if (err || !actualBuf || actualBuf.length !== decoded.expectedBuf.length) {
+        resolve(false);
+        return;
+      }
+      resolve(crypto.timingSafeEqual(actualBuf, decoded.expectedBuf));
+    });
+  });
 }
 
 /** Zero-array-allocation cookie lookup using index scan. */
@@ -235,6 +272,8 @@ function parseValidatedIp(raw: string | undefined | null): string | null {
   return net.isIP(trimmed) !== 0 ? trimmed : null;
 }
 
+let warnedUnproxiedProd = false;
+
 export function getClientIpHash(req: Request, secret?: string): string {
   const isVercel = Boolean(process.env.VERCEL);
   const vercelRaw = isVercel ? req.headers.get("x-vercel-forwarded-for") : null;
@@ -244,22 +283,27 @@ export function getClientIpHash(req: Request, secret?: string): string {
 
   let resolvedIp = vercelIp;
 
-  const trustProxy = isVercel || process.env.TRUST_PROXY_HEADERS === "1";
-  if (!resolvedIp && trustProxy) {
-    resolvedIp = parseValidatedIp(req.headers.get("x-real-ip"));
-    if (!resolvedIp) {
-      const forwarded = req.headers.get("x-forwarded-for");
-      if (forwarded) {
-        const parts = forwarded.split(",");
-        for (let i = parts.length - 1; i >= 0; i--) {
-          const candidate = parseValidatedIp(parts[i]);
-          if (candidate) {
-            resolvedIp = candidate;
-            break;
-          }
+  const trustProxyHeaders = process.env.TRUST_PROXY_HEADERS === "1";
+  if (!resolvedIp && (isVercel || trustProxyHeaders)) {
+    const forwarded = req.headers.get("x-forwarded-for");
+    if (forwarded) {
+      const parts = forwarded.split(",");
+      for (let i = parts.length - 1; i >= 0; i--) {
+        const candidate = parseValidatedIp(parts[i]);
+        if (candidate) {
+          resolvedIp = candidate;
+          break;
         }
       }
     }
+    if (!resolvedIp && trustProxyHeaders) {
+      resolvedIp = parseValidatedIp(req.headers.get("x-real-ip"));
+    }
+  }
+
+  if (!resolvedIp && process.env.NODE_ENV === "production" && !isVercel && !trustProxyHeaders && !warnedUnproxiedProd) {
+    warnedUnproxiedProd = true;
+    console.warn("VERCEL and TRUST_PROXY_HEADERS are unset in production; rate limits share unproxied IP bucket.");
   }
 
   const fallbackKey =

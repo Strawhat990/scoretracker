@@ -12,12 +12,19 @@ const ALLOWED_REPORT_CT_RE =
 function sanitizeReportUri(raw: unknown): string | undefined {
   if (typeof raw !== "string" || !raw) return undefined;
   const trimmed = raw.trim().slice(0, 300);
+  if (/^data:/i.test(trimmed)) return "data:[redacted]";
+  if (/^blob:/i.test(trimmed)) return "blob:[redacted]";
   try {
     const parsed = new URL(trimmed);
     return `${parsed.origin}${parsed.pathname}`;
   } catch {
     return trimmed.split("?")[0]?.split("#")[0]?.slice(0, 200);
   }
+}
+
+function sanitizeDirectiveLabel(raw: unknown): string | undefined {
+  if (typeof raw !== "string") return undefined;
+  return raw.replace(/[\r\n\x00-\x1f\x7f]/g, " ").trim().slice(0, 80) || undefined;
 }
 
 export async function POST(req: Request) {
@@ -51,14 +58,37 @@ export async function POST(req: Request) {
   }
 
   let rawText = "";
-  try {
-    rawText = await req.text();
-  } catch {
-    return new NextResponse(null, { status: 400 });
-  }
+  if (req.body && typeof req.body.getReader === "function") {
+    const reader = req.body.getReader();
+    const chunks: Uint8Array[] = [];
+    let totalBytes = 0;
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (value && value.byteLength > 0) {
+          totalBytes += value.byteLength;
+          if (totalBytes > MAX_CSP_REPORT_BYTES) {
+            await reader.cancel().catch(() => {});
+            return new NextResponse(null, { status: 413 });
+          }
+          chunks.push(value);
+        }
+      }
+    } catch {
+      return new NextResponse(null, { status: 400 });
+    }
+    rawText = Buffer.concat(chunks, totalBytes).toString("utf8");
+  } else {
+    try {
+      rawText = await req.text();
+    } catch {
+      return new NextResponse(null, { status: 400 });
+    }
 
-  if (Buffer.byteLength(rawText, "utf8") > MAX_CSP_REPORT_BYTES) {
-    return new NextResponse(null, { status: 413 });
+    if (Buffer.byteLength(rawText, "utf8") > MAX_CSP_REPORT_BYTES) {
+      return new NextResponse(null, { status: 413 });
+    }
   }
   if (!rawText.trim()) {
     return new NextResponse(null, { status: 204 });
@@ -93,12 +123,15 @@ export async function POST(req: Request) {
       requestId,
       route: "/api/csp-report",
       ipTag: ipHash.slice(0, 12),
-      violatedDirective:
-        reportBody["violated-directive"] ?? reportBody["violatedDirective"] ?? reportBody["effectiveDirective"],
-      effectiveDirective: reportBody["effective-directive"] ?? reportBody["effectiveDirective"],
+      violatedDirective: sanitizeDirectiveLabel(
+        reportBody["violated-directive"] ?? reportBody["violatedDirective"] ?? reportBody["effectiveDirective"]
+      ),
+      effectiveDirective: sanitizeDirectiveLabel(
+        reportBody["effective-directive"] ?? reportBody["effectiveDirective"]
+      ),
       blockedUri: sanitizeReportUri(reportBody["blocked-uri"] ?? reportBody["blockedURL"]),
       documentUri: sanitizeReportUri(reportBody["document-uri"] ?? reportBody["documentURL"]),
-      disposition: reportBody["disposition"],
+      disposition: sanitizeDirectiveLabel(reportBody["disposition"]),
     });
   }
 

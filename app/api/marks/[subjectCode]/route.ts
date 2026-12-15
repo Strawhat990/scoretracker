@@ -9,7 +9,7 @@ import {
   reconcileDynamicMarksPatch,
   reconcileMcqPatch,
   resolveProfileSubject,
-  saveMarksPatch,
+  saveMarksPatchAtomic,
 } from "@/lib/server/marksHelpers";
 import { canonicalizeIdentifier } from "@/lib/server/normalize";
 import { verifyJsonContentType, verifySameOrigin } from "@/lib/server/origin";
@@ -22,6 +22,8 @@ import {
 } from "@/lib/server/validation";
 
 const SUBJECT_CODE_PARAM_RE = /^[A-Za-z0-9_-]{1,20}$/;
+
+export const dynamic = "force-dynamic";
 
 export async function PUT(
   req: Request,
@@ -123,10 +125,11 @@ export async function PUT(
     }
 
     const now = new Date().toISOString();
-    const { error: upsertErr } = await saveMarksPatch(
+    const { error: upsertErr, row: savedRow } = await saveMarksPatchAtomic(
       supabase,
       auth.profileId,
       subjectCode,
+      resolvedSubject.splitUp,
       finalPatch,
       existing,
       now
@@ -146,7 +149,9 @@ export async function PUT(
       return NextResponse.json({ error: "Failed to save marks" }, { status: 500 });
     }
 
-    const marks = buildResponseMarksRow(auth.profileId, subjectCode, finalPatch, existing, now);
+    const marks =
+      savedRow ??
+      buildResponseMarksRow(auth.profileId, subjectCode, finalPatch, existing, now);
     return NextResponse.json({ ok: true, updatedAt: now, marks });
   } catch (err) {
     logEvent("error", "marks_put_error", {
