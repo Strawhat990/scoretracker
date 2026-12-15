@@ -12,6 +12,7 @@ const SESSION_TTL_SECONDS = 60 * 60 * 24 * 365; // 1 year
 // while remaining memory-hard and protected by DB-backed 5-attempt rate limits.
 const DEFAULT_SCRYPT_PARAMS = { N: 2048, r: 8, p: 1, maxmem: 4 * 1024 * 1024 } as const;
 const LEGACY_SCRYPT_PARAMS = { N: 16384, r: 8, p: 1, maxmem: 32 * 1024 * 1024 } as const;
+const PEPPERED_PIN_SCRYPT_PARAMS = { N: 16384, r: 8, p: 1, maxmem: 32 * 1024 * 1024 } as const;
 
 /** Static constant-time fallback hash (zero module-load scrypt CPU/RAM cost). */
 export const DUMMY_SCRYPT_HASH =
@@ -128,19 +129,22 @@ function parseScryptParams(spec: string): { N: number; r: number; p: number; max
   return { N, r, p, maxmem: Math.max(2 * 1024 * 1024, requiredMem * 2) };
 }
 
-function decodeScryptSpec(stored: string): {
+function decodeScryptSpec(
+  stored: string,
+  expectedPrefix: "scrypt" | "scryptp" = "scrypt"
+): {
   salt: string;
   expectedBuf: Buffer;
   params: { N: number; r: number; p: number; maxmem: number };
 } | null {
   const parts = stored.split(":");
-  if (parts[0] !== "scrypt") return null;
+  if (parts[0] !== expectedPrefix) return null;
 
   let salt: string;
   let expectedHex: string;
   let params: { N: number; r: number; p: number; maxmem: number };
 
-  if (parts.length === 3) {
+  if (parts.length === 3 && expectedPrefix === "scrypt") {
     [, salt, expectedHex] = parts;
     params = LEGACY_SCRYPT_PARAMS;
   } else if (parts.length === 4) {
@@ -159,8 +163,27 @@ function decodeScryptSpec(stored: string): {
   return { salt, expectedBuf, params };
 }
 
+function scryptVerifyAsync(
+  value: string,
+  decoded: {
+    salt: string;
+    expectedBuf: Buffer;
+    params: { N: number; r: number; p: number; maxmem: number };
+  }
+): Promise<boolean> {
+  return new Promise((resolve) => {
+    crypto.scrypt(value, decoded.salt, 32, decoded.params, (err, actualBuf) => {
+      if (err || !actualBuf || actualBuf.length !== decoded.expectedBuf.length) {
+        resolve(false);
+        return;
+      }
+      resolve(crypto.timingSafeEqual(actualBuf, decoded.expectedBuf));
+    });
+  });
+}
+
 export function verifySecretScrypt(value: string, stored: string): boolean {
-  const decoded = decodeScryptSpec(stored);
+  const decoded = decodeScryptSpec(stored, "scrypt");
   if (!decoded) return false;
 
   try {
@@ -176,18 +199,67 @@ export function verifySecretScrypt(value: string, stored: string): boolean {
  * so verification does not stall the Node.js event loop.
  */
 export async function verifySecretScryptAsync(value: string, stored: string): Promise<boolean> {
-  const decoded = decodeScryptSpec(stored);
+  const decoded = decodeScryptSpec(stored, "scrypt");
   if (!decoded) return false;
+  return scryptVerifyAsync(value, decoded);
+}
 
-  return new Promise((resolve) => {
-    crypto.scrypt(value, decoded.salt, 32, decoded.params, (err, actualBuf) => {
-      if (err || !actualBuf || actualBuf.length !== decoded.expectedBuf.length) {
-        resolve(false);
-        return;
-      }
-      resolve(crypto.timingSafeEqual(actualBuf, decoded.expectedBuf));
+function getPinHashPeppers(pepperOverride?: string | string[]): string[] {
+  if (typeof pepperOverride === "string") return [pepperOverride];
+  if (Array.isArray(pepperOverride) && pepperOverride.length > 0) return pepperOverride;
+  const env = getServerEnv();
+  return [env.pinHashPepper, ...env.legacyPinHashSecrets];
+}
+
+export function isPepperedPinHash(stored: string | null | undefined): boolean {
+  return typeof stored === "string" && stored.startsWith("scryptp:");
+}
+
+export function hashRecoveryPinPeppered(pin: string, pepper?: string): string {
+  const activePepper = pepper ?? getServerEnv().pinHashPepper;
+  const pepperedInput = hmacHex(pin, "recovery_pin_pepper", activePepper);
+  const { N, r, p, maxmem } = PEPPERED_PIN_SCRYPT_PARAMS;
+  const salt = crypto.randomBytes(16).toString("hex");
+  const derived = crypto.scryptSync(pepperedInput, salt, 32, { N, r, p, maxmem }).toString("hex");
+  return `scryptp:${N}$${r}$${p}:${salt}:${derived}`;
+}
+
+export async function hashRecoveryPinPepperedAsync(pin: string, pepper?: string): Promise<string> {
+  const activePepper = pepper ?? getServerEnv().pinHashPepper;
+  const pepperedInput = hmacHex(pin, "recovery_pin_pepper", activePepper);
+  const { N, r, p, maxmem } = PEPPERED_PIN_SCRYPT_PARAMS;
+  const salt = crypto.randomBytes(16).toString("hex");
+  const derived = await new Promise<Buffer>((resolve, reject) => {
+    crypto.scrypt(pepperedInput, salt, 32, { N, r, p, maxmem }, (err, buf) => {
+      if (err || !buf) reject(err ?? new Error("scrypt failed"));
+      else resolve(buf);
     });
   });
+  return `scryptp:${N}$${r}$${p}:${salt}:${derived.toString("hex")}`;
+}
+
+/**
+ * Verifies a user recovery PIN against either server-peppered `scryptp:...`
+ * or legacy unpeppered `scrypt:...` verifiers so existing PINs continue working seamlessly.
+ */
+export async function verifyRecoveryPinAsync(
+  pin: string,
+  stored: string,
+  peppersOverride?: string | string[]
+): Promise<boolean> {
+  if (isPepperedPinHash(stored)) {
+    const decoded = decodeScryptSpec(stored, "scryptp");
+    if (!decoded) return false;
+    const peppers = getPinHashPeppers(peppersOverride);
+    for (const pepper of peppers) {
+      const pepperedInput = hmacHex(pin, "recovery_pin_pepper", pepper);
+      if (await scryptVerifyAsync(pepperedInput, decoded)) {
+        return true;
+      }
+    }
+    return false;
+  }
+  return verifySecretScryptAsync(pin, stored);
 }
 
 /** Zero-array-allocation cookie lookup using index scan. */

@@ -4,7 +4,7 @@ import { logSecurityEventBackground } from "@/lib/server/audit";
 import { getClientIpHash } from "@/lib/server/crypto";
 import { allocateSyncCode } from "@/lib/server/marksHelpers";
 import { getRequestId, logEvent } from "@/lib/server/logger";
-import { verifySameOriginStrict } from "@/lib/server/origin";
+import { verifyJsonContentType, verifySameOriginStrict } from "@/lib/server/origin";
 import { checkMemoryRateLimit } from "@/lib/server/rateLimit";
 import { getSupabaseAdmin } from "@/lib/server/supabaseAdmin";
 import { uuidSchema } from "@/lib/server/validation";
@@ -21,6 +21,9 @@ export async function POST(
     if (!verifySameOriginStrict(req)) {
       logEvent("warn", "csrf_origin_rejected", { requestId, route: "/api/admin/profiles/[profileId]/sync-code" });
       return NextResponse.json({ error: "Forbidden origin" }, { status: 403 });
+    }
+    if (!verifyJsonContentType(req)) {
+      return NextResponse.json({ error: "Unsupported content type" }, { status: 415 });
     }
     const admin = await requireAdminAsync(req);
     if (!admin) {

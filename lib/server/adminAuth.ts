@@ -151,6 +151,11 @@ export function verifyAdminSessionToken(
       typeof parsed?.u !== "string" ||
       !crypto.timingSafeEqual(sha256Buf(parsed.u), usernameBuf) ||
       !bindingMatches ||
+      typeof parsed?.jti !== "string" ||
+      parsed.jti.length < 16 ||
+      typeof parsed?.iat !== "number" ||
+      !Number.isFinite(parsed.iat) ||
+      parsed.iat > now + 60 ||
       typeof parsed?.exp !== "number" ||
       !Number.isFinite(parsed.exp) ||
       parsed.exp < now

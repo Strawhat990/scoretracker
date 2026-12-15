@@ -7,7 +7,7 @@ import {
 import { logSecurityEvent } from "@/lib/server/audit";
 import { getClientIpHash } from "@/lib/server/crypto";
 import { getRequestId, logEvent } from "@/lib/server/logger";
-import { verifySameOriginStrict } from "@/lib/server/origin";
+import { verifyJsonContentType, verifySameOriginStrict } from "@/lib/server/origin";
 
 export const dynamic = "force-dynamic";
 
@@ -17,6 +17,9 @@ export async function POST(req: Request) {
     if (!verifySameOriginStrict(req)) {
       logEvent("warn", "csrf_origin_rejected", { requestId, route: "/api/admin/logout" });
       return NextResponse.json({ error: "Forbidden origin" }, { status: 403 });
+    }
+    if (!verifyJsonContentType(req)) {
+      return NextResponse.json({ error: "Unsupported content type" }, { status: 415 });
     }
 
     const admin = await requireAdminAsync(req);

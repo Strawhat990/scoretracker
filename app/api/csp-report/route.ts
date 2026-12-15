@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { getClientIpHash } from "@/lib/server/crypto";
 import { getRequestId, logEvent } from "@/lib/server/logger";
 import { checkMemoryRateLimit } from "@/lib/server/rateLimit";
+import { readJsonBody } from "@/lib/server/validation";
 
 export const dynamic = "force-dynamic";
 
@@ -30,7 +31,7 @@ function sanitizeDirectiveLabel(raw: unknown): string | undefined {
 export async function POST(req: Request) {
   const requestId = getRequestId(req);
   const ct = req.headers.get("content-type")?.trim();
-  if (ct && !ALLOWED_REPORT_CT_RE.test(ct)) {
+  if (!ct || !ALLOWED_REPORT_CT_RE.test(ct)) {
     return new NextResponse(null, { status: 415 });
   }
 
@@ -49,59 +50,20 @@ export async function POST(req: Request) {
     });
   }
 
-  const contentLen = req.headers.get("content-length");
-  if (contentLen !== null) {
-    const len = Number(contentLen);
-    if (Number.isFinite(len) && len > MAX_CSP_REPORT_BYTES) {
-      return new NextResponse(null, { status: 413 });
-    }
+  const bodyResult = await readJsonBody(req, {
+    maxBytes: MAX_CSP_REPORT_BYTES,
+    allowEmpty: true,
+    maxDepth: 8,
+    maxNodes: 128,
+    maxKeys: 64,
+  });
+  if (!bodyResult.ok) {
+    return new NextResponse(null, { status: bodyResult.status });
   }
-
-  let rawText = "";
-  if (req.body && typeof req.body.getReader === "function") {
-    const reader = req.body.getReader();
-    const chunks: Uint8Array[] = [];
-    let totalBytes = 0;
-    try {
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        if (value && value.byteLength > 0) {
-          totalBytes += value.byteLength;
-          if (totalBytes > MAX_CSP_REPORT_BYTES) {
-            await reader.cancel().catch(() => {});
-            return new NextResponse(null, { status: 413 });
-          }
-          chunks.push(value);
-        }
-      }
-    } catch {
-      return new NextResponse(null, { status: 400 });
-    }
-    rawText = Buffer.concat(chunks, totalBytes).toString("utf8");
-  } else {
-    try {
-      rawText = await req.text();
-    } catch {
-      return new NextResponse(null, { status: 400 });
-    }
-
-    if (Buffer.byteLength(rawText, "utf8") > MAX_CSP_REPORT_BYTES) {
-      return new NextResponse(null, { status: 413 });
-    }
-  }
-  if (!rawText.trim()) {
+  if (bodyResult.empty) {
     return new NextResponse(null, { status: 204 });
   }
-
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(rawText, (key, value) =>
-      key === "__proto__" || key === "constructor" || key === "prototype" ? undefined : value
-    );
-  } catch {
-    return new NextResponse(null, { status: 400 });
-  }
+  const parsed = bodyResult.data;
 
   let reportBody: Record<string, unknown> | null = null;
   if (Array.isArray(parsed) && parsed.length > 0 && typeof parsed[0] === "object" && parsed[0] !== null) {

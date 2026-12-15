@@ -1,10 +1,10 @@
 import { NextResponse } from "next/server";
 import { requireAdminAsync } from "@/lib/server/adminAuth";
 import { logSecurityEventBackground } from "@/lib/server/audit";
-import { getClientIpHash, hashSecretScrypt } from "@/lib/server/crypto";
+import { getClientIpHash, hashRecoveryPinPepperedAsync } from "@/lib/server/crypto";
 import { getRequestId, logEvent } from "@/lib/server/logger";
 import { verifyJsonContentType, verifySameOriginStrict } from "@/lib/server/origin";
-import { checkRegNoCollision } from "@/lib/server/profileHelpers";
+import { saveProfileUpdate } from "@/lib/server/profileHelpers";
 import { checkMemoryRateLimit } from "@/lib/server/rateLimit";
 import { getSupabaseAdmin } from "@/lib/server/supabaseAdmin";
 import { adminProfilePatchSchema, readJsonBody, uuidSchema } from "@/lib/server/validation";
@@ -21,6 +21,9 @@ export async function PATCH(
     if (!verifySameOriginStrict(req)) {
       logEvent("warn", "csrf_origin_rejected", { requestId, route: "/api/admin/profiles/[profileId]" });
       return NextResponse.json({ error: "Forbidden origin" }, { status: 403 });
+    }
+    if (!verifyJsonContentType(req)) {
+      return NextResponse.json({ error: "Unsupported content type" }, { status: 415 });
     }
     if (!verifyJsonContentType(req)) {
       return NextResponse.json({ error: "Unsupported content type" }, { status: 415 });
@@ -72,45 +75,28 @@ export async function PATCH(
     }
 
     const { name, reg_no, recoveryPin, clearRecoveryPin, clearRecoveryKey } = parsed.data;
-    if (reg_no) {
-      const collisionCheck = await checkRegNoCollision(
-        supabase,
-        profileId,
-        reg_no,
-        existing.reg_no ?? null
-      );
-      if (!collisionCheck.ok) {
-        console.error("Admin profile reg_no check error:", collisionCheck.error);
-        return NextResponse.json({ error: "Failed to verify registration number" }, { status: 500 });
-      }
-      if (collisionCheck.collision) {
-        return NextResponse.json(
-          { error: "That registration number is already linked to another profile." },
-          { status: 409 }
-        );
-      }
-    }
     const now = new Date().toISOString();
-    const updatePayload: Record<string, unknown> = { updated_at: now };
+    const pinHash =
+      !clearRecoveryPin && recoveryPin !== undefined
+        ? await hashRecoveryPinPepperedAsync(recoveryPin)
+        : undefined;
 
-    if (name !== undefined) updatePayload.name = name || null;
-    if (reg_no !== undefined) updatePayload.reg_no = reg_no || null;
-    if (clearRecoveryPin) {
-      updatePayload.recovery_pin_hash = null;
-    } else if (recoveryPin !== undefined) {
-      updatePayload.recovery_pin_hash = hashSecretScrypt(recoveryPin);
-    }
-    if (clearRecoveryKey) {
-      updatePayload.recovery_key_hash = null;
-    }
+    const saved = await saveProfileUpdate(supabase, {
+      profileId,
+      name,
+      reg_no,
+      knownCurrentRegNo: existing.reg_no ?? null,
+      pinHash,
+      clearPin: Boolean(clearRecoveryPin),
+      clearRecoveryKey: Boolean(clearRecoveryKey),
+      now,
+    });
 
-    const { error: updErr } = await supabase
-      .from("profiles")
-      .update(updatePayload)
-      .eq("id", profileId);
-
-    if (updErr) {
-      console.error("Admin profile update error:", updErr.message);
+    if (!saved.ok) {
+      if (saved.status === 409 || saved.status === 404) {
+        return NextResponse.json({ error: saved.error }, { status: saved.status });
+      }
+      console.error("Admin profile update error:", saved.error);
       return NextResponse.json({ error: "Failed to update profile" }, { status: 500 });
     }
 
@@ -148,6 +134,9 @@ export async function DELETE(
     if (!verifySameOriginStrict(req)) {
       logEvent("warn", "csrf_origin_rejected", { requestId, route: "/api/admin/profiles/[profileId]" });
       return NextResponse.json({ error: "Forbidden origin" }, { status: 403 });
+    }
+    if (!verifyJsonContentType(req)) {
+      return NextResponse.json({ error: "Unsupported content type" }, { status: 415 });
     }
     const admin = await requireAdminAsync(req);
     if (!admin) {

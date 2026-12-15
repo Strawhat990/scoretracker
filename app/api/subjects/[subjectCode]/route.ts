@@ -37,6 +37,9 @@ export async function PATCH(
       });
       return NextResponse.json({ error: "Forbidden origin" }, { status: 403 });
     }
+    if (!verifyJsonContentType(req)) {
+      return NextResponse.json({ error: "Unsupported content type" }, { status: 415 });
+    }
     if (!verifyJsonContentType(req, { allowEmptyBody: false })) {
       return NextResponse.json({ error: "Unsupported content type" }, { status: 415 });
     }
@@ -234,6 +237,9 @@ export async function DELETE(
       });
       return NextResponse.json({ error: "Forbidden origin" }, { status: 403 });
     }
+    if (!verifyJsonContentType(req)) {
+      return NextResponse.json({ error: "Unsupported content type" }, { status: 415 });
+    }
 
     const auth = await authenticateDevice(req);
     if (!auth) {
@@ -272,46 +278,74 @@ export async function DELETE(
     }
 
     if (purgeMarks) {
-      const { error: subjDelErr } = await supabase
-        .from("profile_subjects")
-        .delete()
-        .eq("profile_id", auth.profileId)
-        .eq("code", subjectCode);
-
-      if (subjDelErr) {
-        if (isMissingRelationError(subjDelErr)) {
-          logEvent("error", "subject_delete_migration_missing", {
-            requestId,
-            route: "/api/subjects/[subjectCode]",
-            code: subjDelErr.code,
-            error: subjDelErr.message,
+      let deletedByRpc = false;
+      if (typeof supabase?.rpc === "function") {
+        try {
+          const { data: rpcRows, error: rpcErr } = await supabase.rpc("delete_profile_subject", {
+            p_profile_id: auth.profileId,
+            p_code: subjectCode,
+            p_purge_marks: true,
           });
-          return NextResponse.json(
-            { error: "Custom subjects require the latest database migration." },
-            { status: 503 }
-          );
+          if (!rpcErr && Array.isArray(rpcRows) && rpcRows.length > 0 && "deleted" in rpcRows[0]) {
+            if (!rpcRows[0].deleted) {
+              return NextResponse.json({ error: "Subject not found" }, { status: 404 });
+            }
+            deletedByRpc = true;
+          } else if (rpcErr && !isMissingRelationError(rpcErr)) {
+            logEvent("error", "subject_delete_rpc_failed", {
+              requestId,
+              route: "/api/subjects/[subjectCode]",
+              error: rpcErr.message,
+            });
+            return NextResponse.json({ error: "Failed to delete subject" }, { status: 500 });
+          }
+        } catch {
+          deletedByRpc = false;
         }
-        logEvent("error", "subject_delete_failed", {
-          requestId,
-          route: "/api/subjects/[subjectCode]",
-          error: subjDelErr.message,
-        });
-        return NextResponse.json({ error: "Failed to delete subject" }, { status: 500 });
       }
 
-      const { error: marksDelErr } = await supabase
-        .from("marks")
-        .delete()
-        .eq("profile_id", auth.profileId)
-        .eq("subject_code", subjectCode);
+      if (!deletedByRpc) {
+        const { error: subjDelErr } = await supabase
+          .from("profile_subjects")
+          .delete()
+          .eq("profile_id", auth.profileId)
+          .eq("code", subjectCode);
 
-      if (marksDelErr) {
-        logEvent("error", "subject_purge_marks_failed", {
-          requestId,
-          route: "/api/subjects/[subjectCode]",
-          error: marksDelErr.message,
-        });
-        return NextResponse.json({ error: "Failed to purge subject marks" }, { status: 500 });
+        if (subjDelErr) {
+          if (isMissingRelationError(subjDelErr)) {
+            logEvent("error", "subject_delete_migration_missing", {
+              requestId,
+              route: "/api/subjects/[subjectCode]",
+              code: subjDelErr.code,
+              error: subjDelErr.message,
+            });
+            return NextResponse.json(
+              { error: "Custom subjects require the latest database migration." },
+              { status: 503 }
+            );
+          }
+          logEvent("error", "subject_delete_failed", {
+            requestId,
+            route: "/api/subjects/[subjectCode]",
+            error: subjDelErr.message,
+          });
+          return NextResponse.json({ error: "Failed to delete subject" }, { status: 500 });
+        }
+
+        const { error: marksDelErr } = await supabase
+          .from("marks")
+          .delete()
+          .eq("profile_id", auth.profileId)
+          .eq("subject_code", subjectCode);
+
+        if (marksDelErr) {
+          logEvent("error", "subject_purge_marks_failed", {
+            requestId,
+            route: "/api/subjects/[subjectCode]",
+            error: marksDelErr.message,
+          });
+          return NextResponse.json({ error: "Failed to purge subject marks" }, { status: 500 });
+        }
       }
 
       const reloaded = await loadProfileSubjectsOrDefaults(supabase, auth.profileId, {

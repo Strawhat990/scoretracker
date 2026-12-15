@@ -1,10 +1,10 @@
 import { NextResponse } from "next/server";
 import { authenticateDevice } from "@/lib/server/auth";
 import { logSecurityEvent } from "@/lib/server/audit";
-import { getClientIpHash, hashSecretScrypt } from "@/lib/server/crypto";
+import { getClientIpHash, hashRecoveryPinPepperedAsync } from "@/lib/server/crypto";
 import { getRequestId, logEvent } from "@/lib/server/logger";
 import { verifyJsonContentType, verifySameOrigin } from "@/lib/server/origin";
-import { checkRegNoCollision } from "@/lib/server/profileHelpers";
+import { saveProfileUpdate } from "@/lib/server/profileHelpers";
 import { checkMemoryRateLimit, checkRateLimit } from "@/lib/server/rateLimit";
 import { getSupabaseAdmin } from "@/lib/server/supabaseAdmin";
 import { profileUpdateSchema, readJsonBody } from "@/lib/server/validation";
@@ -57,48 +57,32 @@ export async function PATCH(req: Request) {
       }
     }
 
-    const updatePayload: Record<string, unknown> = {
-      updated_at: new Date().toISOString(),
-    };
-
-    if (name !== undefined) {
-      updatePayload.name = name || null;
-    }
-    if (reg_no !== undefined) {
-      updatePayload.reg_no = reg_no || null;
-    }
-    if (recoveryPin !== undefined) {
-      updatePayload.recovery_pin_hash = hashSecretScrypt(recoveryPin);
-    }
+    const now = new Date().toISOString();
+    const pinHash =
+      recoveryPin !== undefined ? await hashRecoveryPinPepperedAsync(recoveryPin) : undefined;
 
     const supabase = getSupabaseAdmin();
+    const saved = await saveProfileUpdate(supabase, {
+      profileId: auth.profileId,
+      name,
+      reg_no,
+      pinHash,
+      now,
+    });
 
-    if (reg_no) {
-      const collisionCheck = await checkRegNoCollision(supabase, auth.profileId, reg_no);
-      if (!collisionCheck.ok) {
-        console.error("Profile reg_no check error:", collisionCheck.error);
-        return NextResponse.json({ error: "Failed to verify registration number" }, { status: 500 });
+    if (!saved.ok) {
+      if (saved.status === 409) {
+        return NextResponse.json({ error: saved.error }, { status: 409 });
       }
-      if (collisionCheck.collision) {
-        return NextResponse.json(
-          { error: "That registration number is already linked to another profile." },
-          { status: 409 }
-        );
-      }
-    }
-
-    const { error } = await supabase
-      .from("profiles")
-      .update(updatePayload)
-      .eq("id", auth.profileId);
-
-    if (error) {
       logEvent("error", "profile_update_failed", {
         requestId,
         route: "/api/profile",
-        error: error.message,
+        error: saved.error,
       });
-      return NextResponse.json({ error: "Failed to save profile" }, { status: 500 });
+      return NextResponse.json(
+        { error: saved.status === 404 ? "Profile not found" : "Failed to save profile" },
+        { status: saved.status === 404 ? 404 : 500 }
+      );
     }
 
     if (recoveryPin !== undefined) {

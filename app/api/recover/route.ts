@@ -9,15 +9,98 @@ import {
   DUMMY_SCRYPT_HASH,
   generateDeviceSecret,
   getClientIpHash,
+  hashRecoveryPinPepperedAsync,
   hmacHex,
+  isPepperedPinHash,
   normalizeRecoveryKey,
   sha256Hex,
+  verifyRecoveryPinAsync,
   verifySecretScryptAsync,
 } from "@/lib/server/crypto";
+import { isMissingRelationError } from "@/lib/server/marksHelpers";
 import { canonicalFoldLower, escapeLikeExact } from "@/lib/server/normalize";
 import { checkMemoryRateLimit, checkRateLimit } from "@/lib/server/rateLimit";
 import { getSupabaseAdmin } from "@/lib/server/supabaseAdmin";
 import { readJsonBody, recoverSchema } from "@/lib/server/validation";
+
+const MAX_CUMULATIVE_PIN_FAILURES = 25;
+const MAX_PIN_CANDIDATES_PER_REQUEST = 5;
+
+interface RecoveryCandidateRow {
+  id: string;
+  name: string | null;
+  reg_no: string | null;
+  recovery_pin_hash: string | null;
+  recovery_pin_failed_attempts?: number | null;
+  recovery_pin_locked_at?: string | null;
+}
+
+function isCandidatePinLocked(row: RecoveryCandidateRow): boolean {
+  if (row.recovery_pin_locked_at) return true;
+  return (
+    typeof row.recovery_pin_failed_attempts === "number" &&
+    row.recovery_pin_failed_attempts >= MAX_CUMULATIVE_PIN_FAILURES
+  );
+}
+
+async function recordPinFailureBudget(
+  supabase: ReturnType<typeof getSupabaseAdmin>,
+  profileIds: string[]
+): Promise<void> {
+  if (profileIds.length === 0 || typeof supabase?.rpc !== "function") return;
+  try {
+    await supabase.rpc("record_recovery_pin_failure", {
+      p_profile_ids: profileIds,
+      p_max_attempts: MAX_CUMULATIVE_PIN_FAILURES,
+    });
+  } catch {
+    /* fail gracefully in isolated tests or pre-migration deploys */
+  }
+}
+
+async function syncMatchedPinSecurityState(
+  supabase: ReturnType<typeof getSupabaseAdmin>,
+  profileId: string,
+  plainPin: string,
+  storedHash: string,
+  hadPriorFailures: boolean
+): Promise<void> {
+  const needsUpgrade = !isPepperedPinHash(storedHash);
+  if (!needsUpgrade && !hadPriorFailures) return;
+
+  if (!needsUpgrade && hadPriorFailures && typeof supabase?.rpc === "function") {
+    try {
+      const { error } = await supabase.rpc("reset_recovery_pin_failures", {
+        p_profile_id: profileId,
+      });
+      if (!error) return;
+    } catch {
+      /* fall through to table update fallback */
+    }
+  }
+
+  const profTable = supabase.from("profiles") as unknown as {
+    update?: (patch: Record<string, unknown>) => {
+      eq: (col: string, val: string) => PromiseLike<{ error?: { code?: string; message: string } | null }>;
+    };
+  };
+  if (typeof profTable?.update !== "function") return;
+
+  try {
+    const nextHash = needsUpgrade ? await hashRecoveryPinPepperedAsync(plainPin) : undefined;
+    const patch: Record<string, unknown> = {
+      recovery_pin_failed_attempts: 0,
+      recovery_pin_locked_at: null,
+      ...(nextHash ? { recovery_pin_hash: nextHash } : {}),
+    };
+    const res = await profTable.update(patch).eq("id", profileId);
+    if (res?.error && isMissingRelationError(res.error) && nextHash) {
+      await profTable.update({ recovery_pin_hash: nextHash }).eq("id", profileId);
+    }
+  } catch {
+    /* non-fatal background hygiene upgrade */
+  }
+}
 
 export async function POST(req: Request) {
   const requestId = getRequestId(req);
@@ -115,12 +198,10 @@ export async function POST(req: Request) {
         );
       }
 
-      let candidates: {
-        id: string;
-        name: string | null;
-        reg_no: string | null;
-        recovery_pin_hash: string | null;
-      }[] = [];
+      let candidates: RecoveryCandidateRow[] = [];
+      let matchedPinPlain: string | null = null;
+      let matchedPinHash: string | null = null;
+      let matchedHadFailures = false;
 
       const { data: rpcCandidates, error: rpcErr } = await supabase.rpc(
         "find_recovery_pin_candidates",
@@ -131,19 +212,29 @@ export async function POST(req: Request) {
         Array.isArray(rpcCandidates) &&
         (rpcCandidates.length === 0 || "recovery_pin_hash" in rpcCandidates[0])
       ) {
-        candidates = rpcCandidates;
+        candidates = rpcCandidates as RecoveryCandidateRow[];
       } else {
-        const { data: fallbackCandidates, error: fallbackErr } = await supabase
+        let fallbackCandidates: unknown[] | null = null;
+        let fallbackErr: { message: string; code?: string } | null = null;
+        ({ data: fallbackCandidates, error: fallbackErr } = await supabase
           .from("profiles")
-          .select("id, name, reg_no, recovery_pin_hash")
+          .select("id, name, reg_no, recovery_pin_hash, recovery_pin_failed_attempts, recovery_pin_locked_at")
           .not("recovery_pin_hash", "is", null)
           .ilike("reg_no", escapeLikeExact(regNo))
-          .limit(20);
+          .limit(20));
+        if (fallbackErr && isMissingRelationError(fallbackErr)) {
+          ({ data: fallbackCandidates, error: fallbackErr } = await supabase
+            .from("profiles")
+            .select("id, name, reg_no, recovery_pin_hash")
+            .not("recovery_pin_hash", "is", null)
+            .ilike("reg_no", escapeLikeExact(regNo))
+            .limit(20));
+        }
         if (fallbackErr) {
           logEvent("error", "recovery_pin_lookup_failed", { requestId, route: "/api/recover", error: fallbackErr.message });
           return NextResponse.json({ error: "Failed to verify recovery PIN" }, { status: 500 });
         }
-        candidates = fallbackCandidates ?? [];
+        candidates = (fallbackCandidates ?? []) as RecoveryCandidateRow[];
       }
 
       const exactRows = candidates.filter(
@@ -153,13 +244,48 @@ export async function POST(req: Request) {
           Boolean(p.recovery_pin_hash)
       );
 
-      if (exactRows.length === 0) {
+      if (exactRows.length > MAX_PIN_CANDIDATES_PER_REQUEST) {
+        await logSecurityEvent({
+          eventType: "recovery_ambiguous_reg_no",
+          ipHash,
+        });
+        return NextResponse.json(
+          { error: "Multiple profiles matched. Use your Backup Recovery Key or contact admin." },
+          { status: 409 }
+        );
+      }
+
+      const eligibleRows = exactRows.filter((row) => !isCandidatePinLocked(row));
+
+      if (eligibleRows.length === 0) {
         await verifySecretScryptAsync(parsed.data.pin, DUMMY_SCRYPT_HASH);
+        if (exactRows.length > 0) {
+          await logSecurityEventBackground({
+            eventType: "recovery_pin_budget_exhausted",
+            ipHash,
+            metadata: { candidateCount: exactRows.length },
+          });
+        }
       } else {
-        const pinMatched: { id: string; name: string | null }[] = [];
-        for (const row of exactRows) {
-          if (row.recovery_pin_hash && (await verifySecretScryptAsync(parsed.data.pin, row.recovery_pin_hash))) {
-            pinMatched.push({ id: row.id, name: row.name });
+        const pinMatched: {
+          id: string;
+          name: string | null;
+          hash: string;
+          hadFailures: boolean;
+        }[] = [];
+        for (const row of eligibleRows) {
+          if (
+            row.recovery_pin_hash &&
+            (await verifyRecoveryPinAsync(parsed.data.pin, row.recovery_pin_hash))
+          ) {
+            pinMatched.push({
+              id: row.id,
+              name: row.name,
+              hash: row.recovery_pin_hash,
+              hadFailures: Boolean(
+                row.recovery_pin_locked_at || (row.recovery_pin_failed_attempts ?? 0) > 0
+              ),
+            });
           }
         }
         if (pinMatched.length > 1) {
@@ -175,7 +301,25 @@ export async function POST(req: Request) {
         if (pinMatched.length === 1) {
           matchedProfileId = pinMatched[0].id;
           matchedProfileName = pinMatched[0].name;
+          matchedPinPlain = parsed.data.pin;
+          matchedPinHash = pinMatched[0].hash;
+          matchedHadFailures = pinMatched[0].hadFailures;
+        } else {
+          await recordPinFailureBudget(
+            supabase,
+            eligibleRows.map((r) => r.id)
+          );
         }
+      }
+
+      if (matchedProfileId && matchedPinPlain && matchedPinHash) {
+        await syncMatchedPinSecurityState(
+          supabase,
+          matchedProfileId,
+          matchedPinPlain,
+          matchedPinHash,
+          matchedHadFailures
+        );
       }
     }
 
@@ -194,13 +338,13 @@ export async function POST(req: Request) {
     const existingAuth = await authenticateDevice(req);
     const now = new Date().toISOString();
 
-    let targetDeviceId: string;
+    let targetDeviceId = "";
+    let linkedExisting = false;
     const issuedSecret = generateDeviceSecret();
     const secretHash = sha256Hex(issuedSecret);
 
     if (existingAuth && existingAuth.profileId === matchedProfileId) {
-      targetDeviceId = existingAuth.deviceId;
-      const { error: updErr } = await supabase
+      const updQuery = supabase
         .from("devices")
         .update({
           profile_id: matchedProfileId,
@@ -208,14 +352,38 @@ export async function POST(req: Request) {
           claimed_at: now,
           last_seen_at: now,
         })
-        .eq("device_id", targetDeviceId)
-        .is("revoked_at", null);
+        .eq("device_id", existingAuth.deviceId)
+        .is("revoked_at", null) as unknown as {
+        select?: (cols: string) => {
+          maybeSingle: () => PromiseLike<{
+            data?: { device_id?: string } | null;
+            error?: { message: string } | null;
+          }>;
+        };
+      } & PromiseLike<{ error?: { message: string } | null }>;
 
-      if (updErr) {
-        logEvent("error", "recover_device_link_failed", { requestId, route: "/api/recover", error: updErr.message });
-        return NextResponse.json({ error: "Failed to link device" }, { status: 500 });
+      if (typeof updQuery?.select === "function") {
+        const { data: updatedDev, error: updErr } = await updQuery.select("device_id").maybeSingle();
+        if (updErr) {
+          logEvent("error", "recover_device_link_failed", { requestId, route: "/api/recover", error: updErr.message });
+          return NextResponse.json({ error: "Failed to link device" }, { status: 500 });
+        }
+        if (updatedDev?.device_id) {
+          targetDeviceId = updatedDev.device_id;
+          linkedExisting = true;
+        }
+      } else {
+        const { error: updErr } = await updQuery;
+        if (updErr) {
+          logEvent("error", "recover_device_link_failed", { requestId, route: "/api/recover", error: updErr.message });
+          return NextResponse.json({ error: "Failed to link device" }, { status: 500 });
+        }
+        targetDeviceId = existingAuth.deviceId;
+        linkedExisting = true;
       }
-    } else {
+    }
+
+    if (!linkedExisting) {
       targetDeviceId = crypto.randomUUID();
       const { error: insErr } = await supabase.from("devices").insert({
         device_id: targetDeviceId,

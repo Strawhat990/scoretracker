@@ -4563,9 +4563,22 @@ describe("wave 5/6 architecture, crypto & RPC regression invariants", () => {
       "utf8"
     );
     expect(backupYml).toContain("BACKUP_PASSPHRASE");
-    expect(backupYml).toContain("path: ${{ env.ENC_FILE }}");
+    expect(backupYml).toContain("${{ env.ENC_FILE }}");
+    expect(backupYml).toContain("${{ env.HMAC_FILE }}");
+    expect(backupYml).toContain("if: github.ref == 'refs/heads/main'");
+    expect(backupYml).not.toContain("workflow_dispatch");
     expect(backupYml).not.toContain("unencrypted custom dump");
     expect(backupYml).toMatch(/actions\/upload-artifact@[0-9a-f]{40}/);
+
+    const mig18 = fs.readFileSync(
+      path.join(process.cwd(), "supabase", "migrations", "20261218_security_hardening_pack.sql"),
+      "utf8"
+    );
+    expect(mig18).toContain("recovery_pin_failed_attempts");
+    expect(mig18).toContain("record_recovery_pin_failure");
+    expect(mig18).toContain("FOR UPDATE");
+    expect(mig18).toContain("delete_profile_subject");
+    expect(mig18).toContain("update_profile_safe");
   });
 
   it("enforces strict per-request nonce CSP without 'unsafe-inline' in script-src", async () => {
@@ -4620,5 +4633,311 @@ describe("wave 5/6 architecture, crypto & RPC regression invariants", () => {
       "utf8"
     );
     expect(statusMarkSrc).not.toContain("<style>");
+  });
+
+  it("enforces server-peppered PIN hashing, silent legacy rehash, and persistent PIN failure budget", async () => {
+    vi.resetModules();
+    process.env.NEXT_PUBLIC_SUPABASE_URL = "https://example.supabase.co";
+    process.env.SUPABASE_SERVICE_ROLE_KEY = "test-service-role-key";
+    process.env.SESSION_SIGNING_SECRET = TEST_SECRET;
+    process.env.PIN_HASH_PEPPER = "pppppppppppppppppppppppppppppppppppppppp";
+
+    try {
+      const {
+        hashRecoveryPinPepperedAsync,
+        hashSecretScrypt,
+        isPepperedPinHash,
+        verifyRecoveryPinAsync,
+      } = await import("@/lib/server/crypto");
+
+      const peppered = await hashRecoveryPinPepperedAsync("4829");
+      expect(isPepperedPinHash(peppered)).toBe(true);
+      expect(peppered.startsWith("scryptp:16384$8$1:")).toBe(true);
+      expect(await verifyRecoveryPinAsync("4829", peppered)).toBe(true);
+      expect(await verifyRecoveryPinAsync("4829", peppered, "wrong-pepper-00000000000000000000000")).toBe(false);
+
+      // Legacy unpeppered PIN hash still verifies cleanly
+      const legacyPin = hashSecretScrypt("4829");
+      expect(isPepperedPinHash(legacyPin)).toBe(false);
+      expect(await verifyRecoveryPinAsync("4829", legacyPin)).toBe(true);
+
+      // Simulate silent upgrade on /api/recover + failure budget enforcement
+      const profileId = "99999999-9999-4999-8999-999999999921";
+      let storedHash = legacyPin;
+      let failedAttempts = 0;
+      let lockedAt: string | null = null;
+      const failureRpcCalls: unknown[] = [];
+
+      const mockSupabase = {
+        rpc: vi.fn(async (fnName: string, args: any) => {
+          if (fnName === "consume_rate_limit") {
+            return { data: [{ allowed: true, remaining: 4, retry_after_seconds: 0 }], error: null };
+          }
+          if (fnName === "find_recovery_pin_candidates") {
+            return {
+              data: [
+                {
+                  id: profileId,
+                  name: "Student A",
+                  reg_no: "2410599",
+                  recovery_pin_hash: storedHash,
+                  recovery_pin_failed_attempts: failedAttempts,
+                  recovery_pin_locked_at: lockedAt,
+                },
+              ],
+              error: null,
+            };
+          }
+          if (fnName === "record_recovery_pin_failure") {
+            failureRpcCalls.push(args);
+            failedAttempts += 1;
+            if (failedAttempts >= 25) lockedAt = new Date().toISOString();
+            return { data: [{ profile_id: profileId, failed_attempts: failedAttempts, locked: Boolean(lockedAt) }], error: null };
+          }
+          if (fnName === "reset_recovery_pin_failures") {
+            failedAttempts = 0;
+            lockedAt = null;
+            return { data: null, error: null };
+          }
+          return { data: null, error: null };
+        }),
+        from: vi.fn((table: string) => {
+          if (table === "profiles") {
+            return {
+              update: (patch: Record<string, unknown>) => ({
+                eq: async () => {
+                  if (typeof patch.recovery_pin_hash === "string") {
+                    storedHash = patch.recovery_pin_hash;
+                  }
+                  if (patch.recovery_pin_failed_attempts === 0) failedAttempts = 0;
+                  if (patch.recovery_pin_locked_at === null) lockedAt = null;
+                  return { error: null };
+                },
+              }),
+            };
+          }
+          if (table === "devices") {
+            return { insert: async () => ({ error: null }) };
+          }
+          if (table === "security_events") {
+            return { insert: async () => ({ error: null }) };
+          }
+          return {};
+        }),
+      };
+
+      vi.doMock("@/lib/server/supabaseAdmin", () => ({
+        getSupabaseAdmin: () => mockSupabase,
+      }));
+
+      const { POST: recoverPost } = await import("@/app/api/recover/route");
+
+      // Wrong PIN increments cumulative failure counter and returns 401
+      const wrongRes = await recoverPost(
+        new Request("https://scoretracker-lyart.vercel.app/api/recover", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", origin: "https://scoretracker-lyart.vercel.app" },
+          body: JSON.stringify({ mode: "pin", regNo: "2410599", pin: "0000" }),
+        })
+      );
+      expect(wrongRes.status).toBe(401);
+      expect(failureRpcCalls).toHaveLength(1);
+      expect(failedAttempts).toBe(1);
+
+      // Correct legacy PIN succeeds, resets counter, and silently upgrades hash to scryptp:
+      const okRes = await recoverPost(
+        new Request("https://scoretracker-lyart.vercel.app/api/recover", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", origin: "https://scoretracker-lyart.vercel.app" },
+          body: JSON.stringify({ mode: "pin", regNo: "2410599", pin: "4829" }),
+        })
+      );
+      expect(okRes.status).toBe(200);
+      expect(isPepperedPinHash(storedHash)).toBe(true);
+      expect(failedAttempts).toBe(0);
+
+      // Once failure budget is exhausted (25), even correct PIN fails closed with generic 401
+      failedAttempts = 25;
+      lockedAt = new Date().toISOString();
+      const lockedRes = await recoverPost(
+        new Request("https://scoretracker-lyart.vercel.app/api/recover", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", origin: "https://scoretracker-lyart.vercel.app" },
+          body: JSON.stringify({ mode: "pin", regNo: "2410599", pin: "4829" }),
+        })
+      );
+      expect(lockedRes.status).toBe(401);
+      expect((await lockedRes.json()).error).toBe("Invalid recovery credentials");
+    } finally {
+      delete process.env.PIN_HASH_PEPPER;
+    }
+  });
+
+  it("enforces DoS node/key bounds, atomic revocation rollback, and strict token/CSRF checks", async () => {
+    vi.resetModules();
+    process.env.NEXT_PUBLIC_SUPABASE_URL = "https://example.supabase.co";
+    process.env.SUPABASE_SERVICE_ROLE_KEY = "test-service-role-key";
+    process.env.SESSION_SIGNING_SECRET = TEST_SECRET;
+
+    const { readJsonBody } = await import("@/lib/server/validation");
+    const wideObj: Record<string, number> = {};
+    for (let i = 0; i < 150; i++) wideObj[`k${i}`] = i;
+    const wideRes = await readJsonBody(
+      new Request("https://scoretracker-lyart.vercel.app/api/profile", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(wideObj),
+      })
+    );
+    expect(wideRes).toEqual({ ok: false, status: 400, error: "Invalid JSON keys" });
+
+    // /api/csp-report rejects missing Content-Type (415) and oversized/deep payloads
+    const { POST: cspPost } = await import("@/app/api/csp-report/route");
+    const noCtCsp = await cspPost(
+      new Request("https://scoretracker-lyart.vercel.app/api/csp-report", {
+        method: "POST",
+        body: JSON.stringify({}),
+      })
+    );
+    expect(noCtCsp.status).toBe(415);
+
+    let deepCsp: Record<string, unknown> = { a: 1 };
+    for (let i = 0; i < 12; i++) deepCsp = { x: deepCsp };
+    const deepCspRes = await cspPost(
+      new Request("https://scoretracker-lyart.vercel.app/api/csp-report", {
+        method: "POST",
+        headers: { "Content-Type": "application/csp-report" },
+        body: JSON.stringify(deepCsp),
+      })
+    );
+    expect(deepCspRes.status).toBe(400);
+
+    // Bodyless mutating routes reject form-encoded CSRF payloads (415)
+    const { POST: resetPost } = await import("@/app/api/session/reset/route");
+    const formResetRes = await resetPost(
+      new Request("https://scoretracker-lyart.vercel.app/api/session/reset", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/x-www-form-urlencoded",
+          origin: "https://scoretracker-lyart.vercel.app",
+        },
+        body: "x=1",
+      })
+    );
+    expect(formResetRes.status).toBe(415);
+
+    // Admin token without jti or with future iat is rejected
+    const { hmacHex } = await import("@/lib/server/crypto");
+    const { verifyAdminSessionToken } = await import("@/lib/server/adminAuth");
+    const adminEnv = {
+      adminUsername: "philip_admin",
+      adminPasswordHash: "scrypt:2048$8$1:0000:0000",
+      sessionSecret: TEST_SECRET,
+    };
+    const noJtiEncoded = Buffer.from(
+      JSON.stringify({
+        sub: "admin",
+        u: "philip_admin",
+        v: crypto
+          .createHash("sha256")
+          .update(`${adminEnv.adminUsername}\0${adminEnv.adminPasswordHash}`)
+          .digest("hex")
+          .slice(0, 16),
+        iat: Math.floor(Date.now() / 1000),
+        exp: Math.floor(Date.now() / 1000) + 300,
+      }),
+      "utf8"
+    ).toString("base64url");
+    const forgedNoJti = `${noJtiEncoded}.${hmacHex(noJtiEncoded, "admin_session", TEST_SECRET)}`;
+    expect(verifyAdminSessionToken(forgedNoJti, adminEnv)).toBeNull();
+
+    // Sync redeem fallback rolls back sync code if device was concurrently revoked
+    const devId = "aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa";
+    const profA = "bbbbbbbb-2222-4222-8222-bbbbbbbbbbbb";
+    const profB = "cccccccc-3333-4333-8333-cccccccccccc";
+    const rolledBackCodes: string[] = [];
+
+    vi.resetModules();
+    vi.doMock("@/lib/server/supabaseAdmin", () => ({
+      getSupabaseAdmin: () => ({
+        rpc: vi.fn(async (fnName: string) => {
+          if (fnName === "consume_rate_limit") {
+            return { data: [{ allowed: true, remaining: 4, retry_after_seconds: 0 }], error: null };
+          }
+          return { data: null, error: { code: "42883", message: "function missing" } };
+        }),
+        from: vi.fn((table: string) => {
+          if (table === "devices") {
+            return {
+              select: () => ({
+                eq: () => ({
+                  maybeSingle: async () => ({
+                    data: { device_id: devId, profile_id: profA, revoked_at: null },
+                    error: null,
+                  }),
+                }),
+              }),
+              update: () => ({
+                eq: () => ({
+                  is: () => ({
+                    select: () => ({
+                      maybeSingle: async () => ({ data: null, error: null }),
+                    }),
+                  }),
+                }),
+              }),
+            };
+          }
+          if (table === "sync_codes") {
+            return {
+              update: (patch: Record<string, unknown>) => {
+                if (patch.used_at === null) {
+                  return {
+                    eq: (_col: string, val: string) => ({
+                      eq: async () => {
+                        rolledBackCodes.push(val);
+                        return { error: null };
+                      },
+                    }),
+                  };
+                }
+                return {
+                  eq: () => ({
+                    is: () => ({
+                      gt: () => ({
+                        select: () => ({
+                          maybeSingle: async () => ({
+                            data: { code: "123456", profile_id: profB },
+                            error: null,
+                          }),
+                        }),
+                      }),
+                    }),
+                  }),
+                };
+              },
+            };
+          }
+          return {};
+        }),
+      }),
+    }));
+
+    const { signSessionToken } = await import("@/lib/server/crypto");
+    const { POST: redeemPost } = await import("@/app/api/sync/redeem/route");
+    const tok = signSessionToken(devId, TEST_SECRET);
+    const revRedeemRes = await redeemPost(
+      new Request("https://scoretracker-lyart.vercel.app/api/sync/redeem", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          origin: "https://scoretracker-lyart.vercel.app",
+          cookie: `mba_device_session=${encodeURIComponent(tok)}`,
+        },
+        body: JSON.stringify({ code: "123456" }),
+      })
+    );
+    expect(revRedeemRes.status).toBe(403);
+    expect(rolledBackCodes).toHaveLength(1);
   });
 });

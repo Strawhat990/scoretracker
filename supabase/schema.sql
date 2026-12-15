@@ -12,6 +12,8 @@ create table if not exists profiles (
   name text,
   reg_no text,
   recovery_pin_hash text,
+  recovery_pin_failed_attempts int not null default 0,
+  recovery_pin_locked_at timestamptz,
   recovery_key_hash text,
   has_custom_subjects boolean not null default false,
   updated_at timestamptz not null default now()

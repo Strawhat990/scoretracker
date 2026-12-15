@@ -162,7 +162,7 @@ export async function POST(req: Request) {
       );
     }
 
-    const { error: updateErr } = await supabase
+    const updateDeviceQuery = supabase
       .from("devices")
       .update({
         profile_id: redeemed.profile_id,
@@ -171,10 +171,30 @@ export async function POST(req: Request) {
         last_seen_at: now,
       })
       .eq("device_id", auth.deviceId)
-      .is("revoked_at", null);
+      .is("revoked_at", null) as unknown as {
+      select?: (cols: string) => {
+        maybeSingle: () => PromiseLike<{
+          data?: { device_id?: string } | null;
+          error?: { message: string } | null;
+        }>;
+      };
+    } & PromiseLike<{ error?: { message: string } | null }>;
 
-    if (updateErr) {
-      console.error("Device link error:", updateErr.message);
+    let updateErr: { message: string } | null | undefined;
+    let updatedDeviceRow: { device_id?: string } | null | undefined = { device_id: auth.deviceId };
+    if (typeof updateDeviceQuery?.select === "function") {
+      const res = await updateDeviceQuery.select("device_id").maybeSingle();
+      updateErr = res.error;
+      updatedDeviceRow = res.data;
+    } else {
+      const res = await updateDeviceQuery;
+      updateErr = res.error;
+    }
+
+    if (updateErr || !updatedDeviceRow?.device_id) {
+      if (updateErr) {
+        console.error("Device link error:", updateErr.message);
+      }
       const rb = await supabase
         .from("sync_codes")
         .update({ used_at: null })
@@ -182,6 +202,9 @@ export async function POST(req: Request) {
         .eq("used_at", now);
       if (rb?.error) {
         logEvent("error", "sync_code_rollback_failed", { requestId, error: rb.error.message });
+      }
+      if (!updateErr && !updatedDeviceRow?.device_id) {
+        return NextResponse.json({ error: "Device access revoked" }, { status: 403 });
       }
       return NextResponse.json({ error: "Failed to link device" }, { status: 500 });
     }

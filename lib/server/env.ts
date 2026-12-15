@@ -8,6 +8,7 @@ export function getServerEnv() {
   const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
   const sessionSecret = process.env.SESSION_SIGNING_SECRET;
   const explicitRecoveryPepper = process.env.RECOVERY_KEY_PEPPER?.trim();
+  const explicitPinPepper = process.env.PIN_HASH_PEPPER?.trim();
 
   if (!supabaseUrl) {
     throw new Error("Missing NEXT_PUBLIC_SUPABASE_URL");
@@ -21,13 +22,29 @@ export function getServerEnv() {
   if (explicitRecoveryPepper && explicitRecoveryPepper.length < 32) {
     throw new Error("RECOVERY_KEY_PEPPER must be at least 32 characters when configured");
   }
+  if (explicitPinPepper && explicitPinPepper.length < 32) {
+    throw new Error("PIN_HASH_PEPPER must be at least 32 characters when configured");
+  }
+
+  const recoveryKeyPepper = explicitRecoveryPepper || sessionSecret;
+  const pinHashPepper = explicitPinPepper || recoveryKeyPepper;
+  const legacyPinHashSecrets = Array.from(
+    new Set(
+      [
+        explicitPinPepper ? recoveryKeyPepper : null,
+        explicitRecoveryPepper ? sessionSecret : null,
+      ].filter((s): s is string => Boolean(s) && s !== pinHashPepper)
+    )
+  );
 
   return {
     supabaseUrl,
     serviceRoleKey,
     sessionSecret,
-    recoveryKeyPepper: explicitRecoveryPepper || sessionSecret,
+    recoveryKeyPepper,
     legacyRecoveryKeySecret: explicitRecoveryPepper ? sessionSecret : null,
+    pinHashPepper,
+    legacyPinHashSecrets,
   };
 }
 

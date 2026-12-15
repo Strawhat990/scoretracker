@@ -16,6 +16,7 @@ import { verifyJsonContentType, verifySameOrigin } from "@/lib/server/origin";
 import { checkMemoryRateLimit } from "@/lib/server/rateLimit";
 import { getSupabaseAdmin } from "@/lib/server/supabaseAdmin";
 import {
+  isBoundedMarkPatchObject,
   marksPatchSchema,
   readJsonBody,
   validateDynamicMarksPatch,
@@ -54,11 +55,8 @@ export async function PUT(
       return NextResponse.json({ error: bodyResult.error }, { status: bodyResult.status });
     }
     const rawBody = bodyResult.data;
-    if (!rawBody || typeof rawBody !== "object" || Array.isArray(rawBody)) {
-      return NextResponse.json({ error: "Invalid mark values" }, { status: 400 });
-    }
-    if (Object.keys(rawBody).length === 0) {
-      return NextResponse.json({ error: "Empty patch" }, { status: 400 });
+    if (!isBoundedMarkPatchObject(rawBody)) {
+      return NextResponse.json({ error: "Invalid or oversized mark patch" }, { status: 400 });
     }
 
     const burstRl = checkMemoryRateLimit(`marks_write:${auth.deviceId}`, 120, 60);

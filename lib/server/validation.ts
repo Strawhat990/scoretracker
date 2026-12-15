@@ -18,33 +18,60 @@ const RESERVED_MARK_META_KEYS = new Set([
   "updated_at",
 ]);
 
-function hasForbiddenObjectKeys(value: unknown, depth = 0): boolean {
-  if (depth > 20) return true;
+interface JsonBounds {
+  maxDepth: number;
+  maxNodes: number;
+  maxKeys: number;
+}
+
+function hasForbiddenObjectKeys(
+  value: unknown,
+  bounds: JsonBounds = { maxDepth: 16, maxNodes: 1000, maxKeys: 128 },
+  depth = 0,
+  state = { visited: 0 }
+): boolean {
+  if (depth > bounds.maxDepth) return true;
+  state.visited += 1;
+  if (state.visited > bounds.maxNodes) return true;
   if (value === null || typeof value !== "object") return false;
   if (Array.isArray(value)) {
-    return value.some((item) => hasForbiddenObjectKeys(item, depth + 1));
+    if (value.length > bounds.maxNodes) return true;
+    return value.some((item) => hasForbiddenObjectKeys(item, bounds, depth + 1, state));
   }
-  for (const key of Object.getOwnPropertyNames(value)) {
+  const keys = Object.getOwnPropertyNames(value);
+  if (keys.length > bounds.maxKeys) return true;
+  for (const key of keys) {
     if (FORBIDDEN_JSON_KEYS.has(key)) return true;
     const child = (value as Record<string, unknown>)[key];
-    if (hasForbiddenObjectKeys(child, depth + 1)) return true;
+    if (hasForbiddenObjectKeys(child, bounds, depth + 1, state)) return true;
   }
   return false;
 }
 
 export type ReadJsonResult =
-  | { ok: true; data: unknown }
+  | { ok: true; data: unknown; empty?: boolean }
   | { ok: false; status: 400 | 413; error: string };
 
 /**
- * Reads and parses a bounded JSON request body, rejecting oversized payloads
- * and prototype-pollution keys (__proto__, constructor, prototype).
+ * Reads and parses a bounded JSON request body, rejecting oversized payloads,
+ * wide/deep DoS structures, and prototype-pollution keys (__proto__, constructor, prototype).
  */
 export async function readJsonBody(
   req: Request,
-  options: { maxBytes?: number; allowEmpty?: boolean } = {}
+  options: {
+    maxBytes?: number;
+    allowEmpty?: boolean;
+    maxDepth?: number;
+    maxNodes?: number;
+    maxKeys?: number;
+  } = {}
 ): Promise<ReadJsonResult> {
   const maxBytes = options.maxBytes ?? 16_384;
+  const bounds: JsonBounds = {
+    maxDepth: options.maxDepth ?? 16,
+    maxNodes: options.maxNodes ?? 1000,
+    maxKeys: options.maxKeys ?? 128,
+  };
   const contentLen = req.headers.get("content-length");
   if (contentLen !== null) {
     const parsedLen = Number(contentLen);
@@ -88,7 +115,7 @@ export async function readJsonBody(
 
   if (!text.trim()) {
     if (options.allowEmpty) {
-      return { ok: true, data: {} };
+      return { ok: true, data: {}, empty: true };
     }
     return { ok: false, status: 400, error: "Invalid JSON" };
   }
@@ -100,11 +127,34 @@ export async function readJsonBody(
     return { ok: false, status: 400, error: "Invalid JSON" };
   }
 
-  if (hasForbiddenObjectKeys(parsed)) {
+  if (hasForbiddenObjectKeys(parsed, bounds)) {
     return { ok: false, status: 400, error: "Invalid JSON keys" };
   }
 
   return { ok: true, data: parsed };
+}
+
+export function isBoundedMarkPatchObject(
+  rawBody: unknown,
+  maxKeys = 64
+): rawBody is Record<string, unknown> {
+  if (!rawBody || typeof rawBody !== "object" || Array.isArray(rawBody)) {
+    return false;
+  }
+  const keys = Object.keys(rawBody);
+  if (keys.length === 0 || keys.length > maxKeys) {
+    return false;
+  }
+  const custom = (rawBody as Record<string, unknown>).custom_marks;
+  if (custom !== undefined) {
+    if (!custom || typeof custom !== "object" || Array.isArray(custom)) {
+      return false;
+    }
+    if (Object.keys(custom).length > maxKeys) {
+      return false;
+    }
+  }
+  return true;
 }
 
 const cleanOptionalDisplayText = (max: number) =>

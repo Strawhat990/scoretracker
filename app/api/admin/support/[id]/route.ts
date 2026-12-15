@@ -146,6 +146,9 @@ export async function DELETE(
       });
       return NextResponse.json({ error: "Forbidden origin" }, { status: 403 });
     }
+    if (!verifyJsonContentType(req)) {
+      return NextResponse.json({ error: "Unsupported content type" }, { status: 415 });
+    }
     const admin = await requireAdminAsync(req);
     if (!admin) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
