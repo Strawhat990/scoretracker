@@ -61,7 +61,12 @@ const NOISE =
 
 const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value));
 
+const FALLOFF_CACHE = new Map<string, string>();
+
 const falloff = (color: string, softness: number) => {
+  const key = `${color}|${softness}`;
+  const cached = FALLOFF_CACHE.get(key);
+  if (cached) return cached;
   const soft = clamp(softness, 0, 1);
   const core = (1 - soft) ** 1.5 * 0.85;
   const stop = (alpha: number, at: number) =>
@@ -74,7 +79,9 @@ const falloff = (color: string, softness: number) => {
     const glow = Math.exp(-4.6 * g * g) * (1 - g ** 6);
     list.push(stop(smooth + (glow - smooth) * soft, t));
   }
-  return list.join(', ');
+  const value = list.join(', ');
+  FALLOFF_CACHE.set(key, value);
+  return value;
 };
 
 type SpotlightSubscriber = {

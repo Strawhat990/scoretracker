@@ -2,7 +2,8 @@
 
 import dynamic from "next/dynamic";
 import Link from "next/link";
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+const useIsomorphicLayoutEffect = typeof window !== "undefined" ? useLayoutEffect : useEffect;
 import BorderGlow from "@/components/reactbits/BorderGlow";
 import Counter from "@/components/reactbits/Counter";
 import GlareHover from "@/components/reactbits/GlareHover";
@@ -467,6 +468,9 @@ export default function DashboardClient({
         patch && Object.keys(patch).some((k) => k !== "custom_marks")
       );
       if (!patch || (!hasCustomEntries && !hasTopEntries)) return;
+      if (!IS_DEV_UI_PREVIEW && !dashboardSnapshotRef.current?.profileId && typeof window !== "undefined" && !localStorage.getItem(PROFILE_ID_KEY)) {
+        return;
+      }
       const snapshot: Partial<Marks> = hasCustomEntries
         ? { ...patch, custom_marks: { ...patch.custom_marks } }
         : { ...patch };
@@ -571,6 +575,9 @@ export default function DashboardClient({
   const flushExtra = useCallback(
     async (key: ExtraKey, keepalive = false) => {
       if (!(key in pendingExtraRef.current)) return;
+      if (!IS_DEV_UI_PREVIEW && !dashboardSnapshotRef.current?.profileId && typeof window !== "undefined" && !localStorage.getItem(PROFILE_ID_KEY)) {
+        return;
+      }
       const val = pendingExtraRef.current[key] ?? null;
       const timerKey = `extra_${key}`;
 
@@ -713,13 +720,15 @@ export default function DashboardClient({
         const promptDismissed =
           localStorage.getItem(PROFILE_PROMPT_DISMISSED_KEY) === "true";
         const hasDraft = Boolean(readJsonStorage(PROFILE_DRAFT_KEY, null));
-        if (!dashboard.profile.name && !dashboard.profile.reg_no && !promptDismissed && !hasDraft) {
+        const hasAnyMarks =
+          hasPendingDrafts() || Object.values(marksMap).some(hasEnteredMarks);
+        if (!dashboard.profile.name && !dashboard.profile.reg_no && !promptDismissed && !hasDraft && !hasAnyMarks) {
           setProfileModalConfig({ mode: "onboarding", initialStep: 1 });
           setProfileModalOpen(true);
         }
       }
     },
-    []
+    [hasPendingDrafts]
   );
 
   const syncFromServer = useCallback(async () => {
@@ -841,8 +850,8 @@ export default function DashboardClient({
     });
   }, []);
 
-  useEffect(() => {
-    // Hydrate client-only local preferences after initial render to avoid SSR hydration mismatches
+  useIsomorphicLayoutEffect(() => {
+    // Hydrate client-only local preferences before first paint to avoid SSR mismatches & skeleton flash
     if (localStorage.getItem(PIN_NUDGE_DISMISSED_KEY) === "true") {
       setPinNudgeDismissed(true);
     }
@@ -860,6 +869,34 @@ export default function DashboardClient({
     pendingMarksRef.current = readPlainObjectStorage<PendingMarksDrafts>(PENDING_MARKS_KEY, {});
     pendingExtraRef.current = readPlainObjectStorage<PendingExtraDrafts>(PENDING_EXTRA_KEY, {});
 
+    if (IS_DEV_UI_PREVIEW) {
+      applyDashboardSnapshot(DEV_PREVIEW_DASHBOARD, { fromServer: false });
+      setLoading(false);
+      return;
+    }
+
+    const cachedSnapshot = readDashboardCache();
+    if (cachedSnapshot) {
+      applyDashboardSnapshot(cachedSnapshot.data, { fromServer: false });
+      setLoading(false);
+      if (typeof navigator !== "undefined" && navigator.onLine === false) {
+        setIsOffline(true);
+        if (hasPendingDrafts()) {
+          setSaveState("offline");
+        }
+      }
+      return;
+    }
+
+    const hasKnownSessionHint = Boolean(
+      localStorage.getItem(DEVICE_ID_KEY) || localStorage.getItem(PROFILE_ID_KEY)
+    );
+    if (!hasKnownSessionHint && initialSubjects.length > 0) {
+      setLoading(false);
+    }
+  }, [applyDashboardSnapshot, hasPendingDrafts, initialSubjects.length]);
+
+  useEffect(() => {
     if (typeof BroadcastChannel !== "undefined") {
       try {
         const bc = new BroadcastChannel("mba-tracker-sync");
@@ -884,21 +921,7 @@ export default function DashboardClient({
     }
 
     if (IS_DEV_UI_PREVIEW) {
-      applyDashboardSnapshot(DEV_PREVIEW_DASHBOARD, { fromServer: false });
-      setLoading(false);
       return;
-    }
-
-    const cachedSnapshot = readDashboardCache();
-    if (cachedSnapshot) {
-      applyDashboardSnapshot(cachedSnapshot.data, { fromServer: false });
-      setLoading(false);
-      if (typeof navigator !== "undefined" && navigator.onLine === false) {
-        setIsOffline(true);
-        if (hasPendingDrafts()) {
-          setSaveState("offline");
-        }
-      }
     }
 
     void syncFromServer();
@@ -1015,7 +1038,7 @@ export default function DashboardClient({
       if (!isSafeRecordKey(subjectCode)) return;
       const effectiveProfileId =
         profileId ?? (typeof window !== "undefined" ? localStorage.getItem(PROFILE_ID_KEY) : null);
-      if (!effectiveProfileId) {
+      if (!effectiveProfileId && loadError) {
         failedKeysRef.current[subjectCode] = "rejected";
         setSyncNotice("Session not ready yet — tap Retry sync to connect before saving marks.");
         recomputeSaveState();
@@ -1050,7 +1073,7 @@ export default function DashboardClient({
         void flushSubject(subjectCode);
       });
     },
-    [profileId, flushSubject, recomputeSaveState, scheduleDraftFlush]
+    [profileId, loadError, flushSubject, recomputeSaveState, scheduleDraftFlush]
   );
 
   const handleMcqChange = useCallback(
@@ -1078,7 +1101,7 @@ export default function DashboardClient({
       const effectiveProfileId =
         profileId ??
         (typeof window !== "undefined" ? localStorage.getItem(PROFILE_ID_KEY) : null);
-      if (!effectiveProfileId) {
+      if (!effectiveProfileId && loadError) {
         failedKeysRef.current[`extra_${key}`] = "rejected";
         setSyncNotice("Session not ready yet — tap Retry sync to connect before saving marks.");
         recomputeSaveState();
@@ -1110,7 +1133,7 @@ export default function DashboardClient({
         void flushExtra(extraKey);
       });
     },
-    [profileId, flushExtra, recomputeSaveState, scheduleDraftFlush]
+    [profileId, loadError, flushExtra, recomputeSaveState, scheduleDraftFlush]
   );
 
   const availableTrimesters = useMemo(

@@ -50,14 +50,21 @@ const PROFILES: Record<GlareHoverVariant, (t: number, softness: number) => numbe
   sheen: (t: number, softness: number) => 0.55 * bump(t, 0.5, 0.25 + 0.25 * softness) + 0.3 * bump(t, 0.5, 0.5)
 };
 
+const GRADIENT_CACHE = new Map<string, string>();
+
 const gradient = (color: string, opacity: number, variant: GlareHoverVariant, softness: number) => {
+  const key = `${color}|${opacity}|${variant}|${softness}`;
+  const cached = GRADIENT_CACHE.get(key);
+  if (cached) return cached;
   const profile = PROFILES[variant] ?? PROFILES.streak;
   const stops = Array.from({ length: 33 }, (_, index) => {
     const t = index / 32;
     const alpha = Math.round(Math.min(1, profile(t, softness) * opacity) * 1000) / 10;
     return `color-mix(in srgb, ${color} ${alpha}%, transparent) ${(t * 100).toFixed(1)}%`;
   });
-  return `linear-gradient(90deg, ${stops.join(', ')})`;
+  const value = `linear-gradient(90deg, ${stops.join(', ')})`;
+  GRADIENT_CACHE.set(key, value);
+  return value;
 };
 
 const RIM_MASK: CSSProperties = {
@@ -219,7 +226,12 @@ const GlareHover = ({
       wake();
     };
 
+    const ensureMeasured = () => {
+      if (!geometry.band) measure();
+    };
+
     const onEnter = (event: PointerEvent) => {
+      ensureMeasured();
       if (mode === 'hover') sweep(along(event) > 0 ? -1 : 1);
       if (mode === 'follow') {
         if (state.presence < 0.02) {
@@ -244,10 +256,12 @@ const GlareHover = ({
     };
 
     const onDown = (event: PointerEvent) => {
+      ensureMeasured();
       if (mode === 'click') sweep(along(event) > 0 ? -1 : 1);
     };
 
     const onFocus = (event: FocusEvent) => {
+      ensureMeasured();
       if (mode !== 'follow' && (event.target as Element | null)?.matches?.(':focus-visible')) sweep(1);
     };
 
@@ -269,33 +283,55 @@ const GlareHover = ({
     root.addEventListener('pointerdown', onDown);
     root.addEventListener('focusin', onFocus);
 
-    const resizeObserver = new ResizeObserver(measure);
-    resizeObserver.observe(root);
-
-    const visibilityObserver = new IntersectionObserver(
-      ([entry]) => {
-        state.visible = entry.isIntersecting;
-        if (entry.isIntersecting && settingsRef.current.intro && !introRef.current) {
-          introRef.current = true;
-          sweep(1);
-        }
-      },
-      { threshold: 0.4 }
-    );
-    visibilityObserver.observe(root);
+    let resizeObserver: ResizeObserver | null = null;
+    let visibilityObserver: IntersectionObserver | null = null;
+    let initIdleId = 0;
+    let initTimerId = 0;
 
     state.presence = mode === 'follow' ? 0 : 1;
     state.presenceTarget = state.presence;
     state.pos = -1e4;
-    measure();
-    schedule();
     engineRef.current = { measure };
+
+    const initObservers = () => {
+      if (resizeObserver) return;
+      resizeObserver = new ResizeObserver(measure);
+      resizeObserver.observe(root);
+
+      visibilityObserver = new IntersectionObserver(
+        ([entry]) => {
+          state.visible = entry.isIntersecting;
+          if (entry.isIntersecting && settingsRef.current.intro && !introRef.current) {
+            introRef.current = true;
+            sweep(1);
+          }
+        },
+        { threshold: 0.4 }
+      );
+      visibilityObserver.observe(root);
+      measure();
+      schedule();
+    };
+
+    if (mode === 'hover' && !settingsRef.current.intro) {
+      if (typeof window.requestIdleCallback === 'function') {
+        initIdleId = window.requestIdleCallback(initObservers, { timeout: 1200 });
+      } else {
+        initTimerId = window.setTimeout(initObservers, 300);
+      }
+    } else {
+      initObservers();
+    }
 
     return () => {
       cancelAnimationFrame(raf);
       window.clearTimeout(timer);
-      resizeObserver.disconnect();
-      visibilityObserver.disconnect();
+      if (initIdleId && typeof window.cancelIdleCallback === 'function') {
+        window.cancelIdleCallback(initIdleId);
+      }
+      if (initTimerId) window.clearTimeout(initTimerId);
+      resizeObserver?.disconnect();
+      visibilityObserver?.disconnect();
       root.removeEventListener('pointerenter', onEnter);
       root.removeEventListener('pointermove', onMove);
       root.removeEventListener('pointerleave', onLeave);

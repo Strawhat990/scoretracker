@@ -29,7 +29,34 @@ export default function AppBackdrop() {
     ) {
       return;
     }
-    setCanRender(true);
+    if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
+      return;
+    }
+    const conn = (navigator as Navigator & { connection?: { saveData?: boolean } }).connection;
+    if (conn?.saveData) {
+      return;
+    }
+
+    let cancelled = false;
+    let idleId = 0;
+    let timerId = 0;
+    const enable = () => {
+      if (!cancelled) setCanRender(true);
+    };
+
+    if (typeof window.requestIdleCallback === 'function') {
+      idleId = window.requestIdleCallback(enable, { timeout: 1000 });
+    } else {
+      timerId = window.setTimeout(enable, 450);
+    }
+
+    return () => {
+      cancelled = true;
+      if (idleId && typeof window.cancelIdleCallback === 'function') {
+        window.cancelIdleCallback(idleId);
+      }
+      if (timerId) window.clearTimeout(timerId);
+    };
   }, []);
 
   return (

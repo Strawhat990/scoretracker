@@ -416,6 +416,25 @@ async function requestJsonOrThrow<T>(
   return (data ?? {}) as T;
 }
 
+interface BootPrefetchEntry {
+  mode: "dashboard" | "init";
+  promise: Promise<Response | null>;
+}
+
+declare global {
+  interface Window {
+    __MBA_BOOT_PREFETCH__?: BootPrefetchEntry;
+  }
+}
+
+function consumeBootPrefetch(mode: "dashboard" | "init"): Promise<Response | null> | null {
+  if (typeof window === "undefined") return null;
+  const entry = window.__MBA_BOOT_PREFETCH__;
+  if (!entry || entry.mode !== mode) return null;
+  delete window.__MBA_BOOT_PREFETCH__;
+  return entry.promise;
+}
+
 let sessionInitPromise: Promise<{
   deviceId: string;
   profileId: string;
@@ -437,8 +456,10 @@ export async function ensureSession(options?: {
 
   const includeDashboard = Boolean(options?.includeDashboard);
   sessionInitPromise = (async () => {
+    let pendingResetPending = false;
     try {
-      if (localStorage.getItem(PENDING_SESSION_RESET_KEY) === "1") {
+      pendingResetPending = localStorage.getItem(PENDING_SESSION_RESET_KEY) === "1";
+      if (pendingResetPending) {
         const resetRes = await apiFetch(
           "/api/session/reset",
           { method: "POST", body: "{}" },
@@ -464,10 +485,18 @@ export async function ensureSession(options?: {
       return JSON.stringify(payload);
     };
 
-    let res = await apiFetch("/api/session/init", {
-      method: "POST",
-      body: makeBody(initialSecret),
-    });
+    const prefetchedInitPromise =
+      includeDashboard && !pendingResetPending && !legacyDeviceId && !initialSecret
+        ? consumeBootPrefetch("init")
+        : null;
+    const prefetchedRes = prefetchedInitPromise ? await prefetchedInitPromise : null;
+
+    let res =
+      prefetchedRes ??
+      (await apiFetch("/api/session/init", {
+        method: "POST",
+        body: makeBody(initialSecret),
+      }));
 
     // Retry briefly if concurrent tabs race on one-time legacy upgrade
     const retryDelays = [200, 400, 800];
@@ -527,7 +556,9 @@ export async function loadDashboard(): Promise<DashboardResponse> {
   );
 
   if (hasKnownSessionHint) {
-    const fastRes = await apiFetch("/api/dashboard", { method: "GET" });
+    const prefetchedDashPromise = consumeBootPrefetch("dashboard");
+    const prefetchedDash = prefetchedDashPromise ? await prefetchedDashPromise : null;
+    const fastRes = prefetchedDash ?? (await apiFetch("/api/dashboard", { method: "GET" }));
     if (fastRes.ok) {
       const json = (await fastRes.json()) as DashboardResponse;
       if (json.profileId) localStorage.setItem(PROFILE_ID_KEY, json.profileId);

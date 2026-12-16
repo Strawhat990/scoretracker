@@ -1,7 +1,6 @@
 'use client';
 
-import React, { useEffect, useLayoutEffect, useRef, type CSSProperties, type ReactNode } from 'react';
-import { animate, useMotionValue, useReducedMotion } from 'motion/react';
+import React, { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 
 const useIsomorphicLayoutEffect = typeof window !== 'undefined' ? useLayoutEffect : useEffect;
 
@@ -28,8 +27,6 @@ export interface StatusMarkProps {
   style?: CSSProperties;
 }
 
-const UI = { type: 'spring' as const, duration: 0.3, bounce: 0 };
-const MORPH = { duration: 0.3, ease: [0.77, 0, 0.175, 1] as [number, number, number, number] };
 const CHECK = 'M7.5 12.25 10.5 15.25 16.75 8.75';
 const CROSS = 'M8.5 8.5 15.5 15.5M15.5 8.5 8.5 15.5';
 const TEXT: Record<StatusMarkStatus, string> = {
@@ -42,6 +39,21 @@ const TEXT: Record<StatusMarkStatus, string> = {
 const IDLE_DASH = 0.3;
 
 const clamp01 = (v: number) => Math.min(1, Math.max(0, v));
+const easeInOutQuart = (t: number) => (t < 0.5 ? 8 * t * t * t * t : 1 - Math.pow(-2 * t + 2, 4) / 2);
+const easeOutCubic = (t: number) => 1 - Math.pow(1 - t, 3);
+
+function usePrefersReducedMotion(): boolean {
+  const [reduced, setReduced] = useState(false);
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
+    const mq = window.matchMedia('(prefers-reduced-motion: reduce)');
+    setReduced(mq.matches);
+    const onChange = () => setReduced(mq.matches);
+    mq.addEventListener('change', onChange);
+    return () => mq.removeEventListener('change', onChange);
+  }, []);
+  return reduced;
+}
 
 const StatusMark: React.FC<StatusMarkProps> = ({
   status = 'pending',
@@ -63,7 +75,7 @@ const StatusMark: React.FC<StatusMarkProps> = ({
   className = '',
   style
 }) => {
-  const reduce = useReducedMotion();
+  const reduce = usePrefersReducedMotion();
   const r = 10 - strokeWidth / 2;
   const C = 2 * Math.PI * r;
   const P = C / Math.max(1, dashes);
@@ -72,65 +84,72 @@ const StatusMark: React.FC<StatusMarkProps> = ({
   const solid = status === 'running' || status === 'done' || status === 'failed';
   const targetArc = indeterminate ? arcLength : determinate ? clamp01(progress as number) : 1;
 
-  const mode = useMotionValue(solid ? 1 : 0);
-  const arc = useMotionValue(targetArc);
-  const travel = useMotionValue(0);
+  const valRef = useRef({ mode: solid ? 1 : 0, arc: targetArc, travel: 0 });
   const ringRef = useRef<SVGCircleElement>(null);
   const geo = useRef({ C, P });
   geo.current = { C, P };
-  const gen = useRef(0);
+  const rafRef = useRef(0);
 
   const writeDash = () => {
     const g = geo.current;
-    const m = mode.get();
-    const a = arc.get();
+    const { mode: m, arc: a, travel } = valRef.current;
     const dash = IDLE_DASH * g.P + (a * g.C - IDLE_DASH * g.P) * m;
     const gap = (1 - IDLE_DASH) * g.P + ((1 - a) * g.C - (1 - IDLE_DASH) * g.P) * m;
-    ringRef.current?.setAttribute('stroke-dasharray', `${Math.max(0, dash)} ${Math.max(0, gap)}`);
+    const el = ringRef.current;
+    if (!el) return;
+    el.setAttribute('stroke-dasharray', `${Math.max(0, dash)} ${Math.max(0, gap)}`);
+    el.setAttribute('stroke-dashoffset', String(travel));
   };
+
   useIsomorphicLayoutEffect(() => {
     writeDash();
-    ringRef.current?.setAttribute('stroke-dashoffset', String(travel.get()));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [C, P]);
-  useEffect(() => {
-    const offs = [
-      mode.on('change', writeDash),
-      arc.on('change', writeDash),
-      travel.on('change', (v: number) => ringRef.current?.setAttribute('stroke-dashoffset', String(v)))
-    ];
-    return () => {
-      offs.forEach(off => off());
-      mode.stop();
-      arc.stop();
-      travel.stop();
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
 
   useEffect(() => {
-    const g = ++gen.current;
+    cancelAnimationFrame(rafRef.current);
+    const v = valRef.current;
+    const targetMode = solid ? 1 : 0;
+
     if (reduce) {
-      mode.jump(solid ? 1 : 0);
-      arc.jump(targetArc);
-      travel.jump(0);
+      v.mode = targetMode;
+      v.arc = targetArc;
+      v.travel = 0;
+      writeDash();
       return;
     }
-    if (mode.get() === 0) arc.jump(targetArc);
-    animate(mode, solid ? 1 : 0, MORPH);
-    animate(arc, targetArc, UI);
-    if (indeterminate) {
-      const t0 = travel.get();
-      animate(travel, [t0, t0 - C], { duration: spinDuration / 1000, ease: 'linear', repeat: Infinity });
-      return;
-    }
+
+    if (v.mode === 0) v.arc = targetArc;
+    const startMode = v.mode;
+    const startArc = v.arc;
+    const startTravel = v.travel;
     const unit = determinate ? C : P;
-    const to = Math.floor(travel.get() / unit) * unit;
-    animate(travel, to, UI).then(() => {
-      if (gen.current === g) travel.jump(0);
-    });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [status, determinate, targetArc, reduce, C, P, spinDuration]);
+    const targetTravel = indeterminate ? startTravel : Math.floor(startTravel / unit) * unit;
+    const durationMs = 300;
+    const startTime = performance.now();
+
+    const step = (now: number) => {
+      const elapsed = now - startTime;
+      const t = Math.min(1, elapsed / durationMs);
+      v.mode = startMode + (targetMode - startMode) * easeInOutQuart(t);
+      v.arc = startArc + (targetArc - startArc) * easeOutCubic(t);
+
+      if (indeterminate) {
+        const cycles = elapsed / Math.max(200, spinDuration);
+        v.travel = startTravel - cycles * C;
+      } else {
+        v.travel = startTravel + (targetTravel - startTravel) * easeOutCubic(t);
+        if (t >= 1) v.travel = 0;
+      }
+
+      writeDash();
+      if (indeterminate || t < 1) {
+        rafRef.current = requestAnimationFrame(step);
+      }
+    };
+
+    rafRef.current = requestAnimationFrame(step);
+    return () => cancelAnimationFrame(rafRef.current);
+  }, [status, solid, determinate, indeterminate, targetArc, reduce, C, P, spinDuration]);
 
   const spoken = TEXT[status] + (determinate ? `, ${Math.round(clamp01(progress as number) * 100)}%` : '');
   const hasLabel = label !== undefined && label !== null;

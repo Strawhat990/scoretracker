@@ -1,4 +1,5 @@
-const CACHE_NAME = "mba-tracker-shell-v8";
+const CACHE_NAME = "mba-tracker-shell-v9";
+const PRECACHE_ROUTES = ["/"];
 const SHELL_ROUTES = ["/", "/subjects", "/support", "/recover"];
 const MAX_STATIC_ASSETS = 120;
 
@@ -38,7 +39,7 @@ self.addEventListener("install", (event) => {
   event.waitUntil(
     caches
       .open(CACHE_NAME)
-      .then((cache) => Promise.allSettled(SHELL_ROUTES.map((route) => cache.add(route))))
+      .then((cache) => Promise.allSettled(PRECACHE_ROUTES.map((route) => cache.add(route))))
       .then(() => self.skipWaiting())
   );
 });

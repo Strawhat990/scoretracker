@@ -641,4 +641,68 @@ describe("profile modal Stepper validation and wiring", () => {
       "https://reactbits.dev/r/{name}.json"
     );
   });
+
+  it("adopts window.__MBA_BOOT_PREFETCH__ once in loadDashboard and keeps critical path free of motion/react", async () => {
+    const storage = createMockStorage({
+      [DEVICE_ID_KEY]: "11111111-1111-4111-8111-111111111111",
+      [PROFILE_ID_KEY]: "22222222-2222-4222-8222-222222222222",
+    });
+    const prefetchedPayload: DashboardResponse = {
+      deviceId: "11111111-1111-4111-8111-111111111111",
+      profileId: "22222222-2222-4222-8222-222222222222",
+      subjects: [],
+      marks: [],
+      extraMarks: [],
+      profile: {
+        name: "Test",
+        reg_no: "2410001",
+        hasRecoveryPin: false,
+        hasRecoveryKey: false,
+      },
+    };
+    const mockWindow: Record<string, unknown> = {
+      __MBA_BOOT_PREFETCH__: {
+        mode: "dashboard",
+        promise: Promise.resolve(
+          new Response(JSON.stringify(prefetchedPayload), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          })
+        ),
+      },
+    };
+    const fetchMock = vi.fn(async () =>
+      new Response(JSON.stringify(prefetchedPayload), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      })
+    );
+    vi.stubGlobal("window", mockWindow);
+    vi.stubGlobal("localStorage", storage);
+    vi.stubGlobal("fetch", fetchMock);
+
+    try {
+      const { loadDashboard } = await import("@/lib/device");
+      const first = await loadDashboard();
+      expect(first.profileId).toBe("22222222-2222-4222-8222-222222222222");
+      expect(fetchMock).not.toHaveBeenCalled();
+      expect(mockWindow.__MBA_BOOT_PREFETCH__).toBeUndefined();
+
+      await loadDashboard();
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+
+    const rubberSrc = fs.readFileSync(
+      path.join(process.cwd(), "components", "reactbits", "RubberSegment.tsx"),
+      "utf8"
+    );
+    const statusSrc = fs.readFileSync(
+      path.join(process.cwd(), "components", "reactbits", "StatusMark.tsx"),
+      "utf8"
+    );
+    expect(rubberSrc).not.toContain("motion/react");
+    expect(statusSrc).not.toContain("motion/react");
+  });
 });

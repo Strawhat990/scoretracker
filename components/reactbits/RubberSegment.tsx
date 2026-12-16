@@ -1,7 +1,6 @@
 'use client';
 
 import React, { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
-import { animate, motion, useMotionValue, useReducedMotion, useTransform, type MotionValue } from 'motion/react';
 
 const useIsomorphicLayoutEffect = typeof window !== 'undefined' ? useLayoutEffect : useEffect;
 
@@ -44,10 +43,12 @@ type Drag = {
   hist: Sample[];
 };
 
-const EASE_OUT: [number, number, number, number] = [0.23, 1, 0.32, 1];
-const SPRING_UI = { type: 'spring' as const, duration: 0.3, bounce: 0 };
-const SPRING_MOMENTUM = { type: 'spring' as const, duration: 0.4, bounce: 0.2 };
-const SPRING_RELAX = { type: 'spring' as const, duration: 0.16, bounce: 0 };
+type SpringTrack = {
+  value: number;
+  vel: number;
+  raf: number;
+};
+
 const DILATE = 0.19;
 const HANDOFF = 0.15;
 const FLICK = 110;
@@ -81,6 +82,20 @@ const nearestSlot = (slots: Slot[], x: number) => {
   }
   return best;
 };
+const easeOutQuint = (t: number) => 1 - Math.pow(1 - t, 5);
+
+function usePrefersReducedMotion(): boolean {
+  const [reduced, setReduced] = useState(false);
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
+    const mq = window.matchMedia('(prefers-reduced-motion: reduce)');
+    setReduced(mq.matches);
+    const onChange = () => setReduced(mq.matches);
+    mq.addEventListener('change', onChange);
+    return () => mq.removeEventListener('change', onChange);
+  }, []);
+  return reduced;
+}
 
 const RubberSegment: React.FC<RubberSegmentProps> = ({
   items,
@@ -111,9 +126,10 @@ const RubberSegment: React.FC<RubberSegmentProps> = ({
     0,
     list.findIndex(item => item.value === current)
   );
-  const reduce = useReducedMotion();
+  const reduce = usePrefersReducedMotion();
 
   const trackRef = useRef<HTMLDivElement>(null);
+  const thumbRef = useRef<HTMLDivElement>(null);
   const itemRefs = useRef<(HTMLButtonElement | null)[]>([]);
   const slots = useRef<Slot[]>([]);
   const box = useRef<DOMRect | null>(null);
@@ -124,13 +140,88 @@ const RubberSegment: React.FC<RubberSegmentProps> = ({
   const pointerHandledTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const gen = useRef(0);
 
-  const edgeL = useMotionValue(0);
-  const edgeR = useMotionValue(0);
-  const innerW = useMotionValue(0);
+  const edgeL = useRef<SpringTrack>({ value: 0, vel: 0, raf: 0 });
+  const edgeR = useRef<SpringTrack>({ value: 0, vel: 0, raf: 0 });
+  const innerW = useRef(0);
   const thumbRadius = Math.max(0, radius - inset);
-  const clipPath = useTransform(
-    () => `inset(0 ${Math.max(0, innerW.get() - edgeR.get())}px 0 ${Math.max(0, edgeL.get())}px round ${thumbRadius}px)`
-  );
+
+  const applyClip = () => {
+    const el = thumbRef.current;
+    if (!el) return;
+    const right = Math.max(0, innerW.current - edgeR.current.value);
+    const left = Math.max(0, edgeL.current.value);
+    el.style.clipPath = `inset(0 ${right.toFixed(2)}px 0 ${left.toFixed(2)}px round ${thumbRadius}px)`;
+  };
+
+  const stopTrack = (track: SpringTrack) => {
+    cancelAnimationFrame(track.raf);
+    track.raf = 0;
+  };
+
+  const setTrack = (track: SpringTrack, v: number) => {
+    stopTrack(track);
+    track.value = v;
+    track.vel = 0;
+    applyClip();
+  };
+
+  const tweenTrack = (track: SpringTrack, target: number, durationSec: number) => {
+    stopTrack(track);
+    const startVal = track.value;
+    const startTime = performance.now();
+    const durationMs = Math.max(16, durationSec * 1000);
+    const step = (now: number) => {
+      const p = Math.min(1, (now - startTime) / durationMs);
+      const next = startVal + (target - startVal) * easeOutQuint(p);
+      track.vel = p < 1 ? (next - track.value) / 0.016 : 0;
+      track.value = next;
+      applyClip();
+      if (p < 1) {
+        track.raf = requestAnimationFrame(step);
+      } else {
+        track.raf = 0;
+      }
+    };
+    track.raf = requestAnimationFrame(step);
+  };
+
+  const springTrack = (
+    track: SpringTrack,
+    target: number,
+    options: { duration: number; bounce: number; velocity?: number },
+    onComplete?: () => void
+  ) => {
+    stopTrack(track);
+    const stiffness = Math.pow((2 * Math.PI) / Math.max(0.08, options.duration), 2);
+    const dampingRatio = clamp(1 - options.bounce, 0.35, 1);
+    const damping = 2 * dampingRatio * Math.sqrt(stiffness);
+    if (options.velocity !== undefined) {
+      track.vel = options.velocity;
+    }
+    let last = performance.now();
+
+    const step = (now: number) => {
+      const dt = Math.min(0.032, Math.max(0.001, (now - last) / 1000));
+      last = now;
+      const disp = track.value - target;
+      const accel = -stiffness * disp - damping * track.vel;
+      track.vel += accel * dt;
+      track.value += track.vel * dt;
+      applyClip();
+
+      if (Math.abs(target - track.value) < 0.2 && Math.abs(track.vel) < 2) {
+        track.value = target;
+        track.vel = 0;
+        track.raf = 0;
+        applyClip();
+        onComplete?.();
+        return;
+      }
+      track.raf = requestAnimationFrame(step);
+    };
+
+    track.raf = requestAnimationFrame(step);
+  };
 
   const t = (seconds: number) => seconds / speed;
 
@@ -139,8 +230,8 @@ const RubberSegment: React.FC<RubberSegmentProps> = ({
     if (!s) return;
     clearTimeout(handoff.current);
     gen.current += 1;
-    edgeL.jump(s.l);
-    edgeR.jump(s.r);
+    setTrack(edgeL.current, s.l);
+    setTrack(edgeR.current, s.r);
   };
 
   const measure = () => {
@@ -155,7 +246,7 @@ const RubberSegment: React.FC<RubberSegmentProps> = ({
       const r = el.getBoundingClientRect();
       return { l: r.left - rect.left - inset, r: r.right - rect.left - inset };
     });
-    innerW.set(Math.max(0, rect.width - inset * 2));
+    innerW.current = Math.max(0, rect.width - inset * 2);
     jumpTo(committed.current);
   };
 
@@ -191,10 +282,10 @@ const RubberSegment: React.FC<RubberSegmentProps> = ({
     () => () => {
       clearTimeout(handoff.current);
       clearTimeout(pointerHandledTimerRef.current);
-      edgeL.stop();
-      edgeR.stop();
+      stopTrack(edgeL.current);
+      stopTrack(edgeR.current);
     },
-    [edgeL, edgeR]
+    []
   );
 
   const commit = (i: number) => {
@@ -212,22 +303,27 @@ const RubberSegment: React.FC<RubberSegmentProps> = ({
     const b = slots.current[to];
     if (!b) return;
     const g = ++gen.current;
-    const dir = Math.sign((b.l + b.r) / 2 - (edgeL.get() + edgeR.get()) / 2) || 1;
-    const [lead, leadTo, trail, trailTo] = dir > 0 ? [edgeR, b.r, edgeL, b.l] : [edgeL, b.l, edgeR, b.r];
-    const velocityFor = (mv: MotionValue<number>) =>
-      clamp(v === null ? mv.getVelocity() : v, -MAX_VELOCITY, MAX_VELOCITY);
-    animate(lead, leadTo, {
-      ...(flick ? SPRING_MOMENTUM : SPRING_UI),
+    const dir = Math.sign((b.l + b.r) / 2 - (edgeL.current.value + edgeR.current.value) / 2) || 1;
+    const [lead, leadTo, trail, trailTo] =
+      dir > 0 ? [edgeR.current, b.r, edgeL.current, b.l] : [edgeL.current, b.l, edgeR.current, b.r];
+    const velocityFor = (track: SpringTrack) =>
+      clamp(v === null ? track.vel : v, -MAX_VELOCITY, MAX_VELOCITY);
+
+    springTrack(lead, leadTo, {
       duration: t(flick ? 0.4 : 0.3),
+      bounce: flick ? 0.2 : 0,
       velocity: velocityFor(lead)
     });
+
     const trailVelocity = velocityFor(trail);
     if (!withSquash || squash <= 0) {
-      animate(trail, trailTo, { ...SPRING_UI, duration: t(0.3), velocity: trailVelocity });
+      springTrack(trail, trailTo, { duration: t(0.3), bounce: 0, velocity: trailVelocity });
       return;
     }
-    animate(trail, trailTo + dir * squash, { ...SPRING_UI, duration: t(0.3), velocity: trailVelocity }).then(() => {
-      if (gen.current === g) animate(trail, trailTo, { ...SPRING_RELAX, duration: t(0.16) });
+    springTrack(trail, trailTo + dir * squash, { duration: t(0.3), bounce: 0, velocity: trailVelocity }, () => {
+      if (gen.current === g) {
+        springTrack(trail, trailTo, { duration: t(0.16), bounce: 0 });
+      }
     });
   };
 
@@ -238,14 +334,14 @@ const RubberSegment: React.FC<RubberSegmentProps> = ({
     clearTimeout(handoff.current);
     gen.current += 1;
     if (reduce) {
-      edgeL.jump(b.l);
-      edgeR.jump(b.r);
+      setTrack(edgeL.current, b.l);
+      setTrack(edgeR.current, b.r);
       return;
     }
     const u = stretch / 100;
-    const tween = { duration: t(DILATE), ease: EASE_OUT };
-    animate(edgeL, b.l + (Math.min(a.l, b.l) - b.l) * u, tween);
-    animate(edgeR, b.r + (Math.max(a.r, b.r) - b.r) * u, tween);
+    const dur = t(DILATE);
+    tweenTrack(edgeL.current, b.l + (Math.min(a.l, b.l) - b.l) * u, dur);
+    tweenTrack(edgeR.current, b.r + (Math.max(a.r, b.r) - b.r) * u, dur);
     handoff.current = setTimeout(() => land(to, null, false, true), t(HANDOFF) * 1000);
   };
 
@@ -260,13 +356,13 @@ const RubberSegment: React.FC<RubberSegmentProps> = ({
       e.currentTarget.setPointerCapture(e.pointerId);
     } catch {}
     const x = localX(e);
-    const onThumb = draggable && x >= edgeL.get() && x <= edgeR.get();
+    const onThumb = draggable && x >= edgeL.current.value && x <= edgeR.current.value;
     drag.current = { id: e.pointerId, x0: x, slot: i, onThumb, live: false, offset: 0, w: 0, hist: [[e.timeStamp, x]] };
     if (onThumb) {
       clearTimeout(handoff.current);
       gen.current += 1;
-      edgeL.stop();
-      edgeR.stop();
+      stopTrack(edgeL.current);
+      stopTrack(edgeR.current);
     } else if (!reduce) {
       e.currentTarget.dataset.pressed = '';
     }
@@ -281,27 +377,28 @@ const RubberSegment: React.FC<RubberSegmentProps> = ({
     if (!d.live) {
       if (Math.abs(x - d.x0) < DEADZONE) return;
       d.live = true;
-      d.offset = x - edgeL.get();
-      d.w = edgeR.get() - edgeL.get();
+      d.offset = x - edgeL.current.value;
+      d.w = edgeR.current.value - edgeL.current.value;
       if (trackRef.current) trackRef.current.dataset.held = '';
     }
-    const width = innerW.get();
+    const width = innerW.current;
     const l = x - d.offset;
     const maxL = width - d.w;
     if (reduce) {
       const c = clamp(l, 0, maxL);
-      edgeL.set(c);
-      edgeR.set(c + d.w);
+      edgeL.current.value = c;
+      edgeR.current.value = c + d.w;
     } else if (l < 0) {
-      edgeL.set(0);
-      edgeR.set(d.w - rubber(-l, d.w));
+      edgeL.current.value = 0;
+      edgeR.current.value = d.w - rubber(-l, d.w);
     } else if (l > maxL) {
-      edgeR.set(width);
-      edgeL.set(maxL + rubber(l - maxL, d.w));
+      edgeR.current.value = width;
+      edgeL.current.value = maxL + rubber(l - maxL, d.w);
     } else {
-      edgeL.set(l);
-      edgeR.set(l + d.w);
+      edgeL.current.value = l;
+      edgeR.current.value = l + d.w;
     }
+    applyClip();
   };
 
   const release = () => {
@@ -334,7 +431,7 @@ const RubberSegment: React.FC<RubberSegmentProps> = ({
     }
     const v = velocityOf(d.hist, e.timeStamp);
     const flick = Math.abs(v) > FLICK;
-    let to = nearestSlot(slots.current, (edgeL.get() + edgeR.get()) / 2 + project(v, glide));
+    let to = nearestSlot(slots.current, (edgeL.current.value + edgeR.current.value) / 2 + project(v, glide));
     if (flick && to === committed.current) to = clamp(to + Math.sign(v), 0, list.length - 1);
     commit(to);
     if (reduce) jumpTo(to);
@@ -431,10 +528,10 @@ const RubberSegment: React.FC<RubberSegmentProps> = ({
           {item.label}
         </button>
       ))}
-      <motion.div
+      <div
+        ref={thumbRef}
         className="pointer-events-none absolute inset-[var(--rs-inset)] grid grid-flow-col auto-cols-auto gap-1 group-data-[equal]:auto-cols-[minmax(0,1fr)] [background:var(--rs-thumb)] [color:var(--rs-ink-active)]"
         aria-hidden="true"
-        style={{ clipPath }}
       >
         {list.map(item => (
           <span
@@ -445,7 +542,7 @@ const RubberSegment: React.FC<RubberSegmentProps> = ({
             {item.label}
           </span>
         ))}
-      </motion.div>
+      </div>
     </div>
   );
 };

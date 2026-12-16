@@ -597,37 +597,66 @@ const StarBorder = <T extends React.ElementType = 'button'>({
       wake();
     };
 
-    const resizeObserver = new ResizeObserver(measure);
-    resizeObserver.observe(root);
-    const visibility = new IntersectionObserver(entries => {
-      state.visible = entries.some(entry => entry.isIntersecting);
-      if (state.visible) wake();
-    });
-    visibility.observe(root);
+    let resizeObserver: ResizeObserver | null = null;
+    let visibility: IntersectionObserver | null = null;
+    let initIdleId = 0;
+    let initTimerId = 0;
+    let started = false;
+
+    const startEngine = () => {
+      if (started || !alive) return;
+      started = true;
+      resizeObserver = new ResizeObserver(measure);
+      resizeObserver.observe(root);
+      visibility = new IntersectionObserver(entries => {
+        state.visible = entries.some(entry => entry.isIntersecting);
+        if (state.visible) wake();
+      });
+      visibility.observe(root);
+      measure();
+    };
+
+    const onEnterStart = (event: PointerEvent) => {
+      startEngine();
+      onEnter(event);
+    };
+    const onFocusStart = () => {
+      startEngine();
+      onFocus();
+    };
     const onVisibility = () => {
       if (!document.hidden && state.visible) wake();
     };
     document.addEventListener('visibilitychange', onVisibility);
-    root.addEventListener('pointerenter', onEnter);
+    root.addEventListener('pointerenter', onEnterStart);
     root.addEventListener('pointerleave', onLeave);
     root.addEventListener('pointerdown', onDown);
     root.addEventListener('click', onClick);
-    root.addEventListener('focus', onFocus);
+    root.addEventListener('focus', onFocusStart);
     root.addEventListener('blur', onBlur);
-    measure();
+
+    if (typeof window.requestIdleCallback === 'function') {
+      initIdleId = window.requestIdleCallback(startEngine, { timeout: 600 });
+    } else {
+      initTimerId = window.setTimeout(startEngine, 250);
+    }
 
     return () => {
       alive = false;
       wakeRef.current = null;
       cancelAnimationFrame(raf);
-      resizeObserver.disconnect();
-      visibility.disconnect();
+      if (initIdleId && typeof window.cancelIdleCallback === 'function') {
+        window.cancelIdleCallback(initIdleId);
+      }
+      if (initTimerId) window.clearTimeout(initTimerId);
+      resizeObserver?.disconnect();
+      visibility?.disconnect();
       document.removeEventListener('visibilitychange', onVisibility);
-      root.removeEventListener('pointerenter', onEnter);
+      root.removeEventListener('pointerenter', onEnterStart);
       root.removeEventListener('pointerleave', onLeave);
       root.removeEventListener('pointerdown', onDown);
       root.removeEventListener('click', onClick);
-      root.removeEventListener('focus', onFocus);
+      root.removeEventListener('focus', onFocusStart);
       root.removeEventListener('blur', onBlur);
     };
   }, []);
