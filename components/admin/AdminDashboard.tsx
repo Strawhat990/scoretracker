@@ -781,6 +781,15 @@ export default function AdminDashboard({ username }: AdminDashboardProps) {
         if (!d.isClaimed && !d.revoked_at) hasLegacyDevice = true;
       }
 
+      const searchText = [
+        p.name ?? "",
+        p.reg_no ?? "",
+        p.id,
+        ...pDevices.map((d) => d.device_id),
+      ]
+        .join("\0")
+        .toLowerCase();
+
       return {
         profile: p,
         marks: pMarks,
@@ -795,6 +804,7 @@ export default function AdminDashboard({ username }: AdminDashboardProps) {
         anyMarks,
         lastSeen,
         hasLegacyDevice,
+        searchText,
       };
     });
   }, [data, marksByProfile, devicesByProfile, trimester]);
@@ -814,12 +824,7 @@ export default function AdminDashboard({ username }: AdminDashboardProps) {
         if (filter === "legacy" && !item.hasLegacyDevice) return false;
 
         if (!q) return true;
-        return (
-          (item.profile.name ?? "").toLowerCase().includes(q) ||
-          (item.profile.reg_no ?? "").toLowerCase().includes(q) ||
-          item.profile.id.toLowerCase().includes(q) ||
-          item.devices.some((d) => d.device_id.toLowerCase().includes(q))
-        );
+        return item.searchText.includes(q);
       })
       .sort((a, b) => {
         if (sortBy === "avg_desc") return b.avg - a.avg;

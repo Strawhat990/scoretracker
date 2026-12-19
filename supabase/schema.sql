@@ -136,8 +136,6 @@ create table if not exists marks (
   primary key (profile_id, subject_code)
 );
 
-create index if not exists marks_subject_code_idx on marks(subject_code);
-
 -- 7. EXTRA MARKS
 create table if not exists extra_marks (
   profile_id uuid not null references profiles(id) on delete cascade,
