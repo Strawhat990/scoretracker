@@ -396,7 +396,7 @@ function SubjectCard({
                 <div
                   className="h-full rounded-full progress-bar"
                   style={{
-                    width: `${Math.min(grade.percentage, 100)}%`,
+                    transform: `scaleX(${Math.max(0, Math.min(grade.percentage, 100)) / 100})`,
                     background: color.accent,
                   }}
                 />

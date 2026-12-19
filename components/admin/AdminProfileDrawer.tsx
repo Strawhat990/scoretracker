@@ -2,6 +2,7 @@
 
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
+import { useOriginTransition } from "@/components/useOriginTransition";
 import {
   EXTRA_ITEM_BY_KEY,
   ExtraKey,
@@ -297,27 +298,32 @@ export default function AdminProfileDrawer({
     newPin !== "";
   const hasUnsavedChanges =
     profileDirty || dirtySubjects.size > 0 || dirtyExtra.size > 0;
+  const hasUnsavedRef = useRef(hasUnsavedChanges);
+  hasUnsavedRef.current = hasUnsavedChanges;
+
+  const { panelRef, backdropRef, requestClose: animatedClose } = useOriginTransition({
+    onClose,
+    slideFromRight: true,
+    handleEscape: false,
+  });
 
   const requestClose = useCallback(() => {
-    if (hasUnsavedChanges) {
+    if (hasUnsavedRef.current) {
       setConfirmDiscard(true);
       return;
     }
-    onClose();
-  }, [hasUnsavedChanges, onClose]);
+    animatedClose();
+  }, [animatedClose]);
 
   const requestCloseRef = useRef(requestClose);
   requestCloseRef.current = requestClose;
 
   useEffect(() => {
-    const prevOverflow = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") requestCloseRef.current();
     };
     window.addEventListener("keydown", onKeyDown);
     return () => {
-      document.body.style.overflow = prevOverflow;
       window.removeEventListener("keydown", onKeyDown);
     };
   }, []);
@@ -746,9 +752,16 @@ export default function AdminProfileDrawer({
   const visibleExtraItems = getExtraItemsForTrimester(effectiveTrimester);
 
   return (
-    <div className="fixed inset-0 z-50 flex justify-end bg-black/70 backdrop-blur-sm">
-      <div className="absolute inset-0" onClick={requestClose} />
-      <aside className="relative z-10 flex h-full w-full max-w-2xl flex-col border-l border-white/10 bg-[#2C2B30]/98 shadow-2xl">
+    <div className="fixed inset-0 z-50 flex justify-end">
+      <div
+        ref={backdropRef}
+        className="absolute inset-0 bg-black/70"
+        onClick={requestClose}
+      />
+      <aside
+        ref={panelRef as React.RefObject<HTMLElement>}
+        className="relative z-10 flex h-full w-full max-w-2xl flex-col border-l border-white/10 bg-[#2C2B30]/98 shadow-2xl"
+      >
         {/* Header */}
         <div className="flex items-start justify-between gap-4 border-b border-white/10 px-4 py-4 sm:px-6">
           <div className="min-w-0">
@@ -792,7 +805,7 @@ export default function AdminProfileDrawer({
               </button>
               <button
                 type="button"
-                onClick={onClose}
+                onClick={() => animatedClose({ force: true })}
                 className="inline-flex h-7 items-center justify-center rounded-lg bg-rose-500/30 px-2.5 font-mono text-[11px] font-semibold text-rose-100 hover:bg-rose-500/45"
               >
                 Discard &amp; Close

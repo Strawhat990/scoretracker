@@ -272,7 +272,7 @@ export default function RecoverPage() {
                     ? recoveryKey.trim().length < 10
                     : !regNo.trim() || !/^\d{4,6}$/.test(pin))
                 }
-                className="btn-press mt-2 inline-flex h-10 w-full items-center justify-center rounded-full border border-[#3B48F6]/60 bg-[#3B48F6] px-5 text-sm font-semibold text-white transition-all hover:bg-[#303CE0] disabled:cursor-not-allowed disabled:opacity-40"
+                className="btn-press mt-2 inline-flex h-10 w-full items-center justify-center rounded-full border border-[#3B48F6]/60 bg-[#3B48F6] px-5 text-sm font-semibold text-white transition-[background-color,border-color,color,transform,opacity] hover:bg-[#303CE0] disabled:cursor-not-allowed disabled:opacity-40"
               >
                 {loading ? "Verifying…" : "Restore my data"}
               </button>
@@ -300,7 +300,7 @@ export default function RecoverPage() {
             <button
               type="button"
               onClick={() => router.push("/")}
-              className="btn-press inline-flex h-10 items-center justify-center rounded-full border border-[#3B48F6]/60 bg-[#3B48F6] px-6 text-sm font-semibold text-white transition-all hover:bg-[#303CE0]"
+              className="btn-press inline-flex h-10 items-center justify-center rounded-full border border-[#3B48F6]/60 bg-[#3B48F6] px-6 text-sm font-semibold text-white transition-[background-color,border-color,color,transform,opacity] hover:bg-[#303CE0]"
             >
               Go to Grade Tracker →
             </button>

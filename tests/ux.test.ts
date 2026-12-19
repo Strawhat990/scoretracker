@@ -632,7 +632,7 @@ describe("profile modal Stepper validation and wiring", () => {
     );
     expect(dashboardSrc).toContain("mode={profileModalConfig.mode}");
     expect(dashboardSrc).toContain("initialStep={profileModalConfig.initialStep}");
-    expect(dashboardSrc).toContain("openProfileModal(3)");
+    expect(dashboardSrc).toMatch(/openProfileModal\(3\b/);
 
     const componentsJson = JSON.parse(
       fs.readFileSync(path.join(process.cwd(), "components.json"), "utf8")

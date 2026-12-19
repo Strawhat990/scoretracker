@@ -52,13 +52,13 @@ export default function Error({
         <button
           type="button"
           onClick={() => (chunkError ? window.location.reload() : reset())}
-          className="btn-press inline-flex h-10 items-center justify-center rounded-full border border-white/15 bg-white/[0.06] px-5 text-sm font-medium text-white/80 transition-all hover:bg-white/10 hover:text-white"
+          className="btn-press inline-flex h-10 items-center justify-center rounded-full border border-white/15 bg-white/[0.06] px-5 text-sm font-medium text-white/80 transition-[background-color,border-color,color,transform] hover:bg-white/10 hover:text-white"
         >
           {chunkError ? "Refresh app" : "Try again"}
         </button>
         <Link
           href="/"
-          className="btn-press inline-flex h-10 items-center justify-center rounded-full border border-[#3B48F6]/60 bg-[#3B48F6] px-5 text-sm font-medium text-white transition-all hover:bg-[#303CE0]"
+          className="btn-press inline-flex h-10 items-center justify-center rounded-full border border-[#3B48F6]/60 bg-[#3B48F6] px-5 text-sm font-medium text-white transition-[background-color,border-color,color,transform] hover:bg-[#303CE0]"
         >
           ← Back to dashboard
         </Link>

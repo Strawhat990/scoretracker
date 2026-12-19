@@ -20,7 +20,7 @@ const SidebarOverallCard = memo(function SidebarOverallCard({
 }) {
   return (
     <div
-      className="glass-card--static rounded-[20px] bg-[#2C2B30]/95 p-5 sidebar-enter backdrop-blur-xl"
+      className="glass-card--static rounded-[20px] bg-[#2C2B30] p-5 sidebar-enter"
       style={{ ["--delay" as string]: "80ms" }}
     >
       <p className="mb-1 font-mono text-[10px] uppercase tracking-widest text-white/45">
@@ -42,7 +42,7 @@ const SidebarOverallCard = memo(function SidebarOverallCard({
         <div
           className="h-full rounded-full progress-bar"
           style={{
-            width: `${Math.min(overall, 100)}%`,
+            transform: `scaleX(${Math.max(0, Math.min(overall, 100)) / 100})`,
             background: "#9B6BFF",
           }}
         />
@@ -106,6 +106,11 @@ import type { ProfileModalMode, ProfileStep } from "@/components/ProfileModal";
 import SubjectCard from "@/components/SubjectCard";
 import ExtraMarkCard from "@/components/ExtraMarkCard";
 import { AnalyticsModalSkeleton, DashboardSkeleton } from "@/components/PageSkeletons";
+import { OriginRect, captureOriginRect } from "@/components/useOriginTransition";
+
+const preloadSyncModal = () => void import("@/components/SyncModal");
+const preloadProfileModal = () => void import("@/components/ProfileModal");
+const preloadAnalyticsModal = () => void import("@/components/AnalyticsModal");
 
 const SyncModal = dynamic(() => import("@/components/SyncModal"), { ssr: false });
 const ProfileModal = dynamic(() => import("@/components/ProfileModal"), { ssr: false });
@@ -195,12 +200,15 @@ export default function DashboardClient({
   const [marks, setMarks] = useState<MarksMap>({});
   const [extraMarks, setExtraMarks] = useState<ExtraMarksMap>(() => createEmptyExtraMarksMap());
   const [syncOpen, setSyncOpen] = useState(false);
+  const [syncOrigin, setSyncOrigin] = useState<OriginRect | null>(null);
   const [profileModalOpen, setProfileModalOpen] = useState(false);
+  const [profileOrigin, setProfileOrigin] = useState<OriginRect | null>(null);
   const [profileModalConfig, setProfileModalConfig] = useState<{
     mode: ProfileModalMode;
     initialStep: ProfileStep;
   }>({ mode: "onboarding", initialStep: 1 });
   const [analyticsOpen, setAnalyticsOpen] = useState(false);
+  const [analyticsOrigin, setAnalyticsOrigin] = useState<OriginRect | null>(null);
   const [profileName, setProfileName] = useState<string | null>(null);
   const [profileRegNo, setProfileRegNo] = useState<string | null>(null);
   const [hasRecoveryPin, setHasRecoveryPin] = useState(false);
@@ -814,9 +822,14 @@ export default function DashboardClient({
   }, [applyDashboardSnapshot, flushAllPending, hasPendingDrafts, recomputeSaveState]);
 
   const openProfileModal = useCallback(
-    (initialStep: ProfileStep = 1, explicitMode?: ProfileModalMode) => {
+    (
+      initialStep: ProfileStep = 1,
+      explicitMode?: ProfileModalMode,
+      origin: OriginRect | null = null
+    ) => {
       const mode: ProfileModalMode =
         explicitMode ?? (!profileName && !profileRegNo ? "onboarding" : "edit");
+      setProfileOrigin(origin);
       setProfileModalConfig({ mode, initialStep });
       setProfileModalOpen(true);
     },
@@ -1243,7 +1256,7 @@ export default function DashboardClient({
     <main className="mx-auto min-h-screen max-w-2xl px-4 pb-28 pt-6 sm:px-6 lg:max-w-6xl lg:px-8">
       {/* Top Author Badge */}
       <div className="mb-6 flex justify-center lg:justify-start">
-        <div className="inline-flex max-w-full flex-wrap items-center justify-center gap-x-2 gap-y-1 rounded-2xl border border-white/15 bg-white/[0.05] px-3.5 py-1.5 shadow-lg backdrop-blur-md transition-all hover:border-white/25 hover:bg-white/[0.08] sm:rounded-full sm:px-4">
+        <div className="inline-flex max-w-full flex-wrap items-center justify-center gap-x-2 gap-y-1 rounded-2xl border border-white/15 bg-white/[0.05] px-3.5 py-1.5 shadow-lg transition-[background-color,border-color] hover:border-white/25 hover:bg-white/[0.08] sm:rounded-full sm:px-4">
           <span className="inline-flex items-center gap-2">
             <span className="relative flex h-2 w-2 shrink-0">
               <span className="motion-safe:animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
@@ -1286,9 +1299,11 @@ export default function DashboardClient({
           </h1>
           <button
             type="button"
-            onClick={() => {
+            onMouseEnter={preloadProfileModal}
+            onFocus={preloadProfileModal}
+            onClick={(e) => {
               playTap();
-              openProfileModal(1);
+              openProfileModal(1, undefined, captureOriginRect(e.currentTarget));
             }}
             title={
               profileName || profileRegNo
@@ -1350,62 +1365,98 @@ export default function DashboardClient({
               aria-label="Select Trimester"
             />
           ) : (
-            <div className="relative">
-              <button
-                type="button"
-                aria-haspopup="listbox"
-                aria-expanded={trimesterOpen}
-                onClick={() => {
-                  playTap();
-                  setTrimesterOpen((v) => !v);
-                }}
-                className="btn-press inline-flex h-9 items-center justify-center gap-1.5 rounded-[10px] border border-white/15 bg-white/[0.06] px-3 font-mono text-[11px] font-semibold uppercase tracking-wide text-white/85 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] backdrop-blur-md transition-all hover:border-white/25 hover:bg-white/[0.1] hover:text-white"
-              >
-                Trimester {trimester}
-                <svg className={`h-3 w-3 shrink-0 transition-transform ${trimesterOpen ? "rotate-180" : ""}`} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5}>
-                  <path strokeLinecap="round" strokeLinejoin="round" d="M19 9l-7 7-7-7" />
-                </svg>
-              </button>
+            <div className="relative h-9 w-[126px] shrink-0">
               {trimesterOpen && (
-                <>
-                  <div className="fixed inset-0 z-30" onClick={() => setTrimesterOpen(false)} />
-                  <div
-                    role="listbox"
-                    aria-label="Select Trimester"
-                    className="absolute left-0 top-full z-40 mt-1.5 min-w-[140px] max-w-[calc(100vw-2rem)] overflow-hidden rounded-xl border border-white/10 bg-[#2C2B30]/98 shadow-2xl backdrop-blur-xl"
-                  >
-                    {trimestersToShow.map((t) => (
-                      <button
-                        key={t}
-                        type="button"
-                        role="option"
-                        aria-selected={t === trimester}
-                        onClick={() => {
-                          if (t !== trimester) playTick();
-                          switchTrimester(t);
-                        }}
-                        className={`flex w-full items-center gap-2 px-3 py-2.5 text-left font-mono text-[12px] transition-colors ${
-                          t === trimester
-                            ? "bg-[#3B48F6]/20 font-bold text-white"
-                            : "text-white/65 hover:bg-white/5 hover:text-white"
-                        }`}
-                      >
-                        <span className="flex h-5 w-5 items-center justify-center rounded-full border border-white/20 text-[9px] font-bold" style={t === trimester ? { background: "#3B48F6", borderColor: "#3B48F6", color: "#ffffff" } : {}}>{t}</span>
-                        Trimester {t}
-                        {t === trimester && <span className="ml-auto text-[9px] text-white/40">active</span>}
-                      </button>
-                    ))}
-                  </div>
-                </>
+                <div className="fixed inset-0 z-30" onClick={() => setTrimesterOpen(false)} />
               )}
+              <div
+                className="cm-shell absolute left-0 top-0 z-40 border bg-[#2C2B30]"
+                style={{
+                  width: trimesterOpen ? 192 : 126,
+                  borderRadius: trimesterOpen ? 16 : 10,
+                  borderColor: trimesterOpen ? "rgba(255,255,255,0.14)" : "rgba(255,255,255,0.15)",
+                  boxShadow: trimesterOpen ? "0 18px 40px -10px rgba(0,0,0,0.55)" : "inset 0 1px 0 rgba(255,255,255,0.06)",
+                }}
+              >
+                <button
+                  type="button"
+                  aria-haspopup="listbox"
+                  aria-expanded={trimesterOpen}
+                  onClick={() => {
+                    playTap();
+                    setTrimesterOpen((v) => !v);
+                  }}
+                  className="flex h-9 w-full items-center justify-between gap-1.5 px-3 font-mono text-[11px] font-semibold uppercase tracking-wide text-white/85 transition-colors hover:text-white"
+                >
+                  <span className="truncate">Trimester {trimester}</span>
+                  <svg
+                    data-open={trimesterOpen}
+                    className="cm-chevron h-3 w-3 shrink-0"
+                    fill="none"
+                    viewBox="0 0 24 24"
+                    stroke="currentColor"
+                    strokeWidth={2.5}
+                  >
+                    <path strokeLinecap="round" strokeLinejoin="round" d="M19 9l-7 7-7-7" />
+                  </svg>
+                </button>
+                <div
+                  className="cm-rows"
+                  data-open={trimesterOpen}
+                  aria-hidden={!trimesterOpen}
+                >
+                  <div>
+                    <div
+                      role="listbox"
+                      aria-label="Select Trimester"
+                      className="w-[190px] border-t border-white/[0.07] p-1"
+                    >
+                      {trimestersToShow.map((t) => (
+                        <button
+                          key={t}
+                          type="button"
+                          role="option"
+                          tabIndex={trimesterOpen ? 0 : -1}
+                          aria-selected={t === trimester}
+                          onClick={() => {
+                            if (t !== trimester) playTick();
+                            switchTrimester(t);
+                          }}
+                          className={`flex w-full items-center gap-2 rounded-[10px] px-2.5 py-2 text-left font-mono text-[12px] transition-colors ${
+                            t === trimester
+                              ? "bg-[#3B48F6]/20 font-bold text-white"
+                              : "text-white/65 hover:bg-white/[0.06] hover:text-white"
+                          }`}
+                        >
+                          <span
+                            className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full border border-white/20 text-[9px] font-bold"
+                            style={
+                              t === trimester
+                                ? { background: "#3B48F6", borderColor: "#3B48F6", color: "#ffffff" }
+                                : undefined
+                            }
+                          >
+                            {t}
+                          </span>
+                          <span>Trimester {t}</span>
+                          {t === trimester && <span className="ml-auto text-[9px] text-white/40">active</span>}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+              </div>
             </div>
           )}
 
           <div className="flex shrink-0 flex-wrap items-center gap-2">
             <button
               type="button"
-              onClick={() => {
+              onMouseEnter={preloadAnalyticsModal}
+              onFocus={preloadAnalyticsModal}
+              onClick={(e) => {
                 playTap();
+                setAnalyticsOrigin(captureOriginRect(e.currentTarget));
                 setAnalyticsOpen(true);
               }}
               className="btn-press inline-flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-[10px] border border-[#3B48F6]/60 bg-[#3B48F6] px-3.5 text-xs font-semibold text-white transition-colors hover:bg-[#303CE0]"
@@ -1417,11 +1468,14 @@ export default function DashboardClient({
             </button>
             <button
               type="button"
-              onClick={() => {
+              onMouseEnter={preloadSyncModal}
+              onFocus={preloadSyncModal}
+              onClick={(e) => {
                 playTap();
+                setSyncOrigin(captureOriginRect(e.currentTarget));
                 setSyncOpen(true);
               }}
-              className="btn-press inline-flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-[10px] border border-white/10 bg-[#36353B] px-3.5 text-xs font-medium text-[#F4F4F6] shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] transition-all hover:border-[#00C8FF]/45 hover:bg-[#3F3E45]"
+              className="btn-press inline-flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-[10px] border border-white/10 bg-[#36353B] px-3.5 text-xs font-medium text-[#F4F4F6] shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] transition-[background-color,border-color,color,transform] hover:border-[#00C8FF]/45 hover:bg-[#3F3E45]"
             >
               <svg className="h-3.5 w-3.5 shrink-0 text-[#00C8FF]" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
                 <path
@@ -1435,7 +1489,7 @@ export default function DashboardClient({
             <Link
               href="/subjects"
               onClick={() => playTap()}
-              className="btn-press inline-flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-[10px] border border-white/10 bg-[#36353B] px-3 text-xs font-medium text-[#F4F4F6] transition-all hover:border-[#9B6BFF]/50 hover:bg-[#3F3E45]"
+              className="btn-press inline-flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-[10px] border border-white/10 bg-[#36353B] px-3 text-xs font-medium text-[#F4F4F6] transition-[background-color,border-color,color,transform] hover:border-[#9B6BFF]/50 hover:bg-[#3F3E45]"
             >
               <svg className="h-3.5 w-3.5 shrink-0 text-[#B794FF]" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
                 <path strokeLinecap="round" strokeLinejoin="round" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z" />
@@ -1452,7 +1506,7 @@ export default function DashboardClient({
               aria-pressed={soundEnabled}
               aria-label={soundEnabled ? "Mute UI sound effects" : "Enable UI sound effects"}
               title={soundEnabled ? "Sound effects: On" : "Sound effects: Off"}
-              className={`btn-press inline-flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-[10px] border px-2.5 font-mono text-[11px] font-medium transition-all ${
+              className={`btn-press inline-flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-[10px] border px-2.5 font-mono text-[11px] font-medium transition-[background-color,border-color,color,transform] ${
                 soundEnabled
                   ? "border-[#9B6BFF]/55 bg-[#9B6BFF]/22 text-white hover:bg-[#9B6BFF]/32"
                   : "border-white/10 bg-[#36353B] text-[#A8A8B3] hover:border-[#9B6BFF]/45 hover:bg-[#3F3E45] hover:text-white"
@@ -1569,9 +1623,11 @@ export default function DashboardClient({
           <div className="flex shrink-0 items-center gap-2">
             <button
               type="button"
-              onClick={() => {
+              onMouseEnter={preloadProfileModal}
+              onFocus={preloadProfileModal}
+              onClick={(e) => {
                 playTap();
-                openProfileModal(3);
+                openProfileModal(3, undefined, captureOriginRect(e.currentTarget));
               }}
               className="inline-flex h-8 items-center justify-center rounded-full border border-[#3B48F6]/60 bg-[#3B48F6] px-3.5 font-mono text-[11px] font-semibold text-white hover:bg-[#303CE0]"
             >
@@ -1729,7 +1785,7 @@ export default function DashboardClient({
                         <div className="h-1 w-full overflow-hidden rounded-full bg-white/[0.07]">
                           <div className="h-full rounded-full progress-bar"
                             style={{
-                              width: `${Math.min(grade.percentage, 100)}%`,
+                              transform: `scaleX(${Math.max(0, Math.min(grade.percentage, 100)) / 100})`,
                               background: color.accent,
                             }}
                           />
@@ -1750,8 +1806,11 @@ export default function DashboardClient({
               <div className="space-y-2">
                 <button
                   type="button"
-                  onClick={() => {
+                  onMouseEnter={preloadAnalyticsModal}
+                  onFocus={preloadAnalyticsModal}
+                  onClick={(e) => {
                     playTap();
+                    setAnalyticsOrigin(captureOriginRect(e.currentTarget));
                     setAnalyticsOpen(true);
                   }}
                   className="btn-press flex h-10 w-full items-center gap-2.5 rounded-xl border border-white/10 bg-[#36353B]/80 px-3 text-left transition-colors hover:border-[#9B6BFF]/45 hover:bg-[#3F3E45]"
@@ -1763,8 +1822,11 @@ export default function DashboardClient({
                 </button>
                 <button
                   type="button"
-                  onClick={() => {
+                  onMouseEnter={preloadSyncModal}
+                  onFocus={preloadSyncModal}
+                  onClick={(e) => {
                     playTap();
+                    setSyncOrigin(captureOriginRect(e.currentTarget));
                     setSyncOpen(true);
                   }}
                   className="btn-press flex h-10 w-full items-center gap-2.5 rounded-xl border border-white/10 bg-[#36353B]/80 px-3 text-left transition-colors hover:border-[#00C8FF]/45 hover:bg-[#3F3E45]"
@@ -1786,9 +1848,11 @@ export default function DashboardClient({
                 </Link>
                 <button
                   type="button"
-                  onClick={() => {
+                  onMouseEnter={preloadProfileModal}
+                  onFocus={preloadProfileModal}
+                  onClick={(e) => {
                     playTap();
-                    openProfileModal(1);
+                    openProfileModal(1, undefined, captureOriginRect(e.currentTarget));
                   }}
                   className="btn-press flex h-10 w-full items-center gap-2.5 rounded-xl border border-white/10 bg-[#36353B]/80 px-3 text-left transition-colors hover:border-[#9B6BFF]/45 hover:bg-[#3F3E45]"
                 >
@@ -1842,6 +1906,7 @@ export default function DashboardClient({
           hasSession={Boolean(profileId)}
           isOffline={isOffline}
           hasPendingEdits={hasPendingDrafts()}
+          originRect={syncOrigin}
           onFlushPending={() => flushAllPending(false)}
           onLinked={cancelPendingSyncState}
           onClose={() => setSyncOpen(false)}
@@ -1861,6 +1926,7 @@ export default function DashboardClient({
           isOffline={isOffline}
           mode={profileModalConfig.mode}
           initialStep={profileModalConfig.initialStep}
+          originRect={profileOrigin}
           onClose={() => {
             if (!profileName && !profileRegNo) {
               localStorage.setItem(PROFILE_PROMPT_DISMISSED_KEY, "true");
@@ -1896,6 +1962,7 @@ export default function DashboardClient({
         <AnalyticsModal
           subjects={subjects}
           marks={marks}
+          originRect={analyticsOrigin}
           onClose={() => setAnalyticsOpen(false)}
         />
       )}

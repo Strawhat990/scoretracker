@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useMemo, useState } from "react";
 import dynamic from "next/dynamic";
 import { Subject, Marks } from "@/types";
 import {
@@ -21,6 +21,7 @@ import {
 } from "@/lib/grading";
 import { getSubjectColor, isValidHexColor } from "@/lib/subjectColors";
 import RubberSegment from "@/components/reactbits/RubberSegment";
+import { OriginRect, useOriginTransition } from "@/components/useOriginTransition";
 import { useUiSound } from "@/lib/sounds/useUiSound";
 
 const ChartLoadingFallback = () => (
@@ -40,6 +41,7 @@ const AnalyticsRadarChart = dynamic(() => import("@/components/AnalyticsRadarCha
 interface AnalyticsModalProps {
   subjects: Subject[];
   marks: Record<string, Partial<Marks>>;
+  originRect?: OriginRect | null;
   onClose: () => void;
 }
 
@@ -56,27 +58,20 @@ function formatDelta(
   return { text: `${fmt(rounded)}${suffix}`, color: "#F87171" };
 }
 
-export default function AnalyticsModal({ subjects, marks, onClose }: AnalyticsModalProps) {
+export default function AnalyticsModal({
+  subjects,
+  marks,
+  originRect = null,
+  onClose,
+}: AnalyticsModalProps) {
   const [selected, setSelected] = useState<string[]>([]);
   const [view, setView] = useState<ViewKey>("table");
   const [radarSubjectCode, setRadarSubjectCode] = useState<string>("all");
   const { playTap, playTick } = useUiSound();
-
-  const onCloseRef = useRef(onClose);
-  onCloseRef.current = onClose;
-
-  useEffect(() => {
-    const prevOverflow = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onCloseRef.current();
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => {
-      document.body.style.overflow = prevOverflow;
-      window.removeEventListener("keydown", onKeyDown);
-    };
-  }, []);
+  const { panelRef, contentRef, backdropRef, requestClose } = useOriginTransition({
+    originRect,
+    onClose,
+  });
 
   const trimesterComps = useMemo(() => getTrimesterComponents(subjects), [subjects]);
 
@@ -243,14 +238,20 @@ export default function AnalyticsModal({ subjects, marks, onClose }: AnalyticsMo
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4">
-      <div className="absolute inset-0 bg-black/65 backdrop-blur-sm" onClick={onClose} />
       <div
+        ref={backdropRef}
+        className="absolute inset-0 bg-black/70"
+        onClick={() => requestClose()}
+      />
+      <div
+        ref={panelRef}
         role="dialog"
         aria-modal="true"
         aria-labelledby="analytics-modal-title"
         className={`glass-card--static relative flex max-h-[92dvh] w-full ${modalWidthClass} flex-col overflow-hidden rounded-2xl border border-white/10 bg-[#2C2B30]/98 shadow-2xl`}
         style={{ "--accent": accentColor, "--glow": `${accentColor}55` } as any}
       >
+        <div ref={contentRef} className="flex min-h-0 flex-1 flex-col">
         {/* Header */}
         <div className="flex shrink-0 items-center justify-between gap-2 border-b border-white/[0.07] px-4 py-3 sm:px-5">
           <div className="min-w-0">
@@ -269,7 +270,7 @@ export default function AnalyticsModal({ subjects, marks, onClose }: AnalyticsMo
             aria-label="Close"
             onClick={() => {
               playTap();
-              onClose();
+              requestClose();
             }}
             className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-white/60 transition-colors hover:bg-white/10 hover:text-white"
           >
@@ -293,7 +294,7 @@ export default function AnalyticsModal({ subjects, marks, onClose }: AnalyticsMo
                     playTick();
                     setSelected([]);
                   }}
-                  className={`inline-flex h-8 items-center justify-center rounded-full border px-3 font-mono text-xs font-bold leading-none transition-all ${
+                  className={`inline-flex h-8 items-center justify-center rounded-full border px-3 font-mono text-xs font-bold leading-none transition-[background-color,border-color,color] ${
                     isOverview
                       ? "border-transparent text-white"
                       : "border-white/10 bg-white/[0.03] text-white/70 hover:border-white/20 hover:text-white"
@@ -316,7 +317,7 @@ export default function AnalyticsModal({ subjects, marks, onClose }: AnalyticsMo
                       type="button"
                       key={c.key}
                       onClick={() => toggleComp(c.key)}
-                      className={`inline-flex h-8 items-center justify-center rounded-full border px-3 font-mono text-xs font-bold leading-none transition-all ${
+                      className={`inline-flex h-8 items-center justify-center rounded-full border px-3 font-mono text-xs font-bold leading-none transition-[background-color,border-color,color] ${
                         active
                           ? "border-transparent"
                           : "border-white/10 bg-white/[0.03] text-white/70 hover:border-white/20 hover:text-white"
@@ -1042,7 +1043,7 @@ export default function AnalyticsModal({ subjects, marks, onClose }: AnalyticsMo
                         playTick();
                         setRadarSubjectCode("all");
                       }}
-                      className={`rounded-full border px-2.5 py-0.5 font-mono text-[10px] font-bold transition-all ${
+                      className={`rounded-full border px-2.5 py-0.5 font-mono text-[10px] font-bold transition-[background-color,border-color,color] ${
                         !deepDiveData
                           ? "border-transparent bg-[#3B48F6] text-white"
                           : "border-white/10 bg-white/[0.03] text-white/65 hover:border-white/25 hover:text-white"
@@ -1061,7 +1062,7 @@ export default function AnalyticsModal({ subjects, marks, onClose }: AnalyticsMo
                             playTick();
                             setRadarSubjectCode(s.code);
                           }}
-                          className={`rounded-full border px-2.5 py-0.5 font-mono text-[10px] font-bold transition-all ${
+                          className={`rounded-full border px-2.5 py-0.5 font-mono text-[10px] font-bold transition-[background-color,border-color,color] ${
                             active
                               ? "border-transparent"
                               : "border-white/10 bg-white/[0.03] text-white/65 hover:border-white/25 hover:text-white"
@@ -1128,6 +1129,7 @@ export default function AnalyticsModal({ subjects, marks, onClose }: AnalyticsMo
               )}
             </div>
           )}
+        </div>
         </div>
       </div>
     </div>

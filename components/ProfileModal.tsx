@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import Stepper, { Step } from "@/components/reactbits/Stepper";
 import StatusMark from "@/components/reactbits/StatusMark";
+import { OriginRect, useOriginTransition } from "@/components/useOriginTransition";
 import {
   ApiError,
   PROFILE_DRAFT_KEY,
@@ -79,6 +80,7 @@ interface ProfileModalProps {
   isOffline?: boolean;
   mode?: ProfileModalMode;
   initialStep?: ProfileStep;
+  originRect?: OriginRect | null;
   onClose: () => void;
   onSaved: (name: string, regNo: string, hasRecoveryPin?: boolean) => void;
 }
@@ -130,6 +132,7 @@ export default function ProfileModal({
   isOffline = false,
   mode,
   initialStep = 1,
+  originRect = null,
   onClose,
   onSaved,
 }: ProfileModalProps) {
@@ -172,11 +175,16 @@ export default function ProfileModal({
   } | null>(null);
   const committedRef = useRef(false);
   const statusRef = useRef(status);
-  const onCloseRef = useRef(onClose);
   const onSavedRef = useRef(onSaved);
   statusRef.current = status;
-  onCloseRef.current = onClose;
   onSavedRef.current = onSaved;
+
+  const { panelRef, contentRef, backdropRef, requestClose } = useOriginTransition({
+    originRect,
+    onClose,
+    sheetOnMobile: true,
+    canClose: () => statusRef.current !== "loading" && statusRef.current !== "success",
+  });
 
   function commitSavedIfPending() {
     if (committedRef.current || !savedPayloadRef.current) return;
@@ -189,25 +197,15 @@ export default function ProfileModal({
     if (statusRef.current === "loading") return;
     if (statusRef.current === "success") {
       if (closeTimerRef.current) clearTimeout(closeTimerRef.current);
-      commitSavedIfPending();
+      requestClose({ force: true, afterClose: commitSavedIfPending });
       return;
     }
     playTap();
-    onCloseRef.current();
+    requestClose();
   }
 
   useEffect(() => {
-    const prevOverflow = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key !== "Escape") return;
-      if (statusRef.current === "loading" || statusRef.current === "success") return;
-      onCloseRef.current();
-    };
-    window.addEventListener("keydown", onKeyDown);
     return () => {
-      document.body.style.overflow = prevOverflow;
-      window.removeEventListener("keydown", onKeyDown);
       if (closeTimerRef.current) clearTimeout(closeTimerRef.current);
     };
   }, []);
@@ -336,7 +334,7 @@ export default function ProfileModal({
       setStatus("success");
       setActiveStep(4);
       closeTimerRef.current = setTimeout(() => {
-        commitSavedIfPending();
+        requestClose({ force: true, afterClose: commitSavedIfPending });
       }, 650);
     } catch (err: unknown) {
       if (err instanceof ApiError && err.status === 409) {
@@ -355,16 +353,19 @@ export default function ProfileModal({
   return (
     <div className="fixed inset-0 z-50 flex items-end justify-center sm:items-center sm:p-4">
       <div
-        className="absolute inset-0 bg-black/60 backdrop-blur-sm"
+        ref={backdropRef}
+        className="absolute inset-0 bg-black/70"
         onClick={handleDismiss}
       />
       <div
+        ref={panelRef}
         role="dialog"
         aria-modal="true"
         aria-labelledby="profile-modal-title"
         className="glass-panel relative max-h-[90dvh] w-full overflow-y-auto rounded-t-card p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] sm:max-w-md sm:rounded-card sm:pb-5"
         style={{ boxShadow: "0 20px 60px rgba(0,0,0,0.5)" }}
       >
+        <div ref={contentRef} className="w-full">
         <div className="mb-3 flex items-center justify-between gap-2">
           <div>
             <p className="font-mono text-[10px] uppercase tracking-widest text-white/40">
@@ -691,6 +692,7 @@ export default function ProfileModal({
             )}
           </div>
         )}
+        </div>
       </div>
     </div>
   );

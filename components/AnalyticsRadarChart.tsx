@@ -60,6 +60,7 @@ export default function AnalyticsRadarChart(props: AnalyticsRadarChartProps) {
               strokeWidth={2.5}
               fill={props.accentColor}
               fillOpacity={0.22}
+              isAnimationActive={false}
             />
             <Tooltip
               contentStyle={{
@@ -108,6 +109,7 @@ export default function AnalyticsRadarChart(props: AnalyticsRadarChartProps) {
             strokeWidth={2.5}
             fill="#9B6BFF"
             fillOpacity={0.25}
+            isAnimationActive={false}
           />
           <Tooltip
             contentStyle={{

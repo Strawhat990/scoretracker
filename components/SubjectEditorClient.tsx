@@ -3,6 +3,8 @@
 import Link from "next/link";
 import { CSSProperties, memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Subject, SubjectComponent } from "@/types";
+import OriginDialog from "@/components/OriginDialog";
+import { OriginRect, captureOriginRect } from "@/components/useOriginTransition";
 import { getDefaultSplitUp } from "@/lib/grading";
 import { DEV_PREVIEW_SUBJECTS, IS_DEV_UI_PREVIEW } from "@/lib/previewData";
 import { getSubjectColor, SUBJECT_COLOR_PRESETS } from "@/lib/subjectColors";
@@ -719,7 +721,7 @@ const SUBJECT_CARD_STYLE = {
 interface SubjectCardRowProps {
   subject: Subject;
   mutationsBlocked: boolean;
-  onEdit: (subject: Subject) => void;
+  onEdit: (subject: Subject, origin?: OriginRect | null) => void;
   onArchive: (subject: Subject) => void;
 }
 
@@ -812,7 +814,7 @@ const SubjectCardRow = memo(function SubjectCardRow({
         <div className="flex shrink-0 flex-wrap items-center gap-2">
           <button
             type="button"
-            onClick={() => onEdit(subject)}
+            onClick={(e) => onEdit(subject, captureOriginRect(e.currentTarget))}
             className="btn-press inline-flex h-8 items-center rounded-xl border border-white/15 bg-white/[0.06] px-3 font-mono text-[11px] font-semibold text-white/85 transition-colors hover:border-white/30 hover:bg-white/10"
           >
             Edit Split-up
@@ -871,6 +873,7 @@ export default function SubjectEditorClient({
 
   // Edit Subject Modal state
   const [editingSubject, setEditingSubject] = useState<Subject | null>(null);
+  const [editOrigin, setEditOrigin] = useState<OriginRect | null>(null);
   const [editCode, setEditCode] = useState("");
   const [editShortName, setEditShortName] = useState("");
   const [editFullName, setEditFullName] = useState("");
@@ -884,10 +887,12 @@ export default function SubjectEditorClient({
   // Archived section & confirm states
   const [archivedOpen, setArchivedOpen] = useState(false);
   const [purgeTarget, setPurgeTarget] = useState<Subject | null>(null);
+  const [purgeOrigin, setPurgeOrigin] = useState<OriginRect | null>(null);
   const [purgeBusy, setPurgeBusy] = useState(false);
 
   // Reset to Default Curriculum modal
   const [resetModalOpen, setResetModalOpen] = useState(false);
+  const [resetOrigin, setResetOrigin] = useState<OriginRect | null>(null);
   const [resetStatus, setResetStatus] = useState<StatusMarkStatus>("pending");
   const [resetError, setResetError] = useState<string | null>(null);
 
@@ -997,31 +1002,7 @@ export default function SubjectEditorClient({
     };
   }, [syncFromServer]);
 
-  // Escape closes active modal when not busy saving; lock body scroll while a modal is open
-  useEffect(() => {
-    const anyModalOpen = Boolean(editingSubject || resetModalOpen || purgeTarget);
-    const prevOverflow = document.body.style.overflow;
-    if (anyModalOpen) {
-      document.body.style.overflow = "hidden";
-    }
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key !== "Escape") return;
-      if (editingSubject && editStatus !== "running") {
-        setEditingSubject(null);
-      } else if (resetModalOpen && resetStatus !== "running") {
-        setResetModalOpen(false);
-      } else if (purgeTarget && !purgeBusy) {
-        setPurgeTarget(null);
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => {
-      if (anyModalOpen) {
-        document.body.style.overflow = prevOverflow;
-      }
-      window.removeEventListener("keydown", onKeyDown);
-    };
-  }, [editingSubject, editStatus, resetModalOpen, resetStatus, purgeTarget, purgeBusy]);
+  // Escape & body scroll lock are handled per active OriginDialog (with collapse animation)
 
   const trimesters = useMemo(() => {
     const set = new Set<number>([1, 2]);
@@ -1215,11 +1196,12 @@ export default function SubjectEditorClient({
     }
   };
 
-  const openEditModal = (subject: Subject) => {
+  const openEditModal = (subject: Subject, origin?: OriginRect | null) => {
     const color = getSubjectColor(subject.code, subject.color_hex);
     const baseSplit = subject.split_up?.length
       ? subject.split_up
       : getDefaultSplitUp(subject.code);
+    setEditOrigin(origin ?? null);
     setEditingSubject(subject);
     setEditCode(subject.code);
     setEditShortName(subject.short_name);
@@ -1526,7 +1508,8 @@ export default function SubjectEditorClient({
 
             <button
               type="button"
-              onClick={() => {
+              onClick={(e) => {
+                setResetOrigin(captureOriginRect(e.currentTarget));
                 setResetStatus("pending");
                 setResetError(null);
                 setResetModalOpen(true);
@@ -2133,7 +2116,10 @@ export default function SubjectEditorClient({
                         <button
                           type="button"
                           disabled={mutationsBlocked}
-                          onClick={() => setPurgeTarget(subject)}
+                          onClick={(e) => {
+                            setPurgeOrigin(captureOriginRect(e.currentTarget));
+                            setPurgeTarget(subject);
+                          }}
                           className="btn-press inline-flex h-8 items-center rounded-xl border border-rose-400/25 bg-rose-500/10 px-3 font-mono text-[11px] font-semibold text-rose-200 hover:bg-rose-500/20 disabled:cursor-not-allowed disabled:opacity-40"
                         >
                           Delete Forever
@@ -2150,36 +2136,34 @@ export default function SubjectEditorClient({
 
       {/* Edit Subject Modal */}
       {editingSubject && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="edit-subject-title"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-3 backdrop-blur-sm sm:p-5"
-          onClick={(e) => {
-            if (e.target === e.currentTarget && editStatus !== "running") {
-              setEditingSubject(null);
-            }
-          }}
+        <OriginDialog
+          originRect={editOrigin}
+          onClose={() => setEditingSubject(null)}
+          canClose={() => editStatus !== "running"}
+          labelledBy="edit-subject-title"
+          containerClassName="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-5"
+          panelClassName="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-2xl border border-white/10 bg-[#2C2B30] p-5 shadow-2xl sm:p-6"
         >
-          <div className="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-2xl border border-white/10 bg-[#2C2B30] p-5 shadow-2xl sm:p-6">
-            <div className="mb-4 flex items-start justify-between gap-3">
-              <div>
-                <p className="font-mono text-[10px] uppercase tracking-widest text-white/45">
-                  Editing {editingSubject.code}
-                </p>
-                <h2 id="edit-subject-title" className="font-serif text-xl font-bold text-white">
-                  Edit Subject &amp; Split-up
-                </h2>
+          {(requestClose) => (
+            <>
+              <div className="mb-4 flex items-start justify-between gap-3">
+                <div>
+                  <p className="font-mono text-[10px] uppercase tracking-widest text-white/45">
+                    Editing {editingSubject.code}
+                  </p>
+                  <h2 id="edit-subject-title" className="font-serif text-xl font-bold text-white">
+                    Edit Subject &amp; Split-up
+                  </h2>
+                </div>
+                <button
+                  type="button"
+                  disabled={editStatus === "running"}
+                  onClick={requestClose}
+                  className="rounded-lg border border-white/10 bg-white/[0.04] px-2.5 py-1 font-mono text-xs text-white/65 hover:bg-white/10 hover:text-white"
+                >
+                  ✕
+                </button>
               </div>
-              <button
-                type="button"
-                disabled={editStatus === "running"}
-                onClick={() => setEditingSubject(null)}
-                className="rounded-lg border border-white/10 bg-white/[0.04] px-2.5 py-1 font-mono text-xs text-white/65 hover:bg-white/10 hover:text-white"
-              >
-                ✕
-              </button>
-            </div>
 
             <form onSubmit={handleSaveEdit} className="space-y-4">
               <div className="grid gap-3 sm:grid-cols-2">
@@ -2377,7 +2361,7 @@ export default function SubjectEditorClient({
                   <button
                     type="button"
                     disabled={editStatus === "running"}
-                    onClick={() => setEditingSubject(null)}
+                    onClick={requestClose}
                     className="btn-press h-9 rounded-xl border border-white/15 bg-white/[0.05] px-4 font-mono text-xs text-white/75 hover:bg-white/10"
                   >
                     Cancel
@@ -2392,66 +2376,64 @@ export default function SubjectEditorClient({
                 </div>
               </div>
             </form>
-          </div>
-        </div>
+            </>
+          )}
+        </OriginDialog>
       )}
 
       {/* Permanent Delete Confirmation Modal (from Archived list) */}
       {purgeTarget && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="purge-subject-title"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
-          onClick={(e) => {
-            if (e.target === e.currentTarget && !purgeBusy) setPurgeTarget(null);
-          }}
+        <OriginDialog
+          originRect={purgeOrigin}
+          onClose={() => setPurgeTarget(null)}
+          canClose={() => !purgeBusy}
+          labelledBy="purge-subject-title"
+          panelClassName="w-full max-w-md rounded-2xl border border-white/12 bg-[#2C2B30] p-5 shadow-2xl"
         >
-          <div className="w-full max-w-md rounded-2xl border border-white/12 bg-[#2C2B30] p-5 shadow-2xl">
-            <h2 id="purge-subject-title" className="font-serif text-lg font-bold text-white">
-              Permanently Delete {purgeTarget.code}?
-            </h2>
-            <p className="mt-2 text-xs leading-relaxed text-white/65">
-              This will permanently remove{" "}
-              <span className="font-semibold text-white">{purgeTarget.full_name}</span> and purge any marks saved for{" "}
-              <span className="font-mono text-rose-200">{purgeTarget.code}</span>. This action cannot be undone.
-            </p>
-            <div className="mt-5 flex justify-end gap-2">
-              <button
-                type="button"
-                disabled={purgeBusy}
-                onClick={() => setPurgeTarget(null)}
-                className="btn-press h-9 rounded-xl border border-white/15 bg-white/[0.05] px-4 font-mono text-xs text-white/80 hover:bg-white/10"
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                disabled={purgeBusy}
-                onClick={() => void handlePermanentDelete(purgeTarget)}
-                className="btn-press h-9 rounded-xl border border-rose-400/35 bg-rose-500/30 px-4 font-mono text-xs font-semibold text-rose-100 hover:bg-rose-500/45 disabled:opacity-50"
-              >
-                {purgeBusy ? "Deleting…" : "Delete Permanently"}
-              </button>
-            </div>
-          </div>
-        </div>
+          {(requestClose) => (
+            <>
+              <h2 id="purge-subject-title" className="font-serif text-lg font-bold text-white">
+                Permanently Delete {purgeTarget.code}?
+              </h2>
+              <p className="mt-2 text-xs leading-relaxed text-white/65">
+                This will permanently remove{" "}
+                <span className="font-semibold text-white">{purgeTarget.full_name}</span> and purge any marks saved for{" "}
+                <span className="font-mono text-rose-200">{purgeTarget.code}</span>. This action cannot be undone.
+              </p>
+              <div className="mt-5 flex justify-end gap-2">
+                <button
+                  type="button"
+                  disabled={purgeBusy}
+                  onClick={requestClose}
+                  className="btn-press h-9 rounded-xl border border-white/15 bg-white/[0.05] px-4 font-mono text-xs text-white/80 hover:bg-white/10"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  disabled={purgeBusy}
+                  onClick={() => void handlePermanentDelete(purgeTarget)}
+                  className="btn-press h-9 rounded-xl border border-rose-400/35 bg-rose-500/30 px-4 font-mono text-xs font-semibold text-rose-100 hover:bg-rose-500/45 disabled:opacity-50"
+                >
+                  {purgeBusy ? "Deleting…" : "Delete Permanently"}
+                </button>
+              </div>
+            </>
+          )}
+        </OriginDialog>
       )}
 
       {/* Reset to Default Curriculum Confirmation Modal */}
       {resetModalOpen && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="reset-curriculum-title"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
-          onClick={(e) => {
-            if (e.target === e.currentTarget && resetStatus !== "running") {
-              setResetModalOpen(false);
-            }
-          }}
+        <OriginDialog
+          originRect={resetOrigin}
+          onClose={() => setResetModalOpen(false)}
+          canClose={() => resetStatus !== "running"}
+          labelledBy="reset-curriculum-title"
+          panelClassName="w-full max-w-md rounded-2xl border border-white/10 bg-[#2C2B30] p-5 shadow-2xl sm:p-6"
         >
-          <div className="w-full max-w-md rounded-2xl border border-white/10 bg-[#2C2B30] p-5 shadow-2xl sm:p-6">
+          {(requestClose) => (
+            <>
             <p className="font-mono text-[10px] uppercase tracking-widest text-rose-300/80">
               Confirm Curriculum Reset
             </p>
@@ -2486,7 +2468,7 @@ export default function SubjectEditorClient({
                 <button
                   type="button"
                   disabled={resetStatus === "running"}
-                  onClick={() => setResetModalOpen(false)}
+                  onClick={requestClose}
                   className="btn-press h-9 rounded-xl border border-white/15 bg-white/[0.05] px-4 font-mono text-xs text-white/80 hover:bg-white/10"
                 >
                   Cancel
@@ -2501,8 +2483,9 @@ export default function SubjectEditorClient({
                 </button>
               </div>
             </div>
-          </div>
-        </div>
+            </>
+          )}
+        </OriginDialog>
       )}
     </main>
   );

@@ -8,12 +8,14 @@ import {
   generateBackupRecoveryKey,
   redeemSyncCode,
 } from "@/lib/device";
+import { OriginRect, useOriginTransition } from "@/components/useOriginTransition";
 
 interface SyncModalProps {
   hasRecoveryKey?: boolean;
   hasSession?: boolean;
   isOffline?: boolean;
   hasPendingEdits?: boolean;
+  originRect?: OriginRect | null;
   onFlushPending?: () => Promise<{ ok: boolean; error?: string } | void>;
   onLinked?: () => void;
   onClose: () => void;
@@ -35,6 +37,7 @@ export default function SyncModal({
   hasSession = true,
   isOffline = false,
   hasPendingEdits = false,
+  originRect = null,
   onFlushPending,
   onLinked,
   onClose,
@@ -60,23 +63,18 @@ export default function SyncModal({
     isOffline || (typeof navigator !== "undefined" && navigator.onLine === false);
   const actionsBlocked = offlineNow || !hasSession;
 
-  const onCloseRef = useRef(onClose);
   const statusRef = useRef(status);
-  onCloseRef.current = onClose;
   statusRef.current = status;
 
+  const { panelRef, contentRef, backdropRef, requestClose } = useOriginTransition({
+    originRect,
+    onClose,
+    sheetOnMobile: true,
+    canClose: () => statusRef.current !== "success",
+  });
+
   useEffect(() => {
-    const prevOverflow = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && statusRef.current !== "success") {
-        onCloseRef.current();
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
     return () => {
-      document.body.style.overflow = prevOverflow;
-      window.removeEventListener("keydown", onKeyDown);
       if (syncTimerRef.current) clearTimeout(syncTimerRef.current);
     };
   }, []);
@@ -198,18 +196,19 @@ export default function SyncModal({
   return (
     <div className="fixed inset-0 z-50 flex items-end justify-center sm:items-center sm:p-4">
       <div
-        className="absolute inset-0 bg-black/60 backdrop-blur-sm"
-        onClick={() => {
-          if (status !== "success") onClose();
-        }}
+        ref={backdropRef}
+        className="absolute inset-0 bg-black/70"
+        onClick={() => requestClose()}
       />
       <div
+        ref={panelRef}
         role="dialog"
         aria-modal="true"
         aria-labelledby="sync-modal-title"
         className="glass-panel relative max-h-[90dvh] w-full overflow-y-auto rounded-t-card p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] sm:max-w-sm sm:rounded-card sm:pb-5"
         style={{ boxShadow: "0 20px 60px rgba(0,0,0,0.5)" }}
       >
+        <div ref={contentRef} className="w-full">
         <div className="mb-4 flex items-center justify-between gap-2">
           <h2 id="sync-modal-title" className="font-serif text-lg font-semibold text-white">
             Sync device
@@ -218,7 +217,7 @@ export default function SyncModal({
             type="button"
             aria-label="Close"
             disabled={status === "success"}
-            onClick={onClose}
+            onClick={() => requestClose()}
             className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-white/55 transition-colors hover:bg-white/10 hover:text-white disabled:opacity-30"
           >
             <svg className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
@@ -469,6 +468,7 @@ export default function SyncModal({
           >
             Restore existing account (PIN / Recovery Key) →
           </Link>
+        </div>
         </div>
       </div>
     </div>

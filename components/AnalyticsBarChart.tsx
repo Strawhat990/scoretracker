@@ -300,6 +300,7 @@ export default function AnalyticsBarChart({
                 fillOpacity={0.85}
                 radius={idx === stackComponents.length - 1 ? [4, 4, 0, 0] : undefined}
                 maxBarSize={38}
+                isAnimationActive={false}
               />
             ))}
           </BarChart>
@@ -387,6 +388,7 @@ export default function AnalyticsBarChart({
                 name={singleComp!.label}
                 radius={[4, 4, 0, 0]}
                 maxBarSize={40}
+                isAnimationActive={false}
               >
                 {barMultiData.map((d) => (
                   <Cell
@@ -426,6 +428,7 @@ export default function AnalyticsBarChart({
                     stackId="multi"
                     radius={isTop ? [4, 4, 0, 0] : undefined}
                     maxBarSize={38}
+                    isAnimationActive={false}
                   >
                     <LabelList
                       dataKey={`__bar_${c.key}`}
