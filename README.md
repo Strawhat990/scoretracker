@@ -9,7 +9,6 @@
 <p align="center">
   <a href="https://scoretracker-lyart.vercel.app"><img src="https://img.shields.io/badge/Launch_Live_App-scoretracker-60A5FA?style=for-the-badge&logo=vercel&logoColor=white" alt="Launch Live App" /></a>&nbsp;
   <a href="#screenshots"><img src="https://img.shields.io/badge/View-Screenshots-C084FC?style=for-the-badge&logo=googlechrome&logoColor=white" alt="View Screenshots" /></a>&nbsp;
-  <a href="#desktop-app"><img src="https://img.shields.io/badge/Desktop_App-Electron-2DD4BF?style=for-the-badge&logo=electron&logoColor=0A0E1A" alt="Desktop App" /></a>&nbsp;
   <a href="#getting-started"><img src="https://img.shields.io/badge/Setup-Quick_Start-4ADE80?style=for-the-badge&logo=rocket&logoColor=0A0E1A" alt="Quick Start" /></a>
 </p>
 
@@ -31,7 +30,6 @@
   <a href="#screenshots">Screenshots</a> •
   <a href="#scoring">Scoring &amp; Subjects</a> •
   <a href="#architecture">Architecture</a> •
-  <a href="#desktop-app">Desktop App</a> •
   <a href="#getting-started">Getting Started</a> •
   <a href="#structure">Project Structure</a>
 </p>
@@ -178,7 +176,7 @@ All database calls run exclusively through Next.js App Router BFF handlers using
 
 ```mermaid
 flowchart LR
-    A["Web / Electron Client<br/>(Service Worker + localStorage Cache)"] -->|HTTPS + HttpOnly Cookie| B["Next.js BFF (/api/*)<br/>Origin Check · Zod · Rate Limit"]
+    A["Web Client / PWA<br/>(Service Worker + localStorage Cache)"] -->|HTTPS + HttpOnly Cookie| B["Next.js BFF (/api/*)<br/>Origin Check · Zod · Rate Limit"]
     B -->|HMAC-SHA256 / 2 MiB scrypt| C["Auth & Audit<br/>(mba_device_session / mba_admin_session)"]
     B -->|service_role only| D[("Supabase PostgreSQL<br/>profiles · marks · devices · security_events")]
 ```
@@ -187,29 +185,6 @@ flowchart LR
 - **Low-Memory Secret Hashing**: Recovery PINs and admin passwords use tuned `scrypt` (`N=2048, r=8, p=1` — 2 MiB) while remaining backward-compatible with legacy `N=16384` hashes.
 - **Hashed Single-Use Tokens**: 6-digit sync codes and backup recovery keys are stored solely as domain-separated HMAC-SHA256 digests (`sync_code`, `recovery_key`).
 - **Rate Limiting & Audit Logs**: Atomic PostgreSQL fixed-window rate limits (`consume_rate_limit`) and security event logging (`security_events`) protect recovery, sync, and admin login routes.
-
----
-
-<a id="desktop-app"></a>
-## 💻 Desktop App (Electron)
-
-<img src="app/icon.png" alt="MBA Grade Tracker Desktop Icon" width="64" align="left" />
-
-The Electron wrapper (`electron/main.ts`) loads the hosted app inside a sandboxed `BrowserWindow` (`contextIsolation: true`, `nodeIntegration: false`, `sandbox: true`, origin allow-list) using a persistent session partition (`persist:mba-tracker`) so cookies, cached snapshots, and offline drafts survive restarts.
-
-<br clear="left" />
-
-- Persists window bounds (`window-state.json`) with responsive resizing down to `380x540`.
-- Flushes Chromium storage (`flushStorageData()`) on window close and app quit.
-- Displays an offline fallback (`electron/offline.html`) that auto-retries once network connectivity returns.
-
-```bash
-# Run desktop shell locally
-npm run electron:dev
-
-# Package desktop installer (Windows NSIS / macOS DMG / Linux AppImage)
-npm run electron:build
-```
 
 ---
 
@@ -272,10 +247,7 @@ npm run dev     # starts http://localhost:3000
 | `npm run build` | Build production Next.js bundle |
 | `npm start` | Start production Next.js server |
 | `npm test` | Run Vitest unit, security & UX tests |
-| `npm run electron:compile` | Compile Electron TypeScript to `dist-electron/` |
-| `npm run electron:dev` | Compile & launch Electron desktop app |
-| `npm run electron:build` | Build installer for current OS (`dist-installer/`) |
-| `npm run electron:build:win` | Build Windows x64 NSIS installer |
+| `npm run lint` | Run ESLint checks |
 
 </details>
 
@@ -313,10 +285,6 @@ components/
   SyncModal.tsx                   6-digit sync code & backup recovery key modal
   SwRegister.tsx                  Production Service Worker registration
   admin/                          AdminLogin, AdminDashboard & AdminProfileDrawer
-electron/
-  main.ts                         Sandboxed BrowserWindow, storage flush & window state
-  preload.ts                      Minimal contextBridge API
-  offline.html                    Offline fallback with auto-reconnect
 lib/
   grading.ts                      Scoring math, clamping & decimal draft parser
   device.ts                       Client BFF fetch wrapper, timeouts & offline snapshot cache

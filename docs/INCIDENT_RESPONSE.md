@@ -102,7 +102,6 @@ vercel firewall diff
   SELECT * FROM public.prune_operational_tables(90);
   ```
 
-## 9. CSP Violation & Desktop Electron Triage
+## 9. CSP Violation Triage
 
 - **CSP Reports (`/api/csp-report`)**: Violations emit structured JSON logs with event `csp_violation` (`violatedDirective`, `effectiveDirective`, `blockedUri`). Check Vercel runtime logs for repeated third-party script or frame injection attempts (`statusCode`, `ipTag`).
-- **Desktop Electron Builds (`electron/`)**: Packaged installers enforce `@electron/fuses` (`RunAsNode=false`, `EnableCookieEncryption=true`, `EnableEmbeddedAsarIntegrityValidation=true`, `OnlyLoadAppFromAsar=true`), disable DevTools (`devTools: false`, null app menu), deny web permissions by default, and prompt users via OS dialog before opening external `https://` links.

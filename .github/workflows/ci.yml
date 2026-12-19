@@ -42,9 +42,6 @@ jobs:
       - name: Build Next.js production bundle
         run: npm run build
 
-      - name: Compile Electron desktop shell
-        run: npm run electron:compile
-
-      - name: Production & Electron dependency vulnerability gate (SCA)
+      - name: Production dependency vulnerability gate (SCA)
         run: |
           node scripts/audit-ci.mjs

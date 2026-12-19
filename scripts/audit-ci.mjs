@@ -2,11 +2,8 @@
 /**
  * CI dependency vulnerability gate.
  * - Fails on any high/critical production dependency vulnerability.
- * - Fails on any new critical advisory in `electron` / `electron-builder` desktop packaging deps.
  */
 import { execSync } from "child_process";
-
-const ELECTRON_CRITICAL_PACKAGES = new Set(["electron", "electron-builder", "@electron/fuses"]);
 
 function runAuditJson(args) {
   try {
@@ -43,25 +40,15 @@ function main() {
     unexpectedProd.push({ pkg, sev, via: summarizeVia(info?.via) });
   }
 
-  const fullReport = runAuditJson("--audit-level=critical");
-  const unexpectedElectron = [];
-  for (const [pkg, info] of Object.entries(fullReport.vulnerabilities ?? {})) {
-    const sev = String(info?.severity || "").toLowerCase();
-    if (sev === "critical" && ELECTRON_CRITICAL_PACKAGES.has(pkg)) {
-      unexpectedElectron.push({ pkg, sev, via: summarizeVia(info?.via) });
-    }
-  }
-
-  const failures = [...unexpectedProd, ...unexpectedElectron];
-  if (failures.length > 0) {
+  if (unexpectedProd.length > 0) {
     console.error("\nUnwaived high/critical advisories detected:");
-    for (const item of failures) {
+    for (const item of unexpectedProd) {
       console.error(`  - ${item.pkg} [${item.sev}]: ${item.via}`);
     }
     process.exit(1);
   }
 
-  console.log("\nDependency audit gate passed (0 production high/critical or Electron critical advisories).");
+  console.log("\nDependency audit gate passed (0 production high/critical advisories).");
 }
 
 main();

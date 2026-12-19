@@ -25,13 +25,6 @@ const CATEGORY_ITEMS: RubberSegmentItem[] = [
 
 const EMAIL_RE = /^[^\s@]+@[^\s@.]+(?:\.[^\s@.]+)+$/;
 
-interface ElectronWindow extends Window {
-  electronBridge?: {
-    isElectron?: boolean;
-    openExternalMail?: (mailtoUrl: string) => Promise<boolean>;
-  };
-}
-
 interface FormErrors {
   senderEmail?: string;
   subject?: string;
@@ -101,7 +94,6 @@ export default function SupportClient() {
   const [configLoaded, setConfigLoaded] = useState(false);
   const [configError, setConfigError] = useState<string | null>(null);
   const [copiedEmail, setCopiedEmail] = useState<"idle" | "copied" | "failed">("idle");
-  const [mailNotice, setMailNotice] = useState<string | null>(null);
   const [isOffline, setIsOffline] = useState(false);
 
   const loadConfig = useCallback(async () => {
@@ -261,26 +253,6 @@ export default function SupportClient() {
       : submitStatus === "failed"
       ? submitError ?? "Check highlighted fields and try again"
       : "Ready to send";
-
-  async function handleOpenMail(e: React.MouseEvent<HTMLAnchorElement>) {
-    if (!mailtoHref) return;
-    const bridge = (window as ElectronWindow).electronBridge;
-    if (!bridge?.isElectron) return;
-    e.preventDefault();
-    setMailNotice(null);
-    if (typeof bridge.openExternalMail === "function") {
-      try {
-        const opened = await bridge.openExternalMail(mailtoHref);
-        if (!opened) {
-          setMailNotice("Desktop app couldn't launch a mail client — use Copy Email instead.");
-        }
-      } catch {
-        setMailNotice("Desktop app couldn't launch a mail client — use Copy Email instead.");
-      }
-    } else {
-      setMailNotice("Mail app launch isn't supported in this desktop build — use Copy Email instead.");
-    }
-  }
 
   return (
     <main className="mx-auto min-h-screen max-w-3xl px-4 pb-28 pt-6 sm:px-6">
@@ -640,11 +612,6 @@ export default function SupportClient() {
                     {contactEmail}
                   </span>
                 </div>
-                {mailNotice && (
-                  <p role="status" className="mt-2 text-[11px] text-amber-200">
-                    {mailNotice}
-                  </p>
-                )}
               </>
             ) : configError ? (
               <div className="mt-1.5 flex flex-wrap items-center gap-2.5">
@@ -680,7 +647,6 @@ export default function SupportClient() {
               {mailtoHref && (
                 <a
                   href={mailtoHref}
-                  onClick={(e) => void handleOpenMail(e)}
                   className="btn-press inline-flex h-9 items-center justify-center gap-1.5 rounded-xl border border-white/15 bg-white/[0.05] px-3.5 font-mono text-xs font-medium text-white/85 transition-colors hover:bg-white/10"
                 >
                   Open Mail App ↗

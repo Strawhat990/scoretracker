@@ -7,11 +7,7 @@
     "build": "next build",
     "start": "next start",
     "lint": "next lint",
-    "test": "vitest run",
-    "electron:compile": "tsc --project electron/tsconfig.json && node -e \"const fs=require('fs');fs.mkdirSync('dist-electron/resources',{recursive:true});fs.copyFileSync('electron/offline.html','dist-electron/offline.html');fs.copyFileSync('electron/offline.js','dist-electron/offline.js');fs.copyFileSync('electron/resources/icon.png','dist-electron/resources/icon.png')\"",
-    "electron:dev": "npm run electron:compile && electron dist-electron/main.js",
-    "electron:build": "npm run electron:compile && electron-builder --config electron-builder.json",
-    "electron:build:win": "npm run electron:compile && electron-builder --win --config electron-builder.json"
+    "test": "vitest run"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.120.1",
@@ -29,8 +25,6 @@
     "@types/react-dom": "^18.3.7",
     "@vitejs/plugin-react": "^6.3.1",
     "autoprefixer": "^10.7.1",
-    "electron": "^45.7.0",
-    "electron-builder": "^26.18.1",
     "eslint": "^9.39.5",
     "eslint-config-next": "^15.5.29",
     "postcss": "^8.5.35",
@@ -41,10 +35,8 @@
   },
   "overrides": {
     "postcss": "$postcss",
-    "es-toolkit": ">=1.53.1",
-    "tar": ">=8.0.2"
+    "es-toolkit": ">=1.53.1"
   },
-  "main": "dist-electron/main.js",
   "description": "MBA Grade Tracker — track CIA and end-sem marks across trimesters",
   "author": "Philip Samuel Rajan A Y"
 }

@@ -4,8 +4,8 @@ Project-level instructions and architecture rules for `mba-grade-tracker`.
 
 ## 1. Project Overview
 
-- **App:** MBA Grade Tracker — tracks CIA, Class Participation, End-Sem, and extra marks across MBA trimesters, with interactive analytics, cross-device sync, recovery, admin console, and an Electron desktop shell.
-- **Stack:** Next.js 14 (App Router), React 18, TypeScript (`strict: true`), Tailwind CSS, Supabase (PostgreSQL + RLS), Recharts, Zod, Electron + electron-builder, Vitest.
+- **App:** MBA Grade Tracker — tracks CIA, Class Participation, End-Sem, and extra marks across MBA trimesters, with interactive analytics, cross-device sync, recovery, and admin console.
+- **Stack:** Next.js 15 (App Router), React 18, TypeScript (`strict: true`), Tailwind CSS, Supabase (PostgreSQL + RLS), Recharts, Zod, Vitest.
 - **Path alias:** `@/*` maps to repo root (`./*`).
 
 ## 2. Commands
@@ -15,10 +15,6 @@ npm run dev                 # Start Next.js dev server (http://localhost:3000)
 npm run build               # Production Next.js build
 npm run lint                # Next.js ESLint check
 npm test                    # Run Vitest suite (tests/**/*.test.ts)
-npm run electron:compile    # Compile electron/ TS -> dist-electron/ & copy offline.html
-npm run electron:dev        # Compile and launch Electron shell
-npm run electron:build      # Package desktop installer (dist-installer/)
-npm run electron:build:win  # Package Windows x64 NSIS installer
 node scripts/hash-admin-password.mjs  # Generate ADMIN_PASSWORD_HASH (scrypt)
 node scripts/setup-admin-totp.mjs     # Generate ADMIN_TOTP_SECRET for admin 2FA
 node scripts/security-check.mjs <url> # Smoke-check security headers, /api/health, and CSRF
@@ -57,18 +53,18 @@ node scripts/security-check.mjs <url> # Smoke-check security headers, /api/healt
   - `components/MarkInput.tsx` must preserve incomplete decimal drafts (e.g., `.5`, `12.`) and block accidental scroll-wheel changes.
   - Service Worker (`public/sw.js` via `components/SwRegister.tsx`) is production-only.
 
-## 5. Desktop Shell (Electron)
-
-- Entry: `electron/main.ts`, `electron/preload.ts`, `electron/offline.html`, compiled with `electron/tsconfig.json`.
-- Keep `BrowserWindow` hardened: `contextIsolation: true`, `nodeIntegration: false`, `sandbox: true`, origin allow-list, `persist:mba-tracker` partition, and `flushStorageData()` on close/quit.
-
-## 6. Database & Migrations
+## 5. Database & Migrations
 
 - Base schema & subject seeds: `supabase/schema.sql`.
 - Ordered migrations live in `supabase/migrations/`. Any schema or RLS change must be added as a new migration preserving zero-anon lockdown and existing indexes.
 
-## 7. Verification Expectations
+## 6. Verification Expectations
 
 - Run `npm test` after any change to `lib/`, `app/api/`, `components/`, or `types/`.
 - Run `npm run lint` and `npm run build` after route, config, or TypeScript changes.
 - Add or update Vitest specs in `tests/` (`grading.test.ts`, `analytics.test.ts`, `security.test.ts`, `ux.test.ts`) when changing scoring, analytics, auth/crypto/validation, or offline/input behavior.
+
+## 7. Code Reading & Graph Navigation
+
+- **Query `graphify-out/` first:** Check `graphify-out/GRAPH_REPORT.md` or run `graphify query` / `def` / `callers` / `outline` before raw repo searches or opening multiple files. Keep the graph current with `graphify update .` (the git post-commit hook also triggers background rebuilds).
+- **Targeted reads only:** Use `rg -n` (or `Select-String`) to locate exact symbols and line numbers first, then read only the needed `StartLine`–`EndLine` slice. Never read full large files (e.g., `components/DashboardClient.tsx`, `components/SubjectEditorClient.tsx`, `tests/security.test.ts`) unless strictly necessary.

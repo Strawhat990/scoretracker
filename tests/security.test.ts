@@ -4528,7 +4528,7 @@ describe("wave 5/6 architecture, crypto & RPC regression invariants", () => {
     );
   });
 
-  it("enforces Wave 1/6 migration, Electron CSP, and encrypted backup workflow invariants", () => {
+  it("enforces Wave 1/6 migration and encrypted backup workflow invariants", () => {
     const mig16 = fs.readFileSync(
       path.join(process.cwd(), "supabase", "migrations", "20261216_atomic_rpcs_and_hardening.sql"),
       "utf8"
@@ -4541,22 +4541,6 @@ describe("wave 5/6 architecture, crypto & RPC regression invariants", () => {
     expect(mig16).not.toMatch(/\b(?:USING|WITH\s+CHECK)\s*\(\s*true\s*\)/i);
     expect(mig17).not.toMatch(/\bBEGIN\b/i);
     expect(mig17).toMatch(/CREATE UNIQUE INDEX CONCURRENTLY/i);
-
-    const offlineHtml = fs.readFileSync(
-      path.join(process.cwd(), "electron", "offline.html"),
-      "utf8"
-    );
-    expect(offlineHtml).toContain("script-src 'self'");
-    expect(offlineHtml).not.toMatch(/script-src[^;]*'unsafe-inline'/);
-
-    const electronMain = fs.readFileSync(
-      path.join(process.cwd(), "electron", "main.ts"),
-      "utf8"
-    );
-    expect(electronMain).toContain("devTools: !app.isPackaged");
-    expect(electronMain).toContain("setPermissionCheckHandler");
-    expect(electronMain).toContain('"will-redirect"');
-    expect(electronMain).toContain("confirmAndOpenExternalHttps");
 
     const backupYml = fs.readFileSync(
       path.join(process.cwd(), ".github", "workflows", "supabase-backup.yml"),
@@ -5392,7 +5376,7 @@ describe("comprehensive security audit regressions", () => {
     expect(store.get(deviceMod.PENDING_SESSION_RESET_KEY)).toBeUndefined();
   });
 
-  it("enforces comprehensive SQL migration, Electron fuses/guards, and HKDF backup workflow checks", () => {
+  it("enforces comprehensive SQL migration and HKDF backup workflow checks", () => {
     const migrationSql = fs.readFileSync(
       path.join(process.cwd(), "supabase/migrations/20261219_comprehensive_security_hardening.sql"),
       "utf8"
@@ -5401,22 +5385,6 @@ describe("comprehensive security audit regressions", () => {
     expect(migrationSql).toContain("profile_subjects_profile_code_lower_uidx");
     expect(migrationSql).toContain("LEAST(");
     expect(migrationSql).toContain("2000000000");
-
-    const afterPackSrc = fs.readFileSync(
-      path.join(process.cwd(), "electron/afterPack.cjs"),
-      "utf8"
-    );
-    expect(afterPackSrc).toContain("[FuseV1Options.GrantFileProtocolExtraPrivileges]: false");
-
-    const electronMainSrc = fs.readFileSync(
-      path.join(process.cwd(), "electron/main.ts"),
-      "utf8"
-    );
-    expect(electronMainSrc).toContain("setDevicePermissionHandler");
-    expect(electronMainSrc).toContain("web-contents-created");
-    expect(electronMainSrc).toContain("webviewTag: false");
-    expect(electronMainSrc).toContain("nodeIntegrationInWorker: false");
-    expect(electronMainSrc).toContain("confirmAndOpenExternalMailto");
 
     const backupYml = fs.readFileSync(
       path.join(process.cwd(), ".github/workflows/supabase-backup.yml"),
