@@ -105,7 +105,7 @@ import { getSubjectColor } from "@/lib/subjectColors";
 import type { ProfileModalMode, ProfileStep } from "@/components/ProfileModal";
 import SubjectCard from "@/components/SubjectCard";
 import ExtraMarkCard from "@/components/ExtraMarkCard";
-import { AnalyticsModalSkeleton, DashboardSkeleton } from "@/components/PageSkeletons";
+import { DashboardSkeleton } from "@/components/PageSkeletons";
 import { OriginRect, captureOriginRect } from "@/components/useOriginTransition";
 
 const preloadSyncModal = () => void import("@/components/SyncModal");
@@ -116,7 +116,7 @@ const SyncModal = dynamic(() => import("@/components/SyncModal"), { ssr: false }
 const ProfileModal = dynamic(() => import("@/components/ProfileModal"), { ssr: false });
 const AnalyticsModal = dynamic(() => import("@/components/AnalyticsModal"), {
   ssr: false,
-  loading: () => <AnalyticsModalSkeleton />,
+  loading: () => null,
 });
 
 /** Extra marks items — these don't participate in analytics. */
@@ -219,6 +219,26 @@ export default function DashboardClient({
   const [trimesterOpen, setTrimesterOpen] = useState(false);
   const [openSubjects, setOpenSubjects] = useState<string[]>([]);
   const { enabled: soundEnabled, toggle: toggleSound, playTap, playTick } = useUiSound();
+
+  // Warm modal chunks on browser idle so first click / touch never flashes a loading fallback
+  useEffect(() => {
+    const preloadAll = () => {
+      preloadAnalyticsModal();
+      preloadProfileModal();
+      preloadSyncModal();
+    };
+    if (typeof window === "undefined") return;
+    const win = window as Window & {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+      cancelIdleCallback?: (id: number) => void;
+    };
+    if (typeof win.requestIdleCallback === "function") {
+      const id = win.requestIdleCallback(preloadAll, { timeout: 1200 });
+      return () => win.cancelIdleCallback?.(id);
+    }
+    const timer = window.setTimeout(preloadAll, 1200);
+    return () => window.clearTimeout(timer);
+  }, []);
 
   const subjects = useMemo(
     () => allSubjects.filter((s) => s.trimester === trimester),

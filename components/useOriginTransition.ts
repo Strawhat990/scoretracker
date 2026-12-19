@@ -153,6 +153,7 @@ export function useOriginTransition({
   const backdropRef = useRef<HTMLDivElement | null>(null);
   const ghostLabelRef = useRef<HTMLDivElement | null>(null);
   const closingRef = useRef(false);
+  const closeDoneRef = useRef(false);
   const modeRef = useRef<"morph" | "fallback" | "sheet" | "right" | "reduced">("fallback");
   const openAnimsRef = useRef<Array<Animation | null>>([]);
   const closeAnimsRef = useRef<Array<Animation | null>>([]);
@@ -189,6 +190,28 @@ export function useOriginTransition({
     if (backdropRef.current) backdropRef.current.style.willChange = "";
   }, []);
 
+  const clearInlineTransitionStyles = useCallback(() => {
+    const panel = panelRef.current;
+    if (panel) {
+      panel.style.transform = "";
+      panel.style.clipPath = "";
+      panel.style.borderColor = "";
+      panel.style.opacity = "";
+      panel.style.visibility = "";
+    }
+    const content = contentRef.current;
+    if (content) {
+      content.style.transform = "";
+      content.style.opacity = "";
+      content.style.pointerEvents = "";
+    }
+    const backdrop = backdropRef.current;
+    if (backdrop) {
+      backdrop.style.opacity = "";
+      backdrop.style.visibility = "";
+    }
+  }, []);
+
   useLayoutEffect(() => {
     const panel = panelRef.current;
     const backdrop = backdropRef.current;
@@ -197,11 +220,13 @@ export function useOriginTransition({
 
     // Reset state so React StrictMode re-mounts measure true resting geometry
     closingRef.current = false;
+    closeDoneRef.current = false;
     cancelAll(openAnimsRef.current);
     cancelAll(closeAnimsRef.current);
     openAnimsRef.current = [];
     closeAnimsRef.current = [];
     removeGhostLabel();
+    clearInlineTransitionStyles();
     clearWillChange();
 
     const origin = originRef.current;
@@ -260,6 +285,16 @@ export function useOriginTransition({
         panel.appendChild(ghost);
         ghostLabelRef.current = ghost;
       }
+
+      // Lock frame-0 inline styles before WAAPI attaches so heavy mounts never flash un-clipped
+      panel.style.transform = from.transform;
+      panel.style.clipPath = from.clipPath;
+      panel.style.borderColor = "transparent";
+      if (content) {
+        content.style.opacity = "0";
+        content.style.transform = "translate3d(10px, 0, 0)";
+      }
+      if (backdrop) backdrop.style.opacity = "0";
 
       panel.style.willChange = "transform, clip-path";
       if (content) content.style.willChange = "transform, opacity";
@@ -324,12 +359,30 @@ export function useOriginTransition({
       panelAnim.onfinish = () => {
         if (closingRef.current) return;
         removeGhostLabel();
+        clearInlineTransitionStyles();
         clearWillChange();
         // Cancel fill so normal responsive CSS takes over with zero stuck inline state
-        cancelAll([panelAnim, contentAnim, backdropAnim]);
+        cancelAll([panelAnim, contentAnim, ghostAnim, backdropAnim]);
         openAnimsRef.current = [];
       };
     } else {
+      const startTransform =
+        mode === "right"
+          ? "translate3d(100%, 0, 0)"
+          : mode === "sheet"
+            ? "translate3d(0, 100%, 0)"
+            : "translate3d(0, 12px, 0) scale(0.96)";
+      const startOpacity = mode === "right" || mode === "sheet" ? "1" : "0";
+
+      // Lock frame-0 inline styles before WAAPI attaches to prevent resting-box flash
+      if (mode === "reduced") {
+        panel.style.opacity = "0";
+      } else {
+        panel.style.transform = startTransform;
+        panel.style.opacity = startOpacity;
+      }
+      if (backdrop) backdrop.style.opacity = "0";
+
       panel.style.willChange = "transform, opacity";
       if (backdrop) backdrop.style.willChange = "opacity";
 
@@ -343,12 +396,7 @@ export function useOriginTransition({
           : panel.animate(
               [
                 {
-                  transform:
-                    mode === "right"
-                      ? "translate3d(100%, 0, 0)"
-                      : mode === "sheet"
-                        ? "translate3d(0, 100%, 0)"
-                        : "translate3d(0, 12px, 0) scale(0.96)",
+                  transform: startTransform,
                   opacity: mode === "right" || mode === "sheet" ? 1 : 0,
                 },
                 {
@@ -371,6 +419,7 @@ export function useOriginTransition({
 
       panelAnim.onfinish = () => {
         if (closingRef.current) return;
+        clearInlineTransitionStyles();
         clearWillChange();
         cancelAll([panelAnim, backdropAnim]);
         openAnimsRef.current = [];
@@ -378,16 +427,20 @@ export function useOriginTransition({
     }
 
     return () => {
-      if (closeTimerRef.current != null) window.clearTimeout(closeTimerRef.current);
+      if (closeTimerRef.current != null) {
+        window.clearTimeout(closeTimerRef.current);
+        closeTimerRef.current = null;
+      }
       cancelAll(openAnimsRef.current);
       cancelAll(closeAnimsRef.current);
       openAnimsRef.current = [];
       closeAnimsRef.current = [];
       removeGhostLabel();
+      clearInlineTransitionStyles();
       clearWillChange();
       restoreTrigger();
     };
-  }, [clearWillChange, removeGhostLabel, restoreTrigger, sheetOnMobile, slideFromRight]);
+  }, [clearInlineTransitionStyles, clearWillChange, removeGhostLabel, restoreTrigger, sheetOnMobile, slideFromRight]);
 
   const requestClose = useCallback(
     (options?: { force?: boolean; afterClose?: () => void }) => {
@@ -400,16 +453,22 @@ export function useOriginTransition({
       const backdrop = backdropRef.current;
       const content = contentRef.current;
       const finish = () => {
+        if (closeDoneRef.current) return;
+        closeDoneRef.current = true;
         if (closeTimerRef.current != null) {
           window.clearTimeout(closeTimerRef.current);
           closeTimerRef.current = null;
         }
-        cancelAll(openAnimsRef.current);
-        cancelAll(closeAnimsRef.current);
-        openAnimsRef.current = [];
-        closeAnimsRef.current = [];
+        // Keep WAAPI fill active until unmount cleanup so the resting box never flashes for 1 frame
+        if (panel) {
+          panel.style.visibility = "hidden";
+          panel.style.opacity = "0";
+        }
+        if (backdrop) {
+          backdrop.style.visibility = "hidden";
+          backdrop.style.opacity = "0";
+        }
         removeGhostLabel();
-        clearWillChange();
         restoreTrigger();
         if (options?.afterClose) options.afterClose();
         else onCloseRef.current();
@@ -426,7 +485,8 @@ export function useOriginTransition({
       const activeOpen = openAnimsRef.current.filter((a): a is Animation => a !== null);
       const isMidFlight = activeOpen.some((a) => a.playState === "running");
       if (isMidFlight) {
-        const panelAnim = activeOpen[0];
+        const panelAnim = openAnimsRef.current[0] ?? activeOpen[0];
+        if (content) content.style.pointerEvents = "none";
         activeOpen.forEach((a) => {
           a.onfinish = null;
           a.reverse();
@@ -585,7 +645,7 @@ export function useOriginTransition({
       panelAnim.onfinish = finish;
       closeTimerRef.current = window.setTimeout(finish, closeDuration + 40);
     },
-    [clearWillChange, removeGhostLabel, restoreTrigger]
+    [removeGhostLabel, restoreTrigger]
   );
 
   useEffect(() => {

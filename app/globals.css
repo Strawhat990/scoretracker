@@ -42,6 +42,7 @@
 @layer base {
   html {
     -webkit-tap-highlight-color: transparent;
+    scrollbar-gutter: stable;
   }
   body {
     color: var(--text-primary);
