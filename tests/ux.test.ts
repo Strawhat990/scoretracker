@@ -422,14 +422,14 @@ describe("subject colors and navigation helpers", () => {
     expect(getSubjectColor("MBA131", "invalid")).toEqual(SUBJECT_COLORS.MBA131);
     expect(getSubjectColor("MBA131", "#123")).toEqual(SUBJECT_COLORS.MBA131);
     expect(getSubjectColor("CUSTOM99", "bad-hex")).toEqual({
-      accent: "#C81E32",
-      glow: "rgba(200,30,50,0.45)",
-      soft: "rgba(200,30,50,0.12)",
+      accent: "#9B6BFF",
+      glow: "rgba(155,107,255,0.42)",
+      soft: "rgba(155,107,255,0.14)",
     });
     expect(getSubjectColor("CUSTOM99", null)).toEqual({
-      accent: "#C81E32",
-      glow: "rgba(200,30,50,0.45)",
-      soft: "rgba(200,30,50,0.12)",
+      accent: "#9B6BFF",
+      glow: "rgba(155,107,255,0.42)",
+      soft: "rgba(155,107,255,0.14)",
     });
   });
 

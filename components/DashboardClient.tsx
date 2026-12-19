@@ -4,11 +4,8 @@ import dynamic from "next/dynamic";
 import Link from "next/link";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 const useIsomorphicLayoutEffect = typeof window !== "undefined" ? useLayoutEffect : useEffect;
-import BorderGlow from "@/components/reactbits/BorderGlow";
 import Counter from "@/components/reactbits/Counter";
-import GlareHover from "@/components/reactbits/GlareHover";
 import RubberSegment from "@/components/reactbits/RubberSegment";
-import StarBorder from "@/components/reactbits/StarBorder";
 import StatusMark, { type StatusMarkStatus } from "@/components/reactbits/StatusMark";
 import { useUiSound } from "@/lib/sounds/useUiSound";
 
@@ -22,44 +19,39 @@ const SidebarOverallCard = memo(function SidebarOverallCard({
   subjectCount: number;
 }) {
   return (
-    <BorderGlow
-      borderRadius={20}
-      backgroundColor="rgba(24, 24, 27, 0.85)"
-      colors={["#C81E32", "#991B1B", "#E03E52"]}
-      glowColor="353 74 45"
-      glowIntensity={0.75}
-      className="p-5 sidebar-enter backdrop-blur-xl"
+    <div
+      className="glass-card--static rounded-[20px] bg-[#2C2B30]/95 p-5 sidebar-enter backdrop-blur-xl"
       style={{ ["--delay" as string]: "80ms" }}
     >
-      <p className="mb-1 font-mono text-[10px] uppercase tracking-widest text-white/40">
+      <p className="mb-1 font-mono text-[10px] uppercase tracking-widest text-white/45">
         MBA · Trimester {trimester}
       </p>
-      <p className="font-serif text-[13px] font-semibold text-white/60 mb-3">Overall Average</p>
+      <p className="font-serif text-[13px] font-semibold text-white/65 mb-3">Overall Average</p>
       <div className="flex items-end gap-1.5 mb-3">
         <Counter
           value={overall}
           decimals={1}
           fontSize={36}
           fontWeight={700}
-          textColor="#ffffff"
+          textColor="#F4F4F6"
           className="font-mono leading-none"
         />
-        <span className="font-mono text-lg text-white/40 mb-0.5">/100</span>
+        <span className="font-mono text-lg text-white/45 mb-0.5">/100</span>
       </div>
       <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/[0.08]">
         <div
           className="h-full rounded-full progress-bar"
           style={{
             width: `${Math.min(overall, 100)}%`,
-            background: "#C81E32",
-            boxShadow: "0 0 10px rgba(200,30,50,0.45)",
+            background: "#9B6BFF",
+            boxShadow: "0 0 10px rgba(155,107,255,0.45)",
           }}
         />
       </div>
-      <p className="mt-2 font-mono text-[10px] text-white/35">
+      <p className="mt-2 font-mono text-[10px] text-white/40">
         Across {subjectCount} {subjectCount === 1 ? "subject" : "subjects"}
       </p>
-    </BorderGlow>
+    </div>
   );
 });
 
@@ -1205,7 +1197,7 @@ export default function DashboardClient({
           </button>
           <Link
             href="/recover?force=true"
-            className="btn-press inline-flex h-9 items-center justify-center rounded-full border border-[#C81E32]/45 bg-[#C81E32]/20 px-4 text-xs font-medium text-white transition-colors hover:bg-[#C81E32]/35"
+            className="btn-press inline-flex h-9 items-center justify-center rounded-full border border-[#3B48F6]/50 bg-[#3B48F6]/20 px-4 text-xs font-medium text-white transition-colors hover:bg-[#3B48F6]/35"
           >
             Recover Account
           </Link>
@@ -1262,7 +1254,7 @@ export default function DashboardClient({
             <span className="font-mono text-xs font-bold tracking-tight text-white">Philip Samuel Rajan A Y</span>
           </span>
           <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
-            <span className="rounded-full bg-[#C81E32]/20 border border-[#C81E32]/40 px-2 py-0.5 font-mono text-[10px] font-semibold text-white">1MBA J</span>
+            <span className="rounded-full bg-[#9B6BFF]/20 border border-[#9B6BFF]/45 px-2 py-0.5 font-mono text-[10px] font-semibold text-[#F4F4F6]">1MBA J</span>
             <span className="text-[10px] text-white/40">&copy; {new Date().getFullYear()}</span>
           </span>
         </div>
@@ -1281,9 +1273,9 @@ export default function DashboardClient({
         <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
           <span
             aria-hidden="true"
-            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-white/10 bg-[#161618]"
+            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-white/10 bg-[#2C2B30]"
           >
-            <svg viewBox="0 0 256 256" className="h-5 w-5" fill="#C81E32">
+            <svg viewBox="0 0 256 256" className="h-5 w-5" fill="#9B6BFF">
               <path d="M128 24 A104 104 0 1 1 24 128 H58 A70 70 0 1 0 128 58 Z" />
               <path d="M30.27 92.43 A104 104 0 0 1 92.43 30.27 L100.64 52.82 A80 80 0 0 0 52.82 100.64 Z" />
               <path d="M80 152 L88 144 L112 168 L104 176 Z" />
@@ -1341,8 +1333,8 @@ export default function DashboardClient({
                   switchTrimester(next);
                 }
               }}
-              trackColor="#1E1E22"
-              thumbColor="#C81E32"
+              trackColor="#26252B"
+              thumbColor="#3B48F6"
               textColor="#ffffff"
               activeTextColor="#ffffff"
               size="md"
@@ -1381,7 +1373,7 @@ export default function DashboardClient({
                   <div
                     role="listbox"
                     aria-label="Select Trimester"
-                    className="absolute left-0 top-full z-40 mt-1.5 min-w-[140px] max-w-[calc(100vw-2rem)] overflow-hidden rounded-xl border border-[#C81E32]/25 bg-[#161618]/95 shadow-2xl backdrop-blur-xl"
+                    className="absolute left-0 top-full z-40 mt-1.5 min-w-[140px] max-w-[calc(100vw-2rem)] overflow-hidden rounded-xl border border-white/10 bg-[#2C2B30]/98 shadow-2xl backdrop-blur-xl"
                   >
                     {trimestersToShow.map((t) => (
                       <button
@@ -1395,11 +1387,11 @@ export default function DashboardClient({
                         }}
                         className={`flex w-full items-center gap-2 px-3 py-2.5 text-left font-mono text-[12px] transition-colors ${
                           t === trimester
-                            ? "bg-[#C81E32]/20 font-bold text-white"
+                            ? "bg-[#3B48F6]/20 font-bold text-white"
                             : "text-white/65 hover:bg-white/5 hover:text-white"
                         }`}
                       >
-                        <span className="flex h-5 w-5 items-center justify-center rounded-full border border-white/20 text-[9px] font-bold" style={t === trimester ? { background: "#C81E32", borderColor: "#C81E32", color: "#ffffff" } : {}}>{t}</span>
+                        <span className="flex h-5 w-5 items-center justify-center rounded-full border border-white/20 text-[9px] font-bold" style={t === trimester ? { background: "#3B48F6", borderColor: "#3B48F6", color: "#ffffff" } : {}}>{t}</span>
                         Trimester {t}
                         {t === trimester && <span className="ml-auto text-[9px] text-white/40">active</span>}
                       </button>
@@ -1411,60 +1403,42 @@ export default function DashboardClient({
           )}
 
           <div className="flex shrink-0 flex-wrap items-center gap-2">
-            <StarBorder
-              as="button"
+            <button
               type="button"
               onClick={() => {
                 playTap();
                 setAnalyticsOpen(true);
               }}
-              color="#C81E32"
-              trailColor="#E03E52"
-              radius={10}
-              thickness={1}
-              glow={0.5}
-              hover="lap"
-              backgroundColor="rgba(28, 28, 32, 0.85)"
-              borderColor="rgba(200, 30, 50, 0.35)"
-              textColor="#FFFFFF"
-              className="btn-press !h-9 shrink-0 !px-3.5 !py-0 text-xs font-medium backdrop-blur-md"
+              className="btn-press inline-flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-[10px] border border-[#3B48F6]/60 bg-[#3B48F6] px-3.5 text-xs font-semibold text-white shadow-[0_6px_18px_-6px_rgba(59,72,246,0.55)] transition-colors hover:bg-[#303CE0]"
             >
-              <svg className="h-3.5 w-3.5 shrink-0 text-[#E03E52]" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+              <svg className="h-3.5 w-3.5 shrink-0 text-white" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
                 <path strokeLinecap="round" strokeLinejoin="round" d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z" />
               </svg>
               Analytics
-            </StarBorder>
-            <GlareHover
-              glareColor="#E03E52"
-              glareOpacity={0.35}
-              borderRadius="10px"
-              background="transparent"
-              borderColor="transparent"
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                playTap();
+                setSyncOpen(true);
+              }}
+              className="btn-press inline-flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-[10px] border border-white/10 bg-[#36353B] px-3.5 text-xs font-medium text-[#F4F4F6] shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] transition-all hover:border-[#00C8FF]/45 hover:bg-[#3F3E45]"
             >
-              <button
-                type="button"
-                onClick={() => {
-                  playTap();
-                  setSyncOpen(true);
-                }}
-                className="btn-press inline-flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-[10px] border border-[#C81E32]/30 bg-[#1C1C20]/85 px-3.5 text-xs font-medium text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] backdrop-blur-md transition-all hover:border-[#C81E32]/65 hover:bg-[#C81E32]/15 hover:text-white hover:shadow-[0_0_18px_rgba(200,30,50,0.3)]"
-              >
-                <svg className="h-3.5 w-3.5 shrink-0 text-[#E03E52]" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-                  <path
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"
-                  />
-                </svg>
-                Sync device
-              </button>
-            </GlareHover>
+              <svg className="h-3.5 w-3.5 shrink-0 text-[#00C8FF]" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                <path
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"
+                />
+              </svg>
+              Sync device
+            </button>
             <Link
               href="/subjects"
               onClick={() => playTap()}
-              className="btn-press inline-flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-[10px] border border-[#C81E32]/30 bg-[#1C1C20]/85 px-3 text-xs font-medium text-white transition-all hover:border-[#C81E32]/65 hover:bg-[#C81E32]/15 hover:text-white"
+              className="btn-press inline-flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-[10px] border border-white/10 bg-[#36353B] px-3 text-xs font-medium text-[#F4F4F6] transition-all hover:border-[#9B6BFF]/50 hover:bg-[#3F3E45]"
             >
-              <svg className="h-3.5 w-3.5 shrink-0 text-[#E03E52]" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+              <svg className="h-3.5 w-3.5 shrink-0 text-[#B794FF]" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
                 <path strokeLinecap="round" strokeLinejoin="round" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z" />
               </svg>
               Edit Subjects
@@ -1481,8 +1455,8 @@ export default function DashboardClient({
               title={soundEnabled ? "Sound effects: On" : "Sound effects: Off"}
               className={`btn-press inline-flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-[10px] border px-2.5 font-mono text-[11px] font-medium transition-all ${
                 soundEnabled
-                  ? "border-[#C81E32]/60 bg-[#C81E32]/25 text-white hover:bg-[#C81E32]/35"
-                  : "border-white/12 bg-[#1C1C20]/85 text-white/65 hover:border-[#C81E32]/40 hover:bg-[#C81E32]/10 hover:text-white"
+                  ? "border-[#9B6BFF]/55 bg-[#9B6BFF]/22 text-white hover:bg-[#9B6BFF]/32"
+                  : "border-white/10 bg-[#36353B] text-[#A8A8B3] hover:border-[#9B6BFF]/45 hover:bg-[#3F3E45] hover:text-white"
               }`}
             >
               {soundEnabled ? (
@@ -1537,7 +1511,7 @@ export default function DashboardClient({
             {saveState === "auth_error" ? (
               <Link
                 href="/recover?force=true"
-                className="inline-flex h-8 items-center justify-center rounded-full border border-[#C81E32]/45 bg-[#C81E32]/20 px-3 font-mono text-[11px] font-semibold text-white hover:bg-[#C81E32]/35"
+                className="inline-flex h-8 items-center justify-center rounded-full border border-[#3B48F6]/50 bg-[#3B48F6]/20 px-3 font-mono text-[11px] font-semibold text-white hover:bg-[#3B48F6]/35"
               >
                 Recover
               </Link>
@@ -1584,7 +1558,7 @@ export default function DashboardClient({
       )}
 
       {showPinNudge && (
-        <div className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#C81E32]/35 bg-[#C81E32]/10 px-4 py-3">
+        <div className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#9B6BFF]/35 bg-[#9B6BFF]/12 px-4 py-3">
           <div className="min-w-0 flex-1">
             <p className="text-xs font-medium text-white">
               Protect your marks against browser data clears
@@ -1600,7 +1574,7 @@ export default function DashboardClient({
                 playTap();
                 openProfileModal(3);
               }}
-              className="inline-flex h-8 items-center justify-center rounded-full border border-[#C81E32]/50 bg-[#C81E32] px-3.5 font-mono text-[11px] font-semibold text-white hover:bg-[#B91C1C]"
+              className="inline-flex h-8 items-center justify-center rounded-full border border-[#3B48F6]/60 bg-[#3B48F6] px-3.5 font-mono text-[11px] font-semibold text-white hover:bg-[#303CE0]"
             >
               Set PIN
             </button>
@@ -1649,7 +1623,7 @@ export default function DashboardClient({
           <Link
             href="/subjects"
             onClick={() => playTap()}
-            className="btn-press mt-4 inline-flex h-9 items-center justify-center rounded-full border border-[#C81E32]/50 bg-[#C81E32] px-4 font-mono text-xs font-medium text-white transition-colors hover:bg-[#B91C1C]"
+            className="btn-press mt-4 inline-flex h-9 items-center justify-center rounded-full border border-[#3B48F6]/60 bg-[#3B48F6] px-4 font-mono text-xs font-medium text-white transition-colors hover:bg-[#303CE0]"
           >
             Edit Subjects
           </Link>
@@ -1732,7 +1706,7 @@ export default function DashboardClient({
             {subjects.length > 0 && (
               <div
                 className="glass-card--static rounded-2xl p-4 sidebar-enter"
-                style={{ ["--accent" as any]: "#C81E32", ["--glow" as any]: "rgba(200,30,50,0.22)", ["--delay" as any]: "140ms" }}
+                style={{ ["--accent" as any]: "#9B6BFF", ["--glow" as any]: "rgba(155,107,255,0.22)", ["--delay" as any]: "140ms" }}
               >
                 <p className="mb-3 font-mono text-[10px] uppercase tracking-widest text-white/40">Subject Scores</p>
                 <div className="space-y-2.5">
@@ -1771,60 +1745,42 @@ export default function DashboardClient({
             {/* Quick actions */}
             <div
               className="glass-card--static rounded-2xl p-4 sidebar-enter"
-              style={{ ["--accent" as any]: "#C81E32", ["--glow" as any]: "rgba(200,30,50,0.2)", ["--delay" as any]: "200ms" }}
+              style={{ ["--accent" as any]: "#00C8FF", ["--glow" as any]: "rgba(0,200,255,0.2)", ["--delay" as any]: "200ms" }}
             >
               <p className="mb-3 font-mono text-[10px] uppercase tracking-widest text-white/40">Quick Actions</p>
               <div className="space-y-2">
-                <GlareHover
-                  width="100%"
-                  borderRadius="12px"
-                  background="transparent"
-                  borderColor="transparent"
-                  glareColor="#E03E52"
-                  glareOpacity={0.26}
+                <button
+                  type="button"
+                  onClick={() => {
+                    playTap();
+                    setAnalyticsOpen(true);
+                  }}
+                  className="btn-press flex h-10 w-full items-center gap-2.5 rounded-xl border border-white/10 bg-[#36353B]/80 px-3 text-left transition-colors hover:border-[#9B6BFF]/45 hover:bg-[#3F3E45]"
                 >
-                  <button
-                    type="button"
-                    onClick={() => {
-                      playTap();
-                      setAnalyticsOpen(true);
-                    }}
-                    className="btn-press flex h-10 w-full items-center gap-2.5 rounded-xl border border-[#C81E32]/25 bg-white/[0.03] px-3 text-left transition-colors hover:border-[#C81E32]/50 hover:bg-[#C81E32]/15"
-                  >
-                    <svg className="h-4 w-4 shrink-0 text-[#E03E52]" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-                      <path strokeLinecap="round" strokeLinejoin="round" d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z" />
-                    </svg>
-                    <span className="text-xs font-medium text-white">View Analytics</span>
-                  </button>
-                </GlareHover>
-                <GlareHover
-                  width="100%"
-                  borderRadius="12px"
-                  background="transparent"
-                  borderColor="transparent"
-                  glareColor="#E03E52"
-                  glareOpacity={0.26}
+                  <svg className="h-4 w-4 shrink-0 text-[#B794FF]" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                    <path strokeLinecap="round" strokeLinejoin="round" d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z" />
+                  </svg>
+                  <span className="text-xs font-medium text-[#F4F4F6]">View Analytics</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    playTap();
+                    setSyncOpen(true);
+                  }}
+                  className="btn-press flex h-10 w-full items-center gap-2.5 rounded-xl border border-white/10 bg-[#36353B]/80 px-3 text-left transition-colors hover:border-[#00C8FF]/45 hover:bg-[#3F3E45]"
                 >
-                  <button
-                    type="button"
-                    onClick={() => {
-                      playTap();
-                      setSyncOpen(true);
-                    }}
-                    className="btn-press flex h-10 w-full items-center gap-2.5 rounded-xl border border-[#C81E32]/25 bg-white/[0.03] px-3 text-left transition-colors hover:border-[#C81E32]/50 hover:bg-[#C81E32]/15"
-                  >
-                    <svg className="h-4 w-4 shrink-0 text-[#E03E52]" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-                      <path strokeLinecap="round" strokeLinejoin="round" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
-                    </svg>
-                    <span className="text-xs font-medium text-white">Sync Device</span>
-                  </button>
-                </GlareHover>
+                  <svg className="h-4 w-4 shrink-0 text-[#00C8FF]" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                    <path strokeLinecap="round" strokeLinejoin="round" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
+                  </svg>
+                  <span className="text-xs font-medium text-[#F4F4F6]">Sync Device</span>
+                </button>
                 <Link
                   href="/subjects"
                   onClick={() => playTap()}
-                  className="btn-press flex h-10 w-full items-center gap-2.5 rounded-xl border border-[#C81E32]/25 bg-white/[0.03] px-3 text-left transition-colors hover:border-[#C81E32]/50 hover:bg-[#C81E32]/15"
+                  className="btn-press flex h-10 w-full items-center gap-2.5 rounded-xl border border-white/10 bg-[#36353B]/80 px-3 text-left transition-colors hover:border-[#9B6BFF]/45 hover:bg-[#3F3E45]"
                 >
-                  <svg className="h-4 w-4 shrink-0 text-[#E03E52]" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                  <svg className="h-4 w-4 shrink-0 text-[#B794FF]" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
                     <path strokeLinecap="round" strokeLinejoin="round" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z" />
                   </svg>
                   <span className="text-xs font-medium text-white">Edit Subjects</span>
@@ -1835,9 +1791,9 @@ export default function DashboardClient({
                     playTap();
                     openProfileModal(1);
                   }}
-                  className="btn-press flex h-10 w-full items-center gap-2.5 rounded-xl border border-[#C81E32]/25 bg-white/[0.03] px-3 text-left transition-colors hover:border-[#C81E32]/50 hover:bg-[#C81E32]/15"
+                  className="btn-press flex h-10 w-full items-center gap-2.5 rounded-xl border border-white/10 bg-[#36353B]/80 px-3 text-left transition-colors hover:border-[#9B6BFF]/45 hover:bg-[#3F3E45]"
                 >
-                  <svg className="h-4 w-4 shrink-0 text-[#E03E52]" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                  <svg className="h-4 w-4 shrink-0 text-[#B794FF]" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
                     <path strokeLinecap="round" strokeLinejoin="round" d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z" />
                   </svg>
                   <span className="text-xs font-medium text-white">Edit Profile</span>

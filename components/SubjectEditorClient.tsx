@@ -26,9 +26,7 @@ import {
 } from "@/lib/device";
 import { useUiSound } from "@/lib/sounds/useUiSound";
 import Counter from "@/components/reactbits/Counter";
-import GlareHover from "@/components/reactbits/GlareHover";
 import RubberSegment, { type RubberSegmentItem } from "@/components/reactbits/RubberSegment";
-import SpotlightCard from "@/components/reactbits/SpotlightCard";
 import StatusMark, { type StatusMarkStatus } from "@/components/reactbits/StatusMark";
 import Stepper, { Step } from "@/components/reactbits/Stepper";
 import { SubjectCardListSkeleton } from "@/components/PageSkeletons";
@@ -96,7 +94,7 @@ const SPLIT_UP_PRESETS: SplitUpPreset[] = [
         group: "internal",
         maxRaw: 25,
         weight: 25,
-        color: "#C81E32",
+        color: "#9B6BFF",
       },
       {
         key: "cia2",
@@ -105,7 +103,7 @@ const SPLIT_UP_PRESETS: SplitUpPreset[] = [
         group: "internal",
         maxRaw: 25,
         weight: 25,
-        color: "#D4A373",
+        color: "#3B48F6",
       },
       {
         key: "end_sem",
@@ -130,7 +128,7 @@ const SPLIT_UP_PRESETS: SplitUpPreset[] = [
         group: "end",
         maxRaw: 100,
         weight: 100,
-        color: "#C81E32",
+        color: "#9B6BFF",
       },
     ],
   },
@@ -151,7 +149,7 @@ function toDraftRows(components: SubjectComponent[]): SplitUpRowDraft[] {
     group: comp.group,
     maxRawText: String(comp.maxRaw),
     weightText: String(comp.weight),
-    color: comp.color ?? "#C81E32",
+    color: comp.color ?? "#9B6BFF",
     hasSubItems: Boolean(comp.subItems && comp.subItems.count > 0),
     subCountText: String(comp.subItems?.count ?? 5),
     subMaxEachText: String(comp.subItems?.maxEach ?? 15),
@@ -279,7 +277,7 @@ function parseAndValidateRows(rows: SplitUpRowDraft[]):
       group: row.group,
       maxRaw,
       weight,
-      color: row.color || "#C81E32",
+      color: row.color || "#9B6BFF",
       ...(subItems ? { subItems } : {}),
     });
   }
@@ -406,7 +404,7 @@ function SplitUpBuilder({
         group: "internal",
         maxRawText: "10",
         weightText: "10",
-        color: "#C81E32",
+        color: "#9B6BFF",
         hasSubItems: false,
         subCountText: "5",
         subMaxEachText: "15",
@@ -426,28 +424,18 @@ function SplitUpBuilder({
           </p>
           <div className="grid gap-2.5 sm:grid-cols-2">
             {SPLIT_UP_PRESETS.map((preset) => (
-              <GlareHover
+              <button
                 key={preset.id}
-                width="100%"
-                borderRadius="12px"
-                background="rgba(28, 28, 32, 0.78)"
-                borderColor="rgba(200, 30, 50, 0.28)"
-                glareColor="#E03E52"
-                glareOpacity={0.28}
-                className="w-full"
+                type="button"
+                onClick={() => {
+                  onChange(toDraftRows(preset.components));
+                  onSoundTick?.();
+                }}
+                className="btn-press flex h-full w-full flex-col items-start rounded-xl border border-white/10 bg-[#36353B] px-3.5 py-2.5 text-left transition-colors hover:border-[#9B6BFF]/50 hover:bg-[#3F3E45]"
               >
-                <button
-                  type="button"
-                  onClick={() => {
-                    onChange(toDraftRows(preset.components));
-                    onSoundTick?.();
-                  }}
-                  className="flex h-full w-full flex-col items-start px-3.5 py-2.5 text-left transition-colors hover:bg-white/[0.04]"
-                >
-                  <span className="text-xs font-semibold text-white">{preset.title}</span>
-                  <span className="mt-0.5 font-mono text-[10px] text-white/55">{preset.subtitle}</span>
-                </button>
-              </GlareHover>
+                <span className="text-xs font-semibold text-[#F4F4F6]">{preset.title}</span>
+                <span className="mt-0.5 font-mono text-[10px] text-[#A8A8B3]">{preset.subtitle}</span>
+              </button>
             ))}
           </div>
         </div>
@@ -578,10 +566,10 @@ function SplitUpBuilder({
                   className="glass-input h-9 px-2 text-left font-mono text-xs"
                   style={{ textAlign: "left" }}
                 >
-                  <option value="internal" className="bg-[#161618] text-white">
+                  <option value="internal" className="bg-[#2C2B30] text-white">
                     Internal
                   </option>
-                  <option value="end" className="bg-[#161618] text-white">
+                  <option value="end" className="bg-[#2C2B30] text-white">
                     End Sem
                   </option>
                 </select>
@@ -626,7 +614,7 @@ function SplitUpBuilder({
                     updateRow(row.id, { hasSubItems: e.target.checked });
                     onSoundTick?.();
                   }}
-                  className="h-3.5 w-3.5 rounded border-white/25 bg-white/10 accent-[#C81E32] text-[#C81E32]"
+                  className="h-3.5 w-3.5 rounded border-white/25 bg-white/10 accent-[#3B48F6] text-[#3B48F6]"
                 />
                 <span>Has sub-items (e.g. 5×15 MCQs or Quizzes)</span>
               </label>
@@ -671,10 +659,10 @@ function SplitUpBuilder({
                       className="glass-input h-8 px-2 text-left font-mono text-xs"
                       style={{ textAlign: "left" }}
                     >
-                      <option value="avg" className="bg-[#161618] text-white">
+                      <option value="avg" className="bg-[#2C2B30] text-white">
                         avg (scaled)
                       </option>
-                      <option value="sum" className="bg-[#161618] text-white">
+                      <option value="sum" className="bg-[#2C2B30] text-white">
                         sum (scaled)
                       </option>
                     </select>
@@ -704,7 +692,7 @@ function SplitUpBuilder({
           type="button"
           onClick={addRow}
           disabled={rows.length >= 16}
-          className="btn-press inline-flex h-9 items-center gap-1.5 rounded-xl border border-[#C81E32]/45 bg-[#C81E32]/20 px-3.5 font-mono text-xs font-semibold text-white transition-colors hover:bg-[#C81E32]/35 disabled:opacity-40"
+          className="btn-press inline-flex h-9 items-center gap-1.5 rounded-xl border border-[#3B48F6]/50 bg-[#3B48F6]/20 px-3.5 font-mono text-xs font-semibold text-white transition-colors hover:bg-[#3B48F6]/35 disabled:opacity-40"
         >
           + Add Component
         </button>
@@ -724,8 +712,8 @@ function SplitUpBuilder({
 }
 
 const SUBJECT_CARD_STYLE = {
-  "--accent": "#C81E32",
-  "--glow": "rgba(200,30,50,0.38)",
+  "--accent": "#9B6BFF",
+  "--glow": "rgba(155,107,255,0.36)",
 } as CSSProperties;
 
 interface SubjectCardRowProps {
@@ -758,9 +746,7 @@ const SubjectCardRow = memo(function SubjectCardRow({
   );
 
   return (
-    <SpotlightCard
-      spotlightColor="#C81E32"
-      intensity={0.26}
+    <div
       className="glass-card p-4 sm:p-5"
       style={SUBJECT_CARD_STYLE}
     >
@@ -784,7 +770,7 @@ const SubjectCardRow = memo(function SubjectCardRow({
               {subject.short_name}
             </span>
             {subject.is_custom && (
-              <span className="rounded-full border border-[#C81E32]/40 bg-[#C81E32]/20 px-2 py-0.5 font-mono text-[10px] text-white">
+              <span className="rounded-full border border-[#9B6BFF]/45 bg-[#9B6BFF]/20 px-2 py-0.5 font-mono text-[10px] text-white">
                 Custom
               </span>
             )}
@@ -815,7 +801,7 @@ const SubjectCardRow = memo(function SubjectCardRow({
                   {comp.maxRaw !== comp.weight ? `/${comp.maxRaw}` : ""}
                 </span>
                 {comp.subItems && (
-                  <span className="text-[#FCA5A5]">
+                  <span className="text-[#B794FF]">
                     ({comp.subItems.count}×{comp.subItems.maxEach})
                   </span>
                 )}
@@ -842,7 +828,7 @@ const SubjectCardRow = memo(function SubjectCardRow({
           </button>
         </div>
       </div>
-    </SpotlightCard>
+    </div>
   );
 });
 
@@ -1569,7 +1555,7 @@ export default function SubjectEditorClient({
           <button
             type="button"
             onClick={() => (wizardOpen ? setWizardOpen(false) : openWizard(activeTrimester))}
-            className="btn-press inline-flex h-10 shrink-0 items-center gap-2 rounded-xl border border-[#C81E32]/50 bg-[#C81E32] px-4 font-mono text-xs font-semibold text-white shadow-[0_0_20px_rgba(200,30,50,0.28)] transition-colors hover:bg-[#B91C1C]"
+            className="btn-press inline-flex h-10 shrink-0 items-center gap-2 rounded-xl border border-[#3B48F6]/60 bg-[#3B48F6] px-4 font-mono text-xs font-semibold text-white shadow-[0_0_20px_rgba(59,72,246,0.35)] transition-colors hover:bg-[#303CE0]"
           >
             {wizardOpen ? "Close Wizard" : "+ Add Subject"}
           </button>
@@ -1593,7 +1579,7 @@ export default function SubjectEditorClient({
           <div className="flex items-center gap-2">
             <Link
               href="/recover?force=true"
-              className="inline-flex h-8 items-center rounded-full border border-[#C81E32]/45 bg-[#C81E32]/20 px-3 font-mono text-[11px] font-semibold text-white hover:bg-[#C81E32]/35"
+              className="inline-flex h-8 items-center rounded-full border border-[#3B48F6]/50 bg-[#3B48F6]/20 px-3 font-mono text-[11px] font-semibold text-white hover:bg-[#3B48F6]/35"
             >
               Recover
             </Link>
@@ -1652,7 +1638,7 @@ export default function SubjectEditorClient({
             size={16}
             label={bannerStatus.text}
             fontSize={12}
-            color="#E03E52"
+            color="#9B6BFF"
             doneColor="#4ADE80"
             errorColor="#F87171"
           />
@@ -1678,8 +1664,8 @@ export default function SubjectEditorClient({
               persistTrimester(num);
               playTick();
             }}
-            trackColor="#1E1E22"
-            thumbColor="#C81E32"
+            trackColor="#26252B"
+            thumbColor="#3B48F6"
             textColor="#ffffff"
             activeTextColor="#ffffff"
             size="md"
@@ -1701,7 +1687,7 @@ export default function SubjectEditorClient({
           type="button"
           onClick={handleAddTrimester}
           disabled={nextAvailableTrimester === null}
-          className="btn-press inline-flex h-8 shrink-0 items-center gap-1 rounded-xl border border-white/15 bg-[#1C1C20] px-3 font-mono text-[11px] font-medium text-white/85 transition-colors hover:border-[#C81E32]/50 hover:bg-[#C81E32]/20 hover:text-white disabled:opacity-40"
+          className="btn-press inline-flex h-8 shrink-0 items-center gap-1 rounded-xl border border-white/12 bg-[#36353B] px-3 font-mono text-[11px] font-medium text-[#F4F4F6] transition-colors hover:border-[#9B6BFF]/50 hover:bg-[#3F3E45] hover:text-white disabled:opacity-40"
         >
           + Add Trimester
           {nextAvailableTrimester !== null ? ` (T${nextAvailableTrimester})` : " (Max 12)"}
@@ -1743,7 +1729,7 @@ export default function SubjectEditorClient({
             key={wizardKey}
             indicator="numbers"
             theme="dark"
-            accentColor="#C81E32"
+            accentColor="#3B48F6"
             width="100%"
             linear={true}
             step={wizardStep}
@@ -1810,7 +1796,7 @@ export default function SubjectEditorClient({
                   <button
                     type="button"
                     onClick={() => resetWizardForm(activeTrimester)}
-                    className="btn-press rounded-xl border border-[#C81E32]/50 bg-[#C81E32] px-4 py-2 font-mono text-xs font-semibold text-white hover:bg-[#B91C1C]"
+                    className="btn-press rounded-xl border border-[#3B48F6]/60 bg-[#3B48F6] px-4 py-2 font-mono text-xs font-semibold text-white hover:bg-[#303CE0]"
                   >
                     + Add Another Subject
                   </button>
@@ -1827,7 +1813,7 @@ export default function SubjectEditorClient({
             style={
               {
                 "--stepper-frame": "rgba(24, 24, 27, 0.88)",
-                "--stepper-frame-edge": "rgba(200, 30, 50, 0.28)",
+                "--stepper-frame-edge": "rgba(255, 255, 255, 0.10)",
               } as CSSProperties
             }
           >
@@ -1905,7 +1891,7 @@ export default function SubjectEditorClient({
                       style={{ textAlign: "left" }}
                     >
                       {Array.from({ length: 12 }, (_, i) => i + 1).map((t) => (
-                        <option key={t} value={t} className="bg-[#161618] text-white">
+                        <option key={t} value={t} className="bg-[#2C2B30] text-white">
                           Trimester {t}
                         </option>
                       ))}
@@ -2019,7 +2005,7 @@ export default function SubjectEditorClient({
                         : "Ready to create subject"
                     }
                     fontSize={12}
-                    color="#E03E52"
+                    color="#9B6BFF"
                     doneColor="#4ADE80"
                     errorColor="#F87171"
                   />
@@ -2064,7 +2050,7 @@ export default function SubjectEditorClient({
             <button
               type="button"
               onClick={() => openWizard(activeTrimester)}
-              className="btn-press mt-4 inline-flex h-9 items-center gap-1.5 rounded-xl border border-[#C81E32]/50 bg-[#C81E32] px-4 font-mono text-xs font-semibold text-white hover:bg-[#B91C1C]"
+              className="btn-press mt-4 inline-flex h-9 items-center gap-1.5 rounded-xl border border-[#3B48F6]/60 bg-[#3B48F6] px-4 font-mono text-xs font-semibold text-white hover:bg-[#303CE0]"
             >
               + Add Subject to Trimester {activeTrimester}
             </button>
@@ -2111,15 +2097,13 @@ export default function SubjectEditorClient({
               {archivedSubjects.map((subject) => {
                 const color = getSubjectColor(subject.code, subject.color_hex);
                 return (
-                  <SpotlightCard
+                  <div
                     key={subject.code}
-                    spotlightColor="#C81E32"
-                    intensity={0.18}
                     className="glass-card p-4 opacity-85"
                     style={
                       {
-                        "--accent": "#C81E32",
-                        "--glow": "rgba(200,30,50,0.32)",
+                        "--accent": "#9B6BFF",
+                        "--glow": "rgba(155,107,255,0.28)",
                       } as CSSProperties
                     }
                   >
@@ -2157,7 +2141,7 @@ export default function SubjectEditorClient({
                         </button>
                       </div>
                     </div>
-                  </SpotlightCard>
+                  </div>
                 );
               })}
             </div>
@@ -2178,7 +2162,7 @@ export default function SubjectEditorClient({
             }
           }}
         >
-          <div className="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-2xl border border-[#C81E32]/30 bg-[#161618] p-5 shadow-2xl sm:p-6">
+          <div className="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-2xl border border-white/10 bg-[#2C2B30] p-5 shadow-2xl sm:p-6">
             <div className="mb-4 flex items-start justify-between gap-3">
               <div>
                 <p className="font-mono text-[10px] uppercase tracking-widest text-white/45">
@@ -2264,7 +2248,7 @@ export default function SubjectEditorClient({
                     style={{ textAlign: "left" }}
                   >
                     {Array.from({ length: 12 }, (_, i) => i + 1).map((t) => (
-                      <option key={t} value={t} className="bg-[#161618] text-white">
+                      <option key={t} value={t} className="bg-[#2C2B30] text-white">
                         Trimester {t}
                       </option>
                     ))}
@@ -2289,7 +2273,7 @@ export default function SubjectEditorClient({
                 className={`rounded-xl border px-3.5 py-2.5 text-xs ${
                   editSafetyChange.reducedMaxRaw || editSafetyChange.changedComponents
                     ? "border-amber-400/35 bg-amber-500/12 text-amber-100"
-                    : "border-[#C81E32]/30 bg-[#C81E32]/12 text-white"
+                    : "border-[#9B6BFF]/35 bg-[#9B6BFF]/14 text-white"
                 }`}
               >
                 <p className="font-semibold">
@@ -2386,7 +2370,7 @@ export default function SubjectEditorClient({
                       : "Ready"
                   }
                   fontSize={12}
-                  color="#E03E52"
+                  color="#9B6BFF"
                   doneColor="#4ADE80"
                   errorColor="#F87171"
                 />
@@ -2402,7 +2386,7 @@ export default function SubjectEditorClient({
                   <button
                     type="submit"
                     disabled={editStatus === "running" || mutationsBlocked}
-                    className="btn-press h-9 rounded-xl border border-[#C81E32]/50 bg-[#C81E32] px-4 font-mono text-xs font-semibold text-white hover:bg-[#B91C1C] disabled:cursor-not-allowed disabled:opacity-50"
+                    className="btn-press h-9 rounded-xl border border-[#3B48F6]/60 bg-[#3B48F6] px-4 font-mono text-xs font-semibold text-white hover:bg-[#303CE0] disabled:cursor-not-allowed disabled:opacity-50"
                   >
                     {editStatus === "running" ? "Saving…" : "Save Changes"}
                   </button>
@@ -2424,7 +2408,7 @@ export default function SubjectEditorClient({
             if (e.target === e.currentTarget && !purgeBusy) setPurgeTarget(null);
           }}
         >
-          <div className="w-full max-w-md rounded-2xl border border-[#C81E32]/40 bg-[#161618] p-5 shadow-2xl">
+          <div className="w-full max-w-md rounded-2xl border border-white/12 bg-[#2C2B30] p-5 shadow-2xl">
             <h2 id="purge-subject-title" className="font-serif text-lg font-bold text-white">
               Permanently Delete {purgeTarget.code}?
             </h2>
@@ -2468,7 +2452,7 @@ export default function SubjectEditorClient({
             }
           }}
         >
-          <div className="w-full max-w-md rounded-2xl border border-[#C81E32]/30 bg-[#161618] p-5 shadow-2xl sm:p-6">
+          <div className="w-full max-w-md rounded-2xl border border-white/10 bg-[#2C2B30] p-5 shadow-2xl sm:p-6">
             <p className="font-mono text-[10px] uppercase tracking-widest text-rose-300/80">
               Confirm Curriculum Reset
             </p>
@@ -2495,7 +2479,7 @@ export default function SubjectEditorClient({
                 size={16}
                 label={resetStatus === "running" ? "Resetting…" : "Requires confirmation"}
                 fontSize={11}
-                color="#E03E52"
+                color="#9B6BFF"
                 doneColor="#4ADE80"
                 errorColor="#F87171"
               />

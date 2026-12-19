@@ -10,7 +10,7 @@ const PillNav = dynamic(() => import('@/components/reactbits/PillNav'), {
   ssr: false,
   loading: () => (
     <div
-      className="h-[52px] w-full rounded-full border border-white/10 bg-[#161618]/90 backdrop-blur-md"
+      className="h-[52px] w-full rounded-full border border-white/10 bg-[#2C2B30]/92 backdrop-blur-md"
       aria-hidden="true"
     />
   ),
@@ -24,7 +24,7 @@ const NAV_ITEMS: PillNavItem[] = [
 
 function BrandEmblem() {
   return (
-    <svg viewBox="0 0 256 256" fill="#C81E32" aria-hidden="true">
+    <svg viewBox="0 0 256 256" fill="#9B6BFF" aria-hidden="true">
       <path d="M128 24 A104 104 0 1 1 24 128 H58 A70 70 0 1 0 128 58 Z" />
       <path d="M30.27 92.43 A104 104 0 0 1 92.43 30.27 L100.64 52.82 A80 80 0 0 0 52.82 100.64 Z" />
       <path d="M80 152 L88 144 L112 168 L104 176 Z" />
@@ -69,10 +69,10 @@ export default function BottomPillNav() {
         itemStyle="pill"
         hoverEffect="fill"
         indicator="dot"
-        barColor="rgba(22, 22, 24, 0.90)"
-        highlightColor="#C81E32"
+        barColor="rgba(44, 43, 48, 0.92)"
+        highlightColor="#3B48F6"
         highlightTextColor="#FFFFFF"
-        textColor="#FFFFFF"
+        textColor="#F4F4F6"
         bounce={0.3}
         stretch={0.5}
         collapse="auto"

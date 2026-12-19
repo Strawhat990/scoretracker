@@ -306,7 +306,7 @@ function attachNavigationGuards(
         overrideBrowserWindowOptions: {
           parent: mainWindow ?? undefined,
           autoHideMenuBar: true,
-          backgroundColor: "#161618",
+          backgroundColor: "#232227",
           ...(windowIcon ? { icon: windowIcon } : {}),
           webPreferences: buildHardenedWebPreferences(ses),
         },
@@ -350,7 +350,7 @@ function createWindow(savedState: WindowState | null) {
     ...(windowIcon ? { icon: windowIcon } : {}),
     // macOS: use system title bar so window feels native on all platforms
     titleBarStyle: process.platform === "darwin" ? "hiddenInset" : "default",
-    backgroundColor: "#161618", // Charcoal Black — matches theme with no flash on load
+    backgroundColor: "#232227", // Charcoal Black — matches theme with no flash on load
     webPreferences: buildHardenedWebPreferences(ses),
   });
 

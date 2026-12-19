@@ -6,8 +6,8 @@ export const EXTRA_ITEMS = [
     shortLabel: "MEN",
     adminLabel: "Mentoring",
     max: 50,
-    accent: "#C81E32",
-    glow: "rgba(200,30,50,0.42)",
+    accent: "#9B6BFF",
+    glow: "rgba(155,107,255,0.38)",
   },
   {
     key: "aim",
@@ -16,8 +16,8 @@ export const EXTRA_ITEMS = [
     shortLabel: "AIM",
     adminLabel: "AIM",
     max: 100,
-    accent: "#D4A373",
-    glow: "rgba(212,163,115,0.42)",
+    accent: "#00C8FF",
+    glow: "rgba(0,200,255,0.36)",
   },
   {
     key: "mentoring_t2",
@@ -26,8 +26,8 @@ export const EXTRA_ITEMS = [
     shortLabel: "MEN",
     adminLabel: "Mentoring",
     max: 50,
-    accent: "#C81E32",
-    glow: "rgba(200,30,50,0.42)",
+    accent: "#9B6BFF",
+    glow: "rgba(155,107,255,0.38)",
   },
   {
     key: "scp",
@@ -36,8 +36,8 @@ export const EXTRA_ITEMS = [
     shortLabel: "SCP",
     adminLabel: "Social Concern Project",
     max: 100,
-    accent: "#D4A373",
-    glow: "rgba(212,163,115,0.42)",
+    accent: "#00C8FF",
+    glow: "rgba(0,200,255,0.36)",
   },
 ] as const;
 

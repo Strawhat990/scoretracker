@@ -12,10 +12,7 @@ import {
 } from "@/lib/device";
 import { useUiSound } from "@/lib/sounds/useUiSound";
 import { DEV_PREVIEW_DASHBOARD, IS_DEV_UI_PREVIEW } from "@/lib/previewData";
-import BorderGlow from "@/components/reactbits/BorderGlow";
 import RubberSegment, { type RubberSegmentItem } from "@/components/reactbits/RubberSegment";
-import SpotlightCard from "@/components/reactbits/SpotlightCard";
-import StarBorder from "@/components/reactbits/StarBorder";
 import StatusMark, { type StatusMarkStatus } from "@/components/reactbits/StatusMark";
 
 const CATEGORY_ITEMS: RubberSegmentItem[] = [
@@ -339,16 +336,8 @@ export default function SupportClient() {
         </div>
       )}
 
-      {/* Main Support Query Form inside BorderGlow */}
-      <BorderGlow
-        borderRadius={22}
-        backgroundColor="rgba(24, 24, 27, 0.85)"
-        colors={["#C81E32", "#991B1B", "#E03E52"]}
-        glowColor="353 74 45"
-        glowIntensity={0.65}
-        glowRadius={32}
-        className="mb-6"
-      >
+      {/* Main Support Query Form */}
+      <div className="glass-card mb-6 rounded-[22px] bg-[#2C2B30]/95">
         <form onSubmit={handleSubmit} noValidate className="p-5 sm:p-7">
           <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
             <div>
@@ -425,8 +414,8 @@ export default function SupportClient() {
                   setCategory(val as SupportCategory);
                   playTick();
                 }}
-                trackColor="#1E1E22"
-                thumbColor="#C81E32"
+                trackColor="#26252B"
+                thumbColor="#3B48F6"
                 textColor="#ffffff"
                 activeTextColor="#ffffff"
                 size="md"
@@ -445,13 +434,13 @@ export default function SupportClient() {
             </div>
 
             {category === "sync_recovery" && (
-              <div className="mt-3 flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-[#C81E32]/35 bg-[#C81E32]/12 px-3.5 py-2.5">
+              <div className="mt-3 flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-[#9B6BFF]/35 bg-[#9B6BFF]/12 px-3.5 py-2.5">
                 <p className="text-xs text-white">
                   Have your Registration No. + Recovery PIN or Backup Recovery Key?
                 </p>
                 <Link
                   href="/recover?force=true"
-                  className="btn-press inline-flex h-8 shrink-0 items-center justify-center rounded-lg border border-[#C81E32]/50 bg-[#C81E32] px-3 font-mono text-[11px] font-semibold text-white transition-colors hover:bg-[#B91C1C]"
+                  className="btn-press inline-flex h-8 shrink-0 items-center justify-center rounded-lg border border-[#3B48F6]/60 bg-[#3B48F6] px-3 font-mono text-[11px] font-semibold text-white transition-colors hover:bg-[#303CE0]"
                 >
                   Restore existing account (PIN / Recovery Key) →
                 </Link>
@@ -603,42 +592,33 @@ export default function SupportClient() {
             <p className="text-[11px] text-white/45">
               Device/profile link is attached automatically if available to speed up recovery checks.
             </p>
-            <StarBorder
+            <button
               type="submit"
               disabled={submitStatus === "running"}
-              color="#C81E32"
-              trailColor="#E03E52"
-              backgroundColor="#161618"
-              borderColor="rgba(200, 30, 50, 0.45)"
-              textColor="#FFFFFF"
-              radius={12}
-              thickness={1.5}
-              className="btn-press w-full px-6 py-3 text-sm font-semibold sm:w-auto"
+              className="btn-press inline-flex w-full items-center justify-center gap-2 rounded-xl border border-[#3B48F6]/65 bg-[#3B48F6] px-6 py-3 text-sm font-semibold text-white shadow-[0_8px_24px_-8px_rgba(59,72,246,0.55)] transition-colors hover:bg-[#303CE0] disabled:cursor-wait disabled:opacity-60 sm:w-auto"
             >
               <StatusMark
                 status={submitStatus}
                 strike={false}
                 size={16}
-                color="#E03E52"
-                doneColor="#4ADE80"
-                errorColor="#F87171"
+                color="#FFFFFF"
+                doneColor="#2DD4A3"
+                errorColor="#FB7185"
               />
               <span>{submitStatus === "running" ? "Sending Query…" : "Submit Support Query"}</span>
-            </StarBorder>
+            </button>
           </div>
         </form>
-      </BorderGlow>
+      </div>
 
-      {/* Direct Email Fallback Card inside SpotlightCard */}
-      <SpotlightCard
-        spotlightColor="#C81E32"
-        intensity={0.22}
+      {/* Direct Email Fallback Card */}
+      <div
         className="glass-card p-5 sm:p-6"
-        style={{ ["--accent" as string]: "#C81E32", ["--glow" as string]: "rgba(200,30,50,0.35)" } as CSSProperties}
+        style={{ ["--accent" as string]: "#00C8FF", ["--glow" as string]: "rgba(0,200,255,0.32)" } as CSSProperties}
       >
         <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
           <div className="min-w-0">
-            <p className="font-mono text-[10px] uppercase tracking-widest text-[#FCA5A5]">
+            <p className="font-mono text-[10px] uppercase tracking-widest text-[#B794FF]">
               Direct Contact Fallback
             </p>
             <h2 className="mt-1 font-serif text-base font-bold text-white">
@@ -689,7 +669,7 @@ export default function SupportClient() {
               <button
                 type="button"
                 onClick={handleCopyEmail}
-                className="btn-press inline-flex h-9 items-center justify-center gap-1.5 rounded-xl border border-[#C81E32]/50 bg-[#C81E32] px-3.5 font-mono text-xs font-semibold text-white transition-colors hover:bg-[#B91C1C]"
+                className="btn-press inline-flex h-9 items-center justify-center gap-1.5 rounded-xl border border-[#3B48F6]/60 bg-[#3B48F6] px-3.5 font-mono text-xs font-semibold text-white transition-colors hover:bg-[#303CE0]"
               >
                 {copiedEmail === "copied"
                   ? "Copied!"
@@ -716,12 +696,12 @@ export default function SupportClient() {
           </span>
           <Link
             href="/recover?force=true"
-            className="font-mono text-[11px] font-medium text-white underline decoration-[#C81E32] underline-offset-4 transition-colors hover:text-[#FCA5A5]"
+            className="font-mono text-[11px] font-medium text-white underline decoration-[#00C8FF] underline-offset-4 transition-colors hover:text-[#5CE1FF]"
           >
             Restore existing account (PIN / Recovery Key) →
           </Link>
         </div>
-      </SpotlightCard>
+      </div>
     </main>
   );
 }

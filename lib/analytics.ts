@@ -38,38 +38,38 @@ export interface AnalyticsStackKey {
 }
 
 const COMP_COLOR_PALETTE = [
-  "#C81E32",
-  "#D4A373",
-  "#D49A3A",
-  "#E05A6D",
-  "#94A3B8",
-  "#6B9E8A",
-  "#C96A4B",
-  "#B8869B",
+  "#9B6BFF",
+  "#3B48F6",
+  "#00C8FF",
+  "#2DD4A3",
+  "#6E6E76",
+  "#C084FC",
+  "#6366F1",
+  "#FBBF24",
 ] as const;
 
 export const COMPS: CompDef[] = [
-  { key: "cia1", label: "CIA 1", shortLabel: "CIA1", max: MAX.cia1, color: "#C81E32" },
-  { key: "cia2", label: "CIA 2", shortLabel: "CIA2", max: MAX.cia2, color: "#D4A373" },
-  { key: "class_participation", label: "Class Part", shortLabel: "CP", max: MAX.class_participation, color: "#D49A3A" },
-  { key: "cia3", label: "CIA 3", shortLabel: "CIA3", max: MAX.cia3, color: "#E05A6D" },
-  { key: "end_sem", label: "End Sem", shortLabel: "END", max: MAX.end_sem_scaled, color: "#94A3B8" },
+  { key: "cia1", label: "CIA 1", shortLabel: "CIA1", max: MAX.cia1, color: "#9B6BFF" },
+  { key: "cia2", label: "CIA 2", shortLabel: "CIA2", max: MAX.cia2, color: "#3B48F6" },
+  { key: "class_participation", label: "Class Part", shortLabel: "CP", max: MAX.class_participation, color: "#00C8FF" },
+  { key: "cia3", label: "CIA 3", shortLabel: "CIA3", max: MAX.cia3, color: "#2DD4A3" },
+  { key: "end_sem", label: "End Sem", shortLabel: "END", max: MAX.end_sem_scaled, color: "#6E6E76" },
 ];
 
 export const STACK_KEYS = [
-  { key: "cia1", label: "CIA1", color: "#C81E32" },
-  { key: "cia2", label: "CIA2", color: "#D4A373" },
-  { key: "cp", label: "CP", color: "#D49A3A" },
-  { key: "cia3", label: "CIA3", color: "#E05A6D" },
-  { key: "end", label: "END", color: "#94A3B8" },
+  { key: "cia1", label: "CIA1", color: "#9B6BFF" },
+  { key: "cia2", label: "CIA2", color: "#3B48F6" },
+  { key: "cp", label: "CP", color: "#00C8FF" },
+  { key: "cia3", label: "CIA3", color: "#2DD4A3" },
+  { key: "end", label: "END", color: "#6E6E76" },
 ] as const;
 
 const LEGACY_COMP_COLORS: Record<string, string> = {
-  cia1: "#C81E32",
-  cia2: "#D4A373",
-  class_participation: "#D49A3A",
-  cia3: "#E05A6D",
-  end_sem: "#94A3B8",
+  cia1: "#9B6BFF",
+  cia2: "#3B48F6",
+  class_participation: "#00C8FF",
+  cia3: "#2DD4A3",
+  end_sem: "#6E6E76",
 };
 
 export function toStackKey(compKey: string): string {
@@ -683,5 +683,5 @@ export function barTextColor(hex: string): string {
   const g = parseInt(h.slice(2, 4), 16) / 255;
   const b = parseInt(h.slice(4, 6), 16) / 255;
   const lum = 0.2126 * r + 0.7152 * g + 0.0722 * b;
-  return lum > 0.42 ? "#161618" : "#ffffff";
+  return lum > 0.42 ? "#0E1117" : "#FFFFFF";
 }

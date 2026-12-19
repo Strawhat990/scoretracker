@@ -13,7 +13,6 @@ import {
   getSubItemKeys,
 } from "@/lib/grading";
 import { getSubjectColor } from "@/lib/subjectColors";
-import SpotlightCard from "@/components/reactbits/SpotlightCard";
 import MarkInput from "./MarkInput";
 import ProgressSeal from "./ProgressSeal";
 
@@ -49,8 +48,8 @@ function formatNum(value: number): string {
 const STAGGER_CARD_STYLES: CSSProperties[] = [0, 50, 100, 150].map(
   (ms) =>
     ({
-      "--accent": "#C81E32",
-      "--glow": "rgba(200,30,50,0.38)",
+      "--accent": "#9B6BFF",
+      "--glow": "rgba(155,107,255,0.36)",
       "--delay": `${ms}ms`,
     }) as CSSProperties
 );
@@ -269,15 +268,10 @@ function SubjectCard({
   };
 
   return (
-      <SpotlightCard
-        className={`glass-card rounded-card card-enter p-0 ${open ? "is-open" : ""}`}
-        style={cardStyle}
-        spotlightColor="#C81E32"
-        intensity={0.28}
-        spotlightSize={260}
-        borderGlow={0.55}
-        theme="dark"
-      >
+    <div
+      className={`glass-card rounded-card card-enter p-0 ${open ? "is-open" : ""}`}
+      style={cardStyle}
+    >
       {/* Header row — always visible, tap to expand */}
       <button
         type="button"
@@ -412,7 +406,7 @@ function SubjectCard({
           </div>
         </div>
       </div>{/* end accordion-grid */}
-    </SpotlightCard>
+    </div>
   );
 }
 

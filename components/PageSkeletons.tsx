@@ -9,7 +9,7 @@ function SegmentSkeleton({
 }) {
   return (
     <div
-      className={`inline-flex h-[42px] items-center gap-1 rounded-full border border-white/10 bg-[#1E1E22]/90 p-1 ${widthClass}`}
+      className={`inline-flex h-[42px] items-center gap-1 rounded-full border border-white/10 bg-[#2C2B30]/92 p-1 ${widthClass}`}
     >
       <div className="skeleton h-[34px] flex-1 rounded-full" />
       {Array.from({ length: Math.max(1, slots - 1) }).map((_, i) => (
@@ -46,7 +46,7 @@ export function DashboardSkeleton({
               Philip Samuel Rajan A Y
             </span>
           </span>
-          <span className="rounded-full border border-[#C81E32]/40 bg-[#C81E32]/20 px-2 py-0.5 font-mono text-[10px] font-semibold text-white">
+          <span className="rounded-full border border-[#9B6BFF]/45 bg-[#9B6BFF]/20 px-2 py-0.5 font-mono text-[10px] font-semibold text-[#F4F4F6]">
             1MBA J
           </span>
         </div>
@@ -128,7 +128,7 @@ export function DashboardSkeleton({
         <aside className="hidden lg:block">
           <div className="space-y-4">
             {/* BorderGlow Overall Card */}
-            <div className="glass-card--static rounded-[20px] border-[#C81E32]/25 p-5">
+            <div className="glass-card--static rounded-[20px] border-white/10 p-5">
               <div className="skeleton mb-2 h-2.5 w-28 rounded" />
               <div className="skeleton mb-3 h-4 w-32 rounded" />
               <div className="mb-3 flex items-end gap-2">

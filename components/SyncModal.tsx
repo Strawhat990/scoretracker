@@ -21,8 +21,8 @@ interface SyncModalProps {
   onRecoveryKeyGenerated?: () => void;
 }
 
-const ACCENT = "#C81E32";
-const GLOW = "rgba(200,30,50,0.45)";
+const ACCENT = "#9B6BFF";
+const GLOW = "rgba(155,107,255,0.38)";
 
 function formatCountdown(seconds: number): string {
   const m = Math.floor(seconds / 60);
@@ -274,7 +274,7 @@ export default function SyncModal({
             {code ? (
               <div
                 className="mb-4 rounded-[10px] border border-dashed px-3 py-4"
-                style={{ borderColor: "rgba(200,30,50,0.55)", background: "rgba(200,30,50,0.12)" }}
+                style={{ borderColor: "rgba(155,107,255,0.5)", background: "rgba(155,107,255,0.12)" }}
               >
                 <span
                   className="block select-all font-mono text-2xl font-semibold tracking-[0.28em] text-white sm:text-3xl sm:tracking-[0.3em]"
@@ -418,7 +418,7 @@ export default function SyncModal({
                           setFlushingEdits(false);
                         }
                       }}
-                      className="inline-flex h-7 items-center justify-center rounded-lg border border-[#C81E32]/45 bg-[#C81E32]/20 px-2.5 font-mono text-[11px] text-white hover:bg-[#C81E32]/30 disabled:opacity-50"
+                      className="inline-flex h-7 items-center justify-center rounded-lg border border-[#3B48F6]/50 bg-[#3B48F6]/20 px-2.5 font-mono text-[11px] text-white hover:bg-[#3B48F6]/35 disabled:opacity-50"
                     >
                       {flushingEdits ? "Syncing edits…" : "Sync local edits first"}
                     </button>
@@ -465,7 +465,7 @@ export default function SyncModal({
           <Link
             href="/recover?force=true"
             onClick={onClose}
-            className="inline-flex items-center justify-center gap-1 font-mono text-xs font-medium text-white underline decoration-[#C81E32] underline-offset-4 transition-colors hover:text-[#FCA5A5]"
+            className="inline-flex items-center justify-center gap-1 font-mono text-xs font-medium text-white underline decoration-[#00C8FF] underline-offset-4 transition-colors hover:text-[#5CE1FF]"
           >
             Restore existing account (PIN / Recovery Key) →
           </Link>

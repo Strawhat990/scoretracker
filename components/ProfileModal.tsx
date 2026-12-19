@@ -88,8 +88,8 @@ interface ProfileDraft {
   regNo?: string;
 }
 
-const ACCENT = "#C81E32";
-const GLOW = "rgba(200,30,50,0.45)";
+const ACCENT = "#9B6BFF";
+const GLOW = "rgba(155,107,255,0.38)";
 
 function readProfileDraft(): ProfileDraft | null {
   if (typeof window === "undefined") return null;
@@ -407,7 +407,7 @@ export default function ProfileModal({
         </p>
 
         {draftRestored && status !== "success" && (
-          <div className="mb-3 flex items-center justify-between gap-2 rounded-xl border border-[#C81E32]/40 bg-[#C81E32]/15 px-3 py-2 text-[11px] text-white">
+          <div className="mb-3 flex items-center justify-between gap-2 rounded-xl border border-[#9B6BFF]/40 bg-[#9B6BFF]/15 px-3 py-2 text-[11px] text-white">
             <span>Restored unsaved draft</span>
             <button
               type="button"
@@ -684,7 +684,7 @@ export default function ProfileModal({
                 type="button"
                 disabled={status === "loading" || !hasPayload || !pinValid}
                 onClick={() => void handleSave()}
-                className="inline-flex h-8 items-center justify-center rounded-lg border border-[#C81E32]/45 bg-[#C81E32]/20 px-3 font-mono text-[11px] font-medium text-white transition-colors hover:bg-[#C81E32]/35 disabled:opacity-40"
+                className="inline-flex h-8 items-center justify-center rounded-lg border border-[#3B48F6]/50 bg-[#3B48F6]/20 px-3 font-mono text-[11px] font-medium text-white transition-colors hover:bg-[#3B48F6]/35 disabled:opacity-40"
               >
                 {status === "loading" ? "Saving…" : "Save changes now"}
               </button>

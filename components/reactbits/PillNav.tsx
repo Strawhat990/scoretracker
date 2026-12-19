@@ -74,22 +74,22 @@ interface Engine {
 
 const THEMES: Record<string, Record<string, string>> = {
   dark: {
-    '--pn-surface': 'rgba(22, 22, 24, 0.88)',
-    '--pn-solid': '#161618',
-    '--pn-edge': 'rgba(200, 30, 50, 0.25)',
+    '--pn-surface': 'rgba(44, 43, 48, 0.92)',
+    '--pn-solid': '#2C2B30',
+    '--pn-edge': 'rgba(255, 255, 255, 0.10)',
     '--pn-rim': 'rgba(255, 255, 255, 0.06)',
-    '--pn-shadow': '0 22px 44px -20px rgba(0, 0, 0, 0.85), 0 6px 16px -8px rgba(0, 0, 0, 0.55)',
-    '--pn-text': 'rgba(255, 255, 255, 0.75)',
-    '--pn-strong': '#ffffff',
-    '--pn-pill': '#C81E32',
+    '--pn-shadow': '0 22px 44px -20px rgba(0, 0, 0, 0.72), 0 6px 16px -8px rgba(0, 0, 0, 0.45)',
+    '--pn-text': 'rgba(244, 244, 246, 0.72)',
+    '--pn-strong': '#f4f4f6',
+    '--pn-pill': '#3B48F6',
     '--pn-pill-ink': '#ffffff',
-    '--pn-pill-shadow': 'inset 0 1px 0 rgba(255, 255, 255, 0.18), 0 6px 16px -6px rgba(200, 30, 50, 0.45)',
-    '--pn-dot': '#C81E32',
-    '--pn-ring': 'rgba(200, 30, 50, 0.6)',
-    '--pn-row-hover': 'rgba(200, 30, 50, 0.18)',
-    '--pn-tile': '#1E1E22',
+    '--pn-pill-shadow': 'inset 0 1px 0 rgba(255, 255, 255, 0.18), 0 6px 18px -6px rgba(59, 72, 246, 0.50)',
+    '--pn-dot': '#00C8FF',
+    '--pn-ring': 'rgba(0, 200, 255, 0.6)',
+    '--pn-row-hover': 'rgba(155, 107, 255, 0.16)',
+    '--pn-tile': '#36353B',
     '--pn-tile-rim':
-      'inset 0 0 0 1px rgba(255, 255, 255, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 4px 10px -4px rgba(0, 0, 0, 0.7)'
+      'inset 0 0 0 1px rgba(255, 255, 255, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 4px 10px -4px rgba(0, 0, 0, 0.6)'
   },
   light: {
     '--pn-surface': 'rgba(240, 240, 243, 0.8)',

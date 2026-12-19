@@ -51,7 +51,7 @@ export default function AdminLogin({ configured = true }: AdminLoginProps) {
   return (
     <main className="mx-auto flex min-h-screen max-w-md flex-col items-center justify-center px-4">
       <div className="mb-7 text-center">
-        <p className="mb-1.5 font-mono text-[11px] uppercase tracking-widest text-[#FCA5A5]">
+        <p className="mb-1.5 font-mono text-[11px] uppercase tracking-widest text-[#B794FF]">
           MBA · Score Tracker
         </p>
         <h1 className="font-serif text-2xl font-bold text-white">Admin Console</h1>
@@ -147,7 +147,7 @@ export default function AdminLogin({ configured = true }: AdminLoginProps) {
           <button
             type="submit"
             disabled={loading || !configured || !username.trim() || !password}
-            className="btn-press inline-flex h-10 w-full items-center justify-center rounded-xl bg-[#C81E32] text-sm font-semibold text-white transition-colors hover:bg-[#B91C1C] disabled:cursor-not-allowed disabled:opacity-40"
+            className="btn-press inline-flex h-10 w-full items-center justify-center rounded-xl bg-[#3B48F6] text-sm font-semibold text-white transition-colors hover:bg-[#303CE0] disabled:cursor-not-allowed disabled:opacity-40"
           >
             {loading ? "Signing in…" : "Sign in"}
           </button>

@@ -9,46 +9,45 @@ export interface SubjectColorPreset {
   hex: string;
 }
 
-// One distinct muted, non-neon colour per subject for ProgressSeal rings
-// and analytics comparison, while all card boxes/glows stay unified in crimson.
+// One distinct colour per subject aligned to the matte graphite + violet/cobalt/cyan palette.
 export const SUBJECT_COLORS: Record<string, SubjectColor> = {
   // Trimester 1
-  MBA131: { accent: "#C81E32", glow: "rgba(200,30,50,0.45)",   soft: "rgba(200,30,50,0.12)"   }, // crimson
-  MBA132: { accent: "#D4A373", glow: "rgba(212,163,115,0.45)", soft: "rgba(212,163,115,0.12)" }, // sandstone
-  MBA133: { accent: "#E05A6D", glow: "rgba(224,90,109,0.45)",  soft: "rgba(224,90,109,0.12)"  }, // dusty rose
-  MBA134: { accent: "#6B9E8A", glow: "rgba(107,158,138,0.45)", soft: "rgba(107,158,138,0.12)" }, // muted sage
-  MBA135: { accent: "#D49A3A", glow: "rgba(212,154,58,0.45)",  soft: "rgba(212,154,58,0.12)"  }, // antique gold
-  MBA136: { accent: "#94A3B8", glow: "rgba(148,163,184,0.45)", soft: "rgba(148,163,184,0.12)" }, // pewter slate
+  MBA131: { accent: "#9B6BFF", glow: "rgba(155,107,255,0.42)", soft: "rgba(155,107,255,0.14)" }, // violet
+  MBA132: { accent: "#3B48F6", glow: "rgba(59,72,246,0.42)",   soft: "rgba(59,72,246,0.14)"   }, // electric cobalt
+  MBA133: { accent: "#00C8FF", glow: "rgba(0,200,255,0.40)",   soft: "rgba(0,200,255,0.14)"   }, // cyan
+  MBA134: { accent: "#2DD4A3", glow: "rgba(45,212,163,0.40)",  soft: "rgba(45,212,163,0.14)"  }, // mint emerald
+  MBA135: { accent: "#FBBF24", glow: "rgba(251,191,36,0.38)",  soft: "rgba(251,191,36,0.14)"  }, // warm amber
+  MBA136: { accent: "#8E8E99", glow: "rgba(142,142,153,0.36)", soft: "rgba(142,142,153,0.14)" }, // cool slate
   // Trimester 2
-  MBA231: { accent: "#C96A4B", glow: "rgba(201,106,75,0.45)",  soft: "rgba(201,106,75,0.12)"  }, // terracotta
-  MBA232: { accent: "#B8869B", glow: "rgba(184,134,155,0.45)", soft: "rgba(184,134,155,0.12)" }, // mauve ash
-  MBA234: { accent: "#E03E52", glow: "rgba(224,62,82,0.45)",   soft: "rgba(224,62,82,0.12)"   }, // ruby
-  MBA235: { accent: "#88A37E", glow: "rgba(136,163,126,0.45)", soft: "rgba(136,163,126,0.12)" }, // olive moss
-  MBA236: { accent: "#B0A695", glow: "rgba(176,166,149,0.45)", soft: "rgba(176,166,149,0.12)" }, // warm taupe
-  MBA238: { accent: "#A84458", glow: "rgba(168,68,88,0.45)",   soft: "rgba(168,68,88,0.12)"   }, // burgundy
+  MBA231: { accent: "#6366F1", glow: "rgba(99,102,241,0.42)",  soft: "rgba(99,102,241,0.14)"  }, // indigo
+  MBA232: { accent: "#C084FC", glow: "rgba(192,132,252,0.42)", soft: "rgba(192,132,252,0.14)" }, // lavender
+  MBA234: { accent: "#38BDF8", glow: "rgba(56,189,248,0.40)",  soft: "rgba(56,189,248,0.14)"  }, // sky
+  MBA235: { accent: "#14B8A6", glow: "rgba(20,184,166,0.40)",  soft: "rgba(20,184,166,0.14)"  }, // teal
+  MBA236: { accent: "#818CF8", glow: "rgba(129,140,248,0.40)", soft: "rgba(129,140,248,0.14)" }, // periwinkle
+  MBA238: { accent: "#E879F9", glow: "rgba(232,121,249,0.40)", soft: "rgba(232,121,249,0.14)" }, // orchid
 };
 
 export const SUBJECT_COLOR_PRESETS: readonly SubjectColorPreset[] = [
-  { name: "Crimson", hex: "#C81E32" },
-  { name: "Ruby", hex: "#E03E52" },
-  { name: "Burgundy", hex: "#A84458" },
-  { name: "Dusty Rose", hex: "#E05A6D" },
-  { name: "Terracotta", hex: "#C96A4B" },
-  { name: "Sandstone", hex: "#D4A373" },
-  { name: "Antique Gold", hex: "#D49A3A" },
-  { name: "Warm Taupe", hex: "#B0A695" },
-  { name: "Muted Sage", hex: "#6B9E8A" },
-  { name: "Olive Moss", hex: "#88A37E" },
-  { name: "Pewter", hex: "#94A3B8" },
-  { name: "Mauve Ash", hex: "#B8869B" },
+  { name: "Violet", hex: "#9B6BFF" },
+  { name: "Cobalt", hex: "#3B48F6" },
+  { name: "Indigo", hex: "#6366F1" },
+  { name: "Periwinkle", hex: "#818CF8" },
+  { name: "Lavender", hex: "#C084FC" },
+  { name: "Orchid", hex: "#E879F9" },
+  { name: "Cyan", hex: "#00C8FF" },
+  { name: "Sky", hex: "#38BDF8" },
+  { name: "Mint", hex: "#2DD4A3" },
+  { name: "Teal", hex: "#14B8A6" },
+  { name: "Amber", hex: "#FBBF24" },
+  { name: "Slate", hex: "#8E8E99" },
 ] as const;
 
 const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
 
 const FALLBACK: SubjectColor = {
-  accent: "#C81E32",
-  glow: "rgba(200,30,50,0.45)",
-  soft: "rgba(200,30,50,0.12)",
+  accent: "#9B6BFF",
+  glow: "rgba(155,107,255,0.42)",
+  soft: "rgba(155,107,255,0.14)",
 };
 
 export function isValidHexColor(hex: string | null | undefined): boolean {

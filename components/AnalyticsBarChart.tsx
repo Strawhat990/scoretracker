@@ -43,8 +43,8 @@ const OverviewBarTooltip = ({
   return (
     <div
       style={{
-        background: "rgba(22,22,24,0.96)",
-        border: "1px solid rgba(200,30,50,0.3)",
+        background: "rgba(44,43,48,0.96)",
+        border: "1px solid rgba(255,255,255,0.12)",
         borderRadius: 10,
         padding: "10px 12px",
         fontFamily: "var(--font-mono), monospace",
@@ -83,7 +83,7 @@ const OverviewBarTooltip = ({
             gap: 12,
           }}
         >
-          <span style={{ color: "#E03E52", fontWeight: 700 }}>Total</span>
+          <span style={{ color: "#B794FF", fontWeight: 700 }}>Total</span>
           <span style={{ color: "#fff", fontWeight: 700 }}>
             {summary.grandTotal != null && summary.totalMax != null
               ? `${fmt(summary.grandTotal)}/${summary.totalMax}`
@@ -123,8 +123,8 @@ const MultiBarTooltip = ({
   return (
     <div
       style={{
-        background: "rgba(22,22,24,0.96)",
-        border: "1px solid rgba(200,30,50,0.3)",
+        background: "rgba(44,43,48,0.96)",
+        border: "1px solid rgba(255,255,255,0.12)",
         borderRadius: 10,
         padding: "10px 12px",
         fontFamily: "var(--font-mono), monospace",
@@ -163,7 +163,7 @@ const MultiBarTooltip = ({
             gap: 12,
           }}
         >
-          <span style={{ color: "#E03E52", fontWeight: 700 }}>Total</span>
+          <span style={{ color: "#B794FF", fontWeight: 700 }}>Total</span>
           <span style={{ color: "#fff", fontWeight: 700 }}>
             {fmt(total)}/{rowSelectedMax}
             {pct != null ? ` (${fmt(pct)}%)` : isNormalized ? "" : ""}
@@ -268,13 +268,13 @@ export default function AnalyticsBarChart({
             {overviewStats && (
               <ReferenceLine
                 y={overviewStats.avg}
-                stroke="#E03E52"
+                stroke="#00C8FF"
                 strokeDasharray="4 3"
                 strokeOpacity={0.85}
                 label={{
                   value: `AVG ${fmt(overviewStats.avg)}${isOverviewNormalized ? "%" : ""}`,
                   position: "insideTopRight",
-                  fill: "#FCA5A5",
+                  fill: "#5CE1FF",
                   fontSize: 10,
                   fontWeight: 700,
                   fontFamily: "var(--font-mono), monospace",
@@ -358,13 +358,13 @@ export default function AnalyticsBarChart({
             {isMulti && multiStats && (
               <ReferenceLine
                 y={multiStats.avg}
-                stroke="#E03E52"
+                stroke="#00C8FF"
                 strokeDasharray="4 3"
                 strokeOpacity={0.85}
                 label={{
                   value: `AVG ${fmt(multiStats.avg)}${isCompNormalized ? "%" : ""}`,
                   position: "insideTopRight",
-                  fill: "#FCA5A5",
+                  fill: "#5CE1FF",
                   fontSize: 10,
                   fontWeight: 700,
                   fontFamily: "var(--font-mono), monospace",

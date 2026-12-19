@@ -8,8 +8,8 @@ export default function manifest(): MetadataRoute.Manifest {
       "Track your MBA marks across CIAs, class participation, and end semester exams with live grade calculation and subject-wise analytics.",
     start_url: "/",
     display: "standalone",
-    background_color: "#161618",
-    theme_color: "#161618",
+    background_color: "#232227",
+    theme_color: "#232227",
     icons: [
       {
         src: "/icon.png",

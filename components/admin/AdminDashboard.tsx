@@ -64,9 +64,9 @@ const SUPPORT_CATEGORY_META: Record<
   },
   grading: {
     label: "Grading",
-    badgeClass: "border-[#D4A373]/35 bg-[#D4A373]/15 text-[#F3D5B5]",
+    badgeClass: "border-[#00C8FF]/35 bg-[#00C8FF]/15 text-[#5CE1FF]",
   },
-  feature: { label: "Feature", badgeClass: "border-[#C81E32]/40 bg-[#C81E32]/20 text-[#FCA5A5]" },
+  feature: { label: "Feature", badgeClass: "border-[#9B6BFF]/45 bg-[#9B6BFF]/20 text-[#B794FF]" },
   other: { label: "Other", badgeClass: "border-white/15 bg-white/10 text-white/70" },
 };
 
@@ -88,8 +88,8 @@ const SUPPORT_STATUS_META: Record<
   in_progress: {
     label: "In Progress",
     markStatus: "running",
-    badgeClass: "border-[#C81E32]/45 bg-[#C81E32]/20 text-white",
-    markColor: "#E03E52",
+    badgeClass: "border-[#3B48F6]/50 bg-[#3B48F6]/25 text-white",
+    markColor: "#5CE1FF",
   },
   resolved: {
     label: "Resolved",
@@ -292,7 +292,7 @@ const SupportQueryCard = memo(function SupportQueryCard({
             {query.sender_name || <span className="italic text-white/45">Anonymous</span>}
           </span>
           <span className="text-white/25">·</span>
-          <span className="font-mono text-[11px] text-[#FCA5A5]">{query.sender_email}</span>
+          <span className="font-mono text-[11px] text-[#5CE1FF]">{query.sender_email}</span>
           <button
             type="button"
             onClick={handleCopyEmail}
@@ -312,7 +312,7 @@ const SupportQueryCard = memo(function SupportQueryCard({
               <button
                 type="button"
                 onClick={() => onOpenStudent(query.profile_id!)}
-                className="inline-flex h-7 items-center justify-center rounded-lg border border-[#C81E32]/45 bg-[#C81E32]/20 px-3 font-mono text-[11px] font-semibold text-white transition-colors hover:bg-[#C81E32]/35"
+                className="inline-flex h-7 items-center justify-center rounded-lg border border-[#3B48F6]/50 bg-[#3B48F6]/20 px-3 font-mono text-[11px] font-semibold text-white transition-colors hover:bg-[#3B48F6]/35"
               >
                 Open Student
               </button>
@@ -337,7 +337,7 @@ const SupportQueryCard = memo(function SupportQueryCard({
               setStatusDraft(e.target.value as SupportStatus);
               setFeedback(null);
             }}
-            className="h-9 w-full rounded-xl border border-white/15 bg-[#1C1C20] px-3 font-mono text-xs text-white"
+            className="h-9 w-full rounded-xl border border-white/12 bg-[#26252B] px-3 font-mono text-xs text-white"
           >
             <option value="open">Open</option>
             <option value="in_progress">In Progress</option>
@@ -371,7 +371,7 @@ const SupportQueryCard = memo(function SupportQueryCard({
             type="button"
             disabled={saving || deleting}
             onClick={handleSaveUpdate}
-            className="inline-flex h-8 items-center justify-center rounded-lg bg-[#C81E32] px-3.5 font-mono text-[11px] font-semibold text-white transition-colors hover:bg-[#B91C1C] disabled:opacity-40"
+            className="inline-flex h-8 items-center justify-center rounded-lg bg-[#3B48F6] px-3.5 font-mono text-[11px] font-semibold text-white transition-colors hover:bg-[#303CE0] disabled:opacity-40"
           >
             {saving ? "Saving…" : isDirty ? "Save Update*" : "Save Update"}
           </button>
@@ -454,7 +454,7 @@ const StudentRow = memo(function StudentRow({
             {item.profile.name || <span className="italic text-white/35">Unnamed</span>}
           </p>
           {item.hasCustomSubjects && (
-            <span className="rounded-full border border-[#C81E32]/40 bg-[#C81E32]/20 px-1.5 py-0.5 font-mono text-[9px] text-white">
+            <span className="rounded-full border border-[#9B6BFF]/45 bg-[#9B6BFF]/20 px-1.5 py-0.5 font-mono text-[9px] text-white">
               Custom
             </span>
           )}
@@ -462,7 +462,7 @@ const StudentRow = memo(function StudentRow({
         <p className="font-mono text-[10px] text-white/30">{item.profile.id.slice(0, 8)}…</p>
       </td>
       <td className="px-4 py-3 font-mono text-white/75">{item.profile.reg_no || "—"}</td>
-      <td className="px-4 py-3 text-right font-mono font-semibold text-[#FCA5A5]">
+      <td className="px-4 py-3 text-right font-mono font-semibold text-[#B794FF]">
         {item.avg.toFixed(1)}
         <span className="text-white/30">/100</span>
       </td>
@@ -477,7 +477,7 @@ const StudentRow = memo(function StudentRow({
             </span>
           )}
           {item.profile.hasRecoveryKey && (
-            <span className="rounded-full bg-[#C81E32]/25 px-2 py-0.5 font-mono text-[10px] text-white">
+            <span className="rounded-full bg-[#3B48F6]/25 px-2 py-0.5 font-mono text-[10px] text-white">
               Key
             </span>
           )}
@@ -505,7 +505,7 @@ const StudentRow = memo(function StudentRow({
         <button
           type="button"
           onClick={() => onManage(item.profile.id)}
-          className="inline-flex h-7 items-center justify-center rounded-lg border border-[#C81E32]/45 bg-[#C81E32]/20 px-3 font-mono text-[11px] font-semibold text-white hover:bg-[#C81E32]/35"
+          className="inline-flex h-7 items-center justify-center rounded-lg border border-[#3B48F6]/50 bg-[#3B48F6]/20 px-3 font-mono text-[11px] font-semibold text-white hover:bg-[#3B48F6]/35"
         >
           Manage
         </button>
@@ -1205,7 +1205,7 @@ export default function AdminDashboard({ username }: AdminDashboardProps) {
       {/* Header */}
       <header className="mb-6 flex flex-wrap items-center justify-between gap-4">
         <div>
-          <p className="font-mono text-[11px] uppercase tracking-widest text-[#FCA5A5]">
+          <p className="font-mono text-[11px] uppercase tracking-widest text-[#B794FF]">
             Admin Console · Signed in as {username}
           </p>
           <h1 className="font-serif text-2xl font-bold text-white sm:text-3xl">
@@ -1263,7 +1263,7 @@ export default function AdminDashboard({ username }: AdminDashboardProps) {
           <p className="font-mono text-[10px] uppercase tracking-wider text-white/40">
             Trim {trimester} Avg
           </p>
-          <p className="mt-1 font-mono text-2xl font-bold text-[#E03E52]">
+          <p className="mt-1 font-mono text-2xl font-bold text-[#B794FF]">
             {stats.classAvg.toFixed(1)}
           </p>
           <p className="font-mono text-[11px] text-white/45">Active cohort /100</p>
@@ -1312,7 +1312,7 @@ export default function AdminDashboard({ username }: AdminDashboardProps) {
                 onClick={() => setTab(t.key)}
                 className={`inline-flex h-8 items-center justify-center gap-1.5 rounded-lg px-3 font-mono text-xs font-semibold transition-colors sm:px-3.5 ${
                   tab === t.key
-                    ? "bg-[#C81E32] text-white"
+                    ? "bg-[#3B48F6] text-white"
                     : hasAlertBadge
                     ? "text-amber-200 hover:bg-amber-500/10 hover:text-amber-100"
                     : "text-white/60 hover:text-white"
@@ -1339,8 +1339,8 @@ export default function AdminDashboard({ username }: AdminDashboardProps) {
                 onClick={() => setTrimester(t)}
                 className={`inline-flex h-8 items-center justify-center rounded-full border px-3 font-mono text-xs font-semibold transition-colors ${
                   trimester === t
-                    ? "border-[#C81E32]/60 bg-[#C81E32] text-white"
-                    : "border-white/10 bg-[#1C1C20] text-white/60 hover:text-white"
+                    ? "border-[#3B48F6]/65 bg-[#3B48F6] text-white"
+                    : "border-white/10 bg-[#2C2B30] text-[#A8A8B3] hover:text-white"
                 }`}
               >
                 Trimester {t}
@@ -1365,7 +1365,7 @@ export default function AdminDashboard({ username }: AdminDashboardProps) {
             <select
               value={sortBy}
               onChange={(e) => setSortBy(e.target.value as SortKey)}
-              className="h-10 rounded-xl border border-white/15 bg-[#1C1C20] px-3 font-mono text-xs text-white"
+              className="h-10 rounded-xl border border-white/12 bg-[#26252B] px-3 font-mono text-xs text-white"
             >
               <option value="avg_desc">Sort: Average ↓</option>
               <option value="updated_desc">Sort: Last Active ↓</option>
@@ -1390,8 +1390,8 @@ export default function AdminDashboard({ username }: AdminDashboardProps) {
                 onClick={() => setFilter(f.key)}
                 className={`inline-flex h-7 items-center justify-center rounded-full border px-3 font-mono text-[11px] transition-colors ${
                   filter === f.key
-                    ? "border-[#C81E32]/60 bg-[#C81E32] text-white"
-                    : "border-white/10 bg-[#1C1C20] text-white/60 hover:text-white"
+                    ? "border-[#3B48F6]/65 bg-[#3B48F6] text-white"
+                    : "border-white/10 bg-[#2C2B30] text-[#A8A8B3] hover:text-white"
                 }`}
               >
                 {f.label}
@@ -1487,7 +1487,7 @@ export default function AdminDashboard({ username }: AdminDashboardProps) {
                       {subject.code} · {subject.short_name}
                     </span>
                     {isCustom && (
-                      <span className="rounded-full border border-[#C81E32]/40 bg-[#C81E32]/20 px-1.5 py-0.5 font-mono text-[9px] text-white">
+                      <span className="rounded-full border border-[#9B6BFF]/45 bg-[#9B6BFF]/20 px-1.5 py-0.5 font-mono text-[9px] text-white">
                         Custom
                       </span>
                     )}
@@ -1555,8 +1555,8 @@ export default function AdminDashboard({ username }: AdminDashboardProps) {
                 onClick={() => setSupportFilter(f.key)}
                 className={`inline-flex h-7 items-center justify-center rounded-full border px-3 font-mono text-[11px] transition-colors ${
                   supportFilter === f.key
-                    ? "border-[#C81E32]/60 bg-[#C81E32] text-white"
-                    : "border-white/10 bg-[#1C1C20] text-white/60 hover:text-white"
+                    ? "border-[#3B48F6]/65 bg-[#3B48F6] text-white"
+                    : "border-white/10 bg-[#2C2B30] text-[#A8A8B3] hover:text-white"
                 }`}
               >
                 {f.label}
@@ -1637,7 +1637,7 @@ export default function AdminDashboard({ username }: AdminDashboardProps) {
                             isBad
                               ? "bg-rose-500/15 text-rose-300"
                               : isAdmin
-                              ? "bg-[#C81E32]/25 text-[#FCA5A5]"
+                              ? "bg-[#9B6BFF]/25 text-[#B794FF]"
                               : "bg-emerald-500/15 text-emerald-300"
                           }`}
                         >

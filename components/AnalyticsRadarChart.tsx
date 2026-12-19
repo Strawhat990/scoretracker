@@ -63,8 +63,8 @@ export default function AnalyticsRadarChart(props: AnalyticsRadarChartProps) {
             />
             <Tooltip
               contentStyle={{
-                backgroundColor: "rgba(22,22,24,0.96)",
-                border: "1px solid rgba(200,30,50,0.3)",
+                backgroundColor: "rgba(44,43,48,0.96)",
+                border: "1px solid rgba(255,255,255,0.12)",
                 borderRadius: 10,
                 fontFamily: "var(--font-mono), monospace",
                 fontSize: 12,
@@ -104,21 +104,21 @@ export default function AnalyticsRadarChart(props: AnalyticsRadarChartProps) {
           <Radar
             name="Total"
             dataKey="percentage"
-            stroke="#C81E32"
+            stroke="#9B6BFF"
             strokeWidth={2.5}
-            fill="#C81E32"
-            fillOpacity={0.28}
+            fill="#9B6BFF"
+            fillOpacity={0.25}
           />
           <Tooltip
             contentStyle={{
-              backgroundColor: "rgba(22,22,24,0.96)",
-              border: "1px solid rgba(200,30,50,0.3)",
+              backgroundColor: "rgba(44,43,48,0.96)",
+              border: "1px solid rgba(255,255,255,0.12)",
               borderRadius: 10,
               fontFamily: "var(--font-mono), monospace",
               fontSize: 12,
               fontWeight: 700,
             }}
-            itemStyle={{ color: "#E03E52" }}
+            itemStyle={{ color: "#B794FF" }}
             labelStyle={{ color: "#ffffff", marginBottom: 4, fontWeight: 700 }}
             formatter={(v: any, _name: any, entry: any) => {
               const p = entry?.payload;

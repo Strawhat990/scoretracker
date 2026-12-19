@@ -58,7 +58,7 @@ export default function Error({
         </button>
         <Link
           href="/"
-          className="btn-press inline-flex h-10 items-center justify-center rounded-full border border-[#C81E32]/50 bg-[#C81E32] px-5 text-sm font-medium text-white transition-all hover:bg-[#B91C1C]"
+          className="btn-press inline-flex h-10 items-center justify-center rounded-full border border-[#3B48F6]/60 bg-[#3B48F6] px-5 text-sm font-medium text-white transition-all hover:bg-[#303CE0]"
         >
           ← Back to dashboard
         </Link>

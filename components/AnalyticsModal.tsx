@@ -99,7 +99,7 @@ export default function AnalyticsModal({ subjects, marks, onClose }: AnalyticsMo
   const isSingle = activeComps.length === 1;
   const isMulti = activeComps.length >= 2;
   const singleComp = isSingle ? activeComps[0] : null;
-  const accentColor = isMulti ? "#C81E32" : (activeComps[0]?.color ?? "#C81E32");
+  const accentColor = isMulti ? "#9B6BFF" : (activeComps[0]?.color ?? "#9B6BFF");
 
   const {
     overviewData,
@@ -223,7 +223,7 @@ export default function AnalyticsModal({ subjects, marks, onClose }: AnalyticsMo
     : isSingle
       ? singleStats
       : multiStats;
-  const statColor = isOverview ? "#E03E52" : (singleComp?.color ?? "#E03E52");
+  const statColor = isOverview ? "#B794FF" : (singleComp?.color ?? "#B794FF");
   const showExtremeBadges =
     statsObj != null && statsObj.best.subject !== statsObj.worst.subject;
 
@@ -248,7 +248,7 @@ export default function AnalyticsModal({ subjects, marks, onClose }: AnalyticsMo
         role="dialog"
         aria-modal="true"
         aria-labelledby="analytics-modal-title"
-        className={`glass-card--static relative flex max-h-[92dvh] w-full ${modalWidthClass} flex-col overflow-hidden rounded-2xl border border-[#C81E32]/25 bg-[#161618]/95 shadow-2xl`}
+        className={`glass-card--static relative flex max-h-[92dvh] w-full ${modalWidthClass} flex-col overflow-hidden rounded-2xl border border-white/10 bg-[#2C2B30]/98 shadow-2xl`}
         style={{ "--accent": accentColor, "--glow": `${accentColor}55` } as any}
       >
         {/* Header */}
@@ -300,7 +300,7 @@ export default function AnalyticsModal({ subjects, marks, onClose }: AnalyticsMo
                   }`}
                   style={
                     isOverview
-                      ? { backgroundColor: "#C81E32", boxShadow: "0 0 10px rgba(200,30,50,0.45)" }
+                      ? { backgroundColor: "#3B48F6", boxShadow: "0 0 10px rgba(59,72,246,0.45)" }
                       : {}
                   }
                 >
@@ -378,8 +378,8 @@ export default function AnalyticsModal({ subjects, marks, onClose }: AnalyticsMo
                     setView(next);
                   }
                 }}
-                trackColor="#1E1E22"
-                thumbColor="#C81E32"
+                trackColor="#26252B"
+                thumbColor="#3B48F6"
                 textColor="#ffffff"
                 activeTextColor="#ffffff"
                 size="md"
@@ -549,7 +549,7 @@ export default function AnalyticsModal({ subjects, marks, onClose }: AnalyticsMo
                       </th>
                       {isOverview ? (
                         <>
-                          <th className="px-3 py-2 text-right text-[11px] font-bold uppercase tracking-wider text-[#FCA5A5] whitespace-nowrap">
+                          <th className="px-3 py-2 text-right text-[11px] font-bold uppercase tracking-wider text-[#B794FF] whitespace-nowrap">
                             {isOverviewNormalized ? (
                               <>
                                 Score<span className="font-semibold text-white/45 normal-case"> /%</span>
@@ -589,7 +589,7 @@ export default function AnalyticsModal({ subjects, marks, onClose }: AnalyticsMo
                             </>
                           ) : (
                             <>
-                              <th className="border-l border-white/[0.07] bg-white/[0.025] px-3 py-2 text-right text-[11px] font-bold uppercase tracking-wider text-[#FCA5A5] whitespace-nowrap">
+                              <th className="border-l border-white/[0.07] bg-white/[0.025] px-3 py-2 text-right text-[11px] font-bold uppercase tracking-wider text-[#B794FF] whitespace-nowrap">
                                 Total
                                 {!isCompNormalized && (
                                   <span className="font-semibold text-white/45 normal-case">
@@ -659,7 +659,7 @@ export default function AnalyticsModal({ subjects, marks, onClose }: AnalyticsMo
                                 </div>
                               </td>
                               <td className="px-3 py-2 text-right font-bold tabular-nums whitespace-nowrap">
-                                <span style={{ color: "#FCA5A5" }}>{fmt(displayScore)}</span>
+                                <span style={{ color: "#B794FF" }}>{fmt(displayScore)}</span>
                                 <span className="text-xs font-semibold text-white/45">
                                   {isOverviewNormalized
                                     ? "%"
@@ -679,7 +679,7 @@ export default function AnalyticsModal({ subjects, marks, onClose }: AnalyticsMo
                                     className="h-full rounded-full"
                                     style={{
                                       width: `${pct}%`,
-                                      backgroundColor: "#C81E32",
+                                      backgroundColor: "#9B6BFF",
                                       opacity: 0.88,
                                     }}
                                   />
@@ -821,7 +821,7 @@ export default function AnalyticsModal({ subjects, marks, onClose }: AnalyticsMo
                                         </span>
                                         <span
                                           className={`text-[11px] font-bold ${
-                                            isPartialRow ? "text-amber-300/90" : "text-[#FCA5A5]"
+                                            isPartialRow ? "text-amber-300/90" : "text-[#B794FF]"
                                           }`}
                                           title={
                                             isPartialRow
@@ -859,7 +859,7 @@ export default function AnalyticsModal({ subjects, marks, onClose }: AnalyticsMo
                         <>
                           <td
                             className="px-3 py-2 text-right font-bold tabular-nums"
-                            style={{ color: "#FCA5A5" }}
+                            style={{ color: "#B794FF" }}
                           >
                             {fmt(overviewStats?.avg)}
                             <span className="text-xs font-semibold text-white/50">
@@ -873,7 +873,7 @@ export default function AnalyticsModal({ subjects, marks, onClose }: AnalyticsMo
                                   className="h-full rounded-full"
                                   style={{
                                     width: `${Math.min(overviewStats.pct, 100)}%`,
-                                    backgroundColor: "#C81E32",
+                                    backgroundColor: "#9B6BFF",
                                     opacity: 0.7,
                                   }}
                                 />
@@ -932,7 +932,7 @@ export default function AnalyticsModal({ subjects, marks, onClose }: AnalyticsMo
                                         </span>
                                       </span>
                                     )}
-                                    <span className="text-[11px] font-bold text-[#FCA5A5]">
+                                    <span className="text-[11px] font-bold text-[#B794FF]">
                                       {fmt(multiStats.pct)}%
                                     </span>
                                   </div>
@@ -1044,7 +1044,7 @@ export default function AnalyticsModal({ subjects, marks, onClose }: AnalyticsMo
                       }}
                       className={`rounded-full border px-2.5 py-0.5 font-mono text-[10px] font-bold transition-all ${
                         !deepDiveData
-                          ? "border-transparent bg-[#C81E32] text-white"
+                          ? "border-transparent bg-[#3B48F6] text-white"
                           : "border-white/10 bg-white/[0.03] text-white/65 hover:border-white/25 hover:text-white"
                       }`}
                     >

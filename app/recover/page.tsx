@@ -188,7 +188,7 @@ export default function RecoverPage() {
             {hasUnsyncedDrafts && (
               <div className="mb-4 rounded-xl border border-amber-400/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-100">
                 This device has unsynced local mark edits. Restoring another account discards unsaved local edits on this browser.{" "}
-                <Link href="/" className="underline decoration-[#C81E32] underline-offset-2 text-white hover:text-[#FCA5A5]">
+                <Link href="/" className="underline decoration-[#9B6BFF] underline-offset-2 text-white hover:text-[#B794FF]">
                   Return to dashboard
                 </Link>
               </div>
@@ -198,7 +198,7 @@ export default function RecoverPage() {
                 type="button"
                 onClick={() => { setMode("pin"); setError(null); }}
                 className={`inline-flex min-h-[36px] flex-1 items-center justify-center rounded-lg px-2 py-2 text-xs font-medium transition-colors sm:text-sm ${
-                  mode === "pin" ? "bg-[#C81E32] text-white" : "text-white/60 hover:text-white"
+                  mode === "pin" ? "bg-[#3B48F6] text-white" : "text-white/60 hover:text-white"
                 }`}
               >
                 Reg No + PIN
@@ -207,7 +207,7 @@ export default function RecoverPage() {
                 type="button"
                 onClick={() => { setMode("key"); setError(null); }}
                 className={`inline-flex min-h-[36px] flex-1 items-center justify-center rounded-lg px-2 py-2 text-xs font-medium transition-colors sm:text-sm ${
-                  mode === "key" ? "bg-[#C81E32] text-white" : "text-white/60 hover:text-white"
+                  mode === "key" ? "bg-[#3B48F6] text-white" : "text-white/60 hover:text-white"
                 }`}
               >
                 Recovery Key
@@ -272,7 +272,7 @@ export default function RecoverPage() {
                     ? recoveryKey.trim().length < 10
                     : !regNo.trim() || !/^\d{4,6}$/.test(pin))
                 }
-                className="btn-press mt-2 inline-flex h-10 w-full items-center justify-center rounded-full border border-[#C81E32]/50 bg-[#C81E32] px-5 text-sm font-semibold text-white transition-all hover:bg-[#B91C1C] disabled:cursor-not-allowed disabled:opacity-40"
+                className="btn-press mt-2 inline-flex h-10 w-full items-center justify-center rounded-full border border-[#3B48F6]/60 bg-[#3B48F6] px-5 text-sm font-semibold text-white transition-all hover:bg-[#303CE0] disabled:cursor-not-allowed disabled:opacity-40"
               >
                 {loading ? "Verifying…" : "Restore my data"}
               </button>
@@ -300,7 +300,7 @@ export default function RecoverPage() {
             <button
               type="button"
               onClick={() => router.push("/")}
-              className="btn-press inline-flex h-10 items-center justify-center rounded-full border border-[#C81E32]/50 bg-[#C81E32] px-6 text-sm font-semibold text-white transition-all hover:bg-[#B91C1C]"
+              className="btn-press inline-flex h-10 items-center justify-center rounded-full border border-[#3B48F6]/60 bg-[#3B48F6] px-6 text-sm font-semibold text-white transition-all hover:bg-[#303CE0]"
             >
               Go to Grade Tracker →
             </button>

@@ -5,14 +5,29 @@ const config: Config = {
   theme: {
     extend: {
       colors: {
-        base: "#161618",
-        charcoal: "#161618",
-        surface: "#1E1E22",
-        crimson: {
-          DEFAULT: "#C81E32",
-          hover: "#B91C1C",
-          soft: "#E03E52",
+        base: "#232227",
+        charcoal: "#232227",
+        panel: "#2C2B30",
+        surface: "#36353B",
+        elevated: "#3F3E45",
+        input: "#26252B",
+        brand: {
+          DEFAULT: "#9B6BFF",
+          solid: "#7C4DFF",
+          soft: "#B794FF",
         },
+        cobalt: {
+          DEFAULT: "#3B48F6",
+          hover: "#303CE0",
+          soft: "#6470FF",
+        },
+        cyan: {
+          DEFAULT: "#00C8FF",
+          soft: "#5CE1FF",
+        },
+        mint: "#2DD4A3",
+        amber: "#FBBF24",
+        slatebar: "#6E6E76",
       },
       fontFamily: {
         serif: ["var(--font-serif)", "Georgia", "serif"],
