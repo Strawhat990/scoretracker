@@ -208,7 +208,7 @@ export default function SyncModal({
         aria-modal="true"
         aria-labelledby="sync-modal-title"
         className="glass-panel relative max-h-[90dvh] w-full overflow-y-auto rounded-t-card p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] sm:max-w-sm sm:rounded-card sm:pb-5"
-        style={{ boxShadow: `0 0 40px 4px ${GLOW}, 0 20px 60px rgba(0,0,0,0.5)` }}
+        style={{ boxShadow: "0 20px 60px rgba(0,0,0,0.5)" }}
       >
         <div className="mb-4 flex items-center justify-between gap-2">
           <h2 id="sync-modal-title" className="font-serif text-lg font-semibold text-white">
@@ -278,7 +278,7 @@ export default function SyncModal({
               >
                 <span
                   className="block select-all font-mono text-2xl font-semibold tracking-[0.28em] text-white sm:text-3xl sm:tracking-[0.3em]"
-                  style={{ textShadow: `0 0 16px ${GLOW}` }}
+                  style={undefined}
                 >
                   {code}
                 </span>
@@ -302,7 +302,7 @@ export default function SyncModal({
                 onClick={handleGenerate}
                 disabled={status === "loading" || actionsBlocked}
                 className="btn-press mb-4 inline-flex h-10 w-full items-center justify-center rounded-[10px] text-sm font-medium text-white transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40"
-                style={{ background: ACCENT, color: "#FFFFFF", boxShadow: `0 0 16px ${GLOW}` }}
+                style={{ background: ACCENT, color: "#FFFFFF" }}
               >
                 {status === "loading" ? "Generating…" : "Generate code"}
               </button>
@@ -444,7 +444,7 @@ export default function SyncModal({
                 actionsBlocked
               }
               className="btn-press inline-flex h-10 w-full items-center justify-center rounded-[10px] text-sm font-medium transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40"
-              style={{ background: ACCENT, color: "#FFFFFF", boxShadow: `0 0 16px ${GLOW}` }}
+              style={{ background: ACCENT, color: "#FFFFFF" }}
             >
               {status === "loading"
                 ? "Syncing…"

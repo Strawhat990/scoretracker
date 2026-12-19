@@ -43,7 +43,7 @@ function ExtraMarkCard({
               stroke={accent} strokeWidth="2.5"
               strokeLinecap="round"
               strokeDasharray={`${(pct / 100) * 94.25} 94.25`}
-              style={{ filter: `drop-shadow(0 0 4px ${glow})`, transition: "stroke-dasharray 0.4s ease" }}
+              style={{ transition: "stroke-dasharray 0.4s ease" }}
             />
           </svg>
           <span className="absolute text-[10px] font-mono font-bold text-white/90">

@@ -398,7 +398,6 @@ function SubjectCard({
                   style={{
                     width: `${Math.min(grade.percentage, 100)}%`,
                     background: color.accent,
-                    boxShadow: `0 0 8px ${color.glow}`,
                   }}
                 />
               </div>

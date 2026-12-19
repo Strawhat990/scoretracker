@@ -44,7 +44,6 @@ const SidebarOverallCard = memo(function SidebarOverallCard({
           style={{
             width: `${Math.min(overall, 100)}%`,
             background: "#9B6BFF",
-            boxShadow: "0 0 10px rgba(155,107,255,0.45)",
           }}
         />
       </div>
@@ -1409,7 +1408,7 @@ export default function DashboardClient({
                 playTap();
                 setAnalyticsOpen(true);
               }}
-              className="btn-press inline-flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-[10px] border border-[#3B48F6]/60 bg-[#3B48F6] px-3.5 text-xs font-semibold text-white shadow-[0_6px_18px_-6px_rgba(59,72,246,0.55)] transition-colors hover:bg-[#303CE0]"
+              className="btn-press inline-flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-[10px] border border-[#3B48F6]/60 bg-[#3B48F6] px-3.5 text-xs font-semibold text-white transition-colors hover:bg-[#303CE0]"
             >
               <svg className="h-3.5 w-3.5 shrink-0 text-white" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
                 <path strokeLinecap="round" strokeLinejoin="round" d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z" />

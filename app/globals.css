@@ -52,15 +52,7 @@
     position: relative;
   }
   body::before {
-    content: "";
-    position: fixed;
-    inset: 0;
-    z-index: -1;
-    pointer-events: none;
-    background-image:
-      radial-gradient(920px 520px at 8% -10%, rgba(155, 107, 255, 0.09), transparent 60%),
-      radial-gradient(820px 460px at 94% 6%, rgba(59, 72, 246, 0.08), transparent 60%),
-      radial-gradient(720px 500px at 50% 106%, rgba(0, 200, 255, 0.05), transparent 62%);
+    content: none;
   }
   input[type="number"]::-webkit-outer-spin-button,
   input[type="number"]::-webkit-inner-spin-button {
@@ -118,20 +110,14 @@
     .glass-card:not(.is-open):hover {
       background: rgba(63, 62, 69, 0.96);
       border-color: color-mix(in srgb, var(--accent, var(--brand)) 55%, rgba(255, 255, 255, 0.14));
-      box-shadow:
-        0 0 0 1px color-mix(in srgb, var(--accent, var(--brand)) 18%, transparent),
-        0 14px 36px rgba(0, 0, 0, 0.38),
-        inset 0 1px 0 rgba(255, 255, 255, 0.08);
+      box-shadow: 0 12px 30px rgba(0, 0, 0, 0.36), inset 0 1px 0 rgba(255, 255, 255, 0.08);
       transform: translateY(-2px);
     }
   }
   .glass-card.is-open {
     background: rgba(58, 57, 64, 0.96);
     border-color: color-mix(in srgb, var(--accent, var(--brand)) 68%, rgba(255, 255, 255, 0.12));
-    box-shadow:
-      0 0 28px 0 color-mix(in srgb, var(--glow, var(--brand-glow)) 55%, transparent),
-      inset 0 1px 0 rgba(255, 255, 255, 0.08),
-      0 14px 40px rgba(0, 0, 0, 0.42);
+    box-shadow: 0 14px 36px rgba(0, 0, 0, 0.4), inset 0 1px 0 rgba(255, 255, 255, 0.08);
   }
 
   /* Sidebar matte cards — no lift hover */
@@ -211,7 +197,7 @@
     outline: none;
     background: #2e2d34;
     border-color: var(--accent, var(--cyan));
-    box-shadow: 0 0 0 3px color-mix(in srgb, var(--glow, var(--cyan-glow)) 60%, transparent);
+    box-shadow: none;
   }
 
   /* Accordion grid trick — animates rows without animating height directly */

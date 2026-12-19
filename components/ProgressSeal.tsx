@@ -41,7 +41,6 @@ export default function ProgressSeal({ percentage, accent, glow, size = 56 }: Pr
           strokeDashoffset={offset}
           style={{
             transition: "stroke-dashoffset 0.4s ease",
-            filter: `drop-shadow(0 0 6px ${glow})`,
           }}
         />
       </svg>

@@ -83,7 +83,7 @@ const THEMES: Record<string, Record<string, string>> = {
     '--pn-strong': '#f4f4f6',
     '--pn-pill': '#3B48F6',
     '--pn-pill-ink': '#ffffff',
-    '--pn-pill-shadow': 'inset 0 1px 0 rgba(255, 255, 255, 0.18), 0 6px 18px -6px rgba(59, 72, 246, 0.50)',
+    '--pn-pill-shadow': 'inset 0 1px 0 rgba(255, 255, 255, 0.16)',
     '--pn-dot': '#00C8FF',
     '--pn-ring': 'rgba(0, 200, 255, 0.6)',
     '--pn-row-hover': 'rgba(155, 107, 255, 0.16)',

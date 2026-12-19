@@ -300,7 +300,7 @@ export default function AnalyticsModal({ subjects, marks, onClose }: AnalyticsMo
                   }`}
                   style={
                     isOverview
-                      ? { backgroundColor: "#3B48F6", boxShadow: "0 0 10px rgba(59,72,246,0.45)" }
+                      ? { backgroundColor: "#3B48F6" }
                       : {}
                   }
                 >
@@ -323,7 +323,7 @@ export default function AnalyticsModal({ subjects, marks, onClose }: AnalyticsMo
                       }`}
                       style={
                         active
-                          ? { backgroundColor: c.color, color: barTextColor(c.color), boxShadow: `0 0 10px ${c.color}55` }
+                          ? { backgroundColor: c.color, color: barTextColor(c.color) }
                           : {}
                       }
                     >
@@ -1071,7 +1071,7 @@ export default function AnalyticsModal({ subjects, marks, onClose }: AnalyticsMo
                               ? {
                                   backgroundColor: sColor.accent,
                                   color: barTextColor(sColor.accent),
-                                  boxShadow: `0 0 8px ${sColor.glow}`,
+                                  boxShadow: "none",
                                 }
                               : {}
                           }

@@ -338,7 +338,7 @@ function ColorPresetPicker({
             }`}
             style={{
               backgroundColor: preset.hex,
-              boxShadow: selected ? `0 0 14px ${preset.hex}88` : undefined,
+              boxShadow: undefined,
             }}
           >
             {selected && (
@@ -757,7 +757,6 @@ const SubjectCardRow = memo(function SubjectCardRow({
               className="h-2.5 w-2.5 shrink-0 rounded-full"
               style={{
                 backgroundColor: color.accent,
-                boxShadow: `0 0 10px ${color.glow}`,
               }}
             />
             <span
@@ -1555,7 +1554,7 @@ export default function SubjectEditorClient({
           <button
             type="button"
             onClick={() => (wizardOpen ? setWizardOpen(false) : openWizard(activeTrimester))}
-            className="btn-press inline-flex h-10 shrink-0 items-center gap-2 rounded-xl border border-[#3B48F6]/60 bg-[#3B48F6] px-4 font-mono text-xs font-semibold text-white shadow-[0_0_20px_rgba(59,72,246,0.35)] transition-colors hover:bg-[#303CE0]"
+            className="btn-press inline-flex h-10 shrink-0 items-center gap-2 rounded-xl border border-[#3B48F6]/60 bg-[#3B48F6] px-4 font-mono text-xs font-semibold text-white transition-colors hover:bg-[#303CE0]"
           >
             {wizardOpen ? "Close Wizard" : "+ Add Subject"}
           </button>
@@ -1945,7 +1944,7 @@ export default function SubjectEditorClient({
                         className="h-3.5 w-3.5 rounded-full"
                         style={{
                           backgroundColor: newColorHex,
-                          boxShadow: `0 0 12px ${newColorHex}99`,
+                          boxShadow: undefined,
                         }}
                       />
                       <span className="font-mono text-sm font-bold" style={{ color: newColorHex }}>

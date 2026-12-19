@@ -363,7 +363,7 @@ export default function ProfileModal({
         aria-modal="true"
         aria-labelledby="profile-modal-title"
         className="glass-panel relative max-h-[90dvh] w-full overflow-y-auto rounded-t-card p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] sm:max-w-md sm:rounded-card sm:pb-5"
-        style={{ boxShadow: `0 0 40px 4px ${GLOW}, 0 20px 60px rgba(0,0,0,0.5)` }}
+        style={{ boxShadow: "0 20px 60px rgba(0,0,0,0.5)" }}
       >
         <div className="mb-3 flex items-center justify-between gap-2">
           <div>

@@ -595,7 +595,7 @@ export default function SupportClient() {
             <button
               type="submit"
               disabled={submitStatus === "running"}
-              className="btn-press inline-flex w-full items-center justify-center gap-2 rounded-xl border border-[#3B48F6]/65 bg-[#3B48F6] px-6 py-3 text-sm font-semibold text-white shadow-[0_8px_24px_-8px_rgba(59,72,246,0.55)] transition-colors hover:bg-[#303CE0] disabled:cursor-wait disabled:opacity-60 sm:w-auto"
+              className="btn-press inline-flex w-full items-center justify-center gap-2 rounded-xl border border-[#3B48F6]/65 bg-[#3B48F6] px-6 py-3 text-sm font-semibold text-white transition-colors hover:bg-[#303CE0] disabled:cursor-wait disabled:opacity-60 sm:w-auto"
             >
               <StatusMark
                 status={submitStatus}
