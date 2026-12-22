@@ -1,5 +1,6 @@
 import { headers } from "next/headers";
 import DashboardClient from "@/components/DashboardClient";
+import { getGoogleAuthMode, isGoogleAuthEnabled } from "@/lib/server/env";
 import { getStaticSubjects } from "@/lib/server/subjectsCache";
 
 // Dynamic shell for per-request CSP nonce; curriculum data uses 1h unstable_cache + 5m memory cache
@@ -8,6 +9,9 @@ export const dynamic = "force-dynamic";
 const EARLY_PREFETCH_SCRIPT = `(() => {
   try {
     if (localStorage.getItem("mba-tracker:pending-session-reset") === "1") return;
+    var fbPending = typeof sessionStorage !== "undefined" ? Number(sessionStorage.getItem("mba-tracker:fb-redirect-pending") || "0") : 0;
+    if (fbPending > 0 && Date.now() - fbPending <= 600000 && fbPending <= Date.now() + 60000) return;
+    if (typeof window !== "undefined" && /(?:^|[?&])auth=/.test(window.location.search || "")) return;
     if (typeof navigator !== "undefined" && navigator.onLine === false) return;
     var deviceId = localStorage.getItem("mba-tracker:device-id");
     var profileId = localStorage.getItem("mba-tracker:profile-id");
@@ -54,7 +58,11 @@ export default async function DashboardPage() {
       {nonce && (
         <script nonce={nonce}>{EARLY_PREFETCH_SCRIPT}</script>
       )}
-      <DashboardClient initialSubjects={initialSubjects} />
+      <DashboardClient
+        initialSubjects={initialSubjects}
+        initialGoogleAuthEnabled={isGoogleAuthEnabled()}
+        initialGoogleAuthProvider={getGoogleAuthMode()}
+      />
     </>
   );
 }

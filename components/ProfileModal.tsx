@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import Stepper, { Step } from "@/components/reactbits/Stepper";
 import StatusMark from "@/components/reactbits/StatusMark";
@@ -7,11 +8,18 @@ import { OriginRect, useOriginTransition } from "@/components/useOriginTransitio
 import {
   ApiError,
   PROFILE_DRAFT_KEY,
+  PROFILE_PROMPT_DISMISSED_KEY,
+  ensureSession,
   formatUserError,
+  resetBrowserSession,
   safeJsonParse,
+  unlinkGoogleAccount,
   updateProfileDetails,
 } from "@/lib/device";
 import { useUiSound } from "@/lib/sounds/useUiSound";
+import { signOutFirebaseSilently } from "@/lib/firebaseClient";
+import { IS_DEV_UI_PREVIEW } from "@/lib/previewData";
+import GoogleIcon from "@/components/GoogleIcon";
 
 export type ProfileModalMode = "onboarding" | "edit";
 export type ProfileStep = 1 | 2 | 3;
@@ -76,11 +84,19 @@ interface ProfileModalProps {
   defaultName?: string;
   defaultRegNo?: string;
   hasRecoveryPin?: boolean;
+  hasRecoveryKey?: boolean;
+  googleAuthEnabled?: boolean;
+  googleAuthProvider?: "firebase" | "oauth" | "disabled";
+  googleLinked?: boolean;
+  googleEmail?: string | null;
   hasSession?: boolean;
   isOffline?: boolean;
   mode?: ProfileModalMode;
   initialStep?: ProfileStep;
   originRect?: OriginRect | null;
+  onFlushPending?: () => Promise<{ ok: boolean; error?: string }>;
+  onStartGoogleSignIn?: () => Promise<void>;
+  onGoogleUnlinked?: () => void;
   onClose: () => void;
   onSaved: (name: string, regNo: string, hasRecoveryPin?: boolean) => void;
 }
@@ -128,11 +144,18 @@ export default function ProfileModal({
   defaultName = "",
   defaultRegNo = "",
   hasRecoveryPin = false,
+  hasRecoveryKey = false,
+  googleAuthEnabled = false,
+  googleLinked = false,
+  googleEmail = null,
   hasSession = true,
   isOffline = false,
   mode,
   initialStep = 1,
   originRect = null,
+  onFlushPending,
+  onStartGoogleSignIn,
+  onGoogleUnlinked,
   onClose,
   onSaved,
 }: ProfileModalProps) {
@@ -164,6 +187,10 @@ export default function ProfileModal({
   const [activeStep, setActiveStep] = useState<number>(clampedInitialStep);
   const [status, setStatus] = useState<"idle" | "loading" | "error" | "success">("idle");
   const [errorMsg, setErrorMsg] = useState("");
+  const [googleBusy, setGoogleBusy] = useState(false);
+  const [googleMsg, setGoogleMsg] = useState<string | null>(null);
+  const [confirmUnlink, setConfirmUnlink] = useState(false);
+  const [confirmSignOut, setConfirmSignOut] = useState(false);
 
   const { playTap, playTick } = useUiSound();
 
@@ -362,7 +389,7 @@ export default function ProfileModal({
         role="dialog"
         aria-modal="true"
         aria-labelledby="profile-modal-title"
-        className="glass-panel relative max-h-[90dvh] w-full overflow-y-auto rounded-t-card p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] sm:max-w-md sm:rounded-card sm:pb-5"
+        className="glass-panel relative max-h-[90dvh] w-full overflow-y-auto overscroll-contain rounded-t-card p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] sm:max-w-md sm:rounded-card sm:pb-5"
         style={{ boxShadow: "0 20px 60px rgba(0,0,0,0.5)" }}
       >
         <div ref={contentRef} className="w-full">
@@ -386,6 +413,7 @@ export default function ProfileModal({
             className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-white/55 transition-colors hover:bg-white/10 hover:text-white disabled:opacity-30"
           >
             <svg
+              aria-hidden="true"
               className="h-5 w-5"
               fill="none"
               viewBox="0 0 24 24"
@@ -423,6 +451,74 @@ export default function ProfileModal({
         {offlineNow && status !== "success" && (
           <div className="mb-3 rounded-xl border border-amber-400/25 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-200">
             Offline — Name &amp; Reg No. edits stay saved locally until you reconnect and Save.
+          </div>
+        )}
+
+        {isOnboarding && !googleLinked && status !== "success" && (
+          <div className="mb-4 rounded-xl border border-[#3B48F6]/35 bg-[#3B48F6]/12 p-3">
+            <p className="font-mono text-[10px] uppercase tracking-wider text-[#B6BCFF]">
+              Already have an account?
+            </p>
+            <p className="mt-0.5 text-xs text-white/75">
+              Sign in to bring back your saved marks — no need to set up a new profile.
+            </p>
+            {googleMsg && (
+              <p role="alert" className="mt-2 text-[11px] text-amber-200">
+                {googleMsg}
+              </p>
+            )}
+            <div className="mt-2.5 flex flex-col gap-2">
+              {googleAuthEnabled && (
+                <button
+                  type="button"
+                  disabled={googleBusy || isOffline}
+                  onClick={async () => {
+                    setGoogleBusy(true);
+                    setGoogleMsg(null);
+                    try {
+                      if (IS_DEV_UI_PREVIEW) {
+                        setGoogleMsg(
+                          "UI preview mode — configure Firebase Auth (or Google OAuth) & set GOOGLE_AUTH_ENABLED=1 to enable live sign-in."
+                        );
+                        setGoogleBusy(false);
+                        return;
+                      }
+                      if (onStartGoogleSignIn) {
+                        await onStartGoogleSignIn();
+                        return;
+                      }
+                      if (onFlushPending) {
+                        const flushed = await onFlushPending();
+                        if (!flushed.ok) {
+                          setGoogleMsg(
+                            flushed.error ??
+                              "Finish syncing your offline marks before signing in with Google."
+                          );
+                          setGoogleBusy(false);
+                          return;
+                        }
+                      }
+                      await ensureSession();
+                      window.location.assign("/api/auth/google/start");
+                    } catch (err) {
+                      setGoogleMsg(formatUserError(err, "Could not start Google sign-in."));
+                      setGoogleBusy(false);
+                    }
+                  }}
+                  className="btn-press inline-flex h-9 w-full items-center justify-center gap-2 rounded-lg border border-white/25 bg-white/[0.1] px-3 text-xs font-semibold text-white transition-colors hover:border-white/40 hover:bg-white/[0.16] disabled:opacity-45"
+                >
+                  {!googleBusy && <GoogleIcon className="h-4 w-4 shrink-0" />}
+                  <span>{googleBusy ? "Continuing to Google…" : "Sign in with Google"}</span>
+                </button>
+              )}
+              <Link
+                href="/recover?force=true"
+                onClick={handleDismiss}
+                className="inline-flex h-7 items-center justify-center rounded-lg font-mono text-[11px] text-white/70 underline decoration-white/30 underline-offset-4 transition-colors hover:text-white"
+              >
+                Restore with Reg No + PIN / Recovery Key →
+              </Link>
+            </div>
           </div>
         )}
 
@@ -517,6 +613,7 @@ export default function ProfileModal({
                 </span>
               </span>
               <input
+                name="name"
                 type="text"
                 autoComplete="name"
                 className="glass-input px-3 py-2.5 text-left"
@@ -550,6 +647,7 @@ export default function ProfileModal({
                 </span>
               </span>
               <input
+                name="regNo"
                 type="text"
                 autoComplete="off"
                 spellCheck={false}
@@ -586,6 +684,7 @@ export default function ProfileModal({
                 )}
               </span>
               <input
+                name="recoveryPin"
                 type="password"
                 inputMode="numeric"
                 autoComplete="new-password"
@@ -656,6 +755,213 @@ export default function ProfileModal({
           <p role="alert" className="mt-3 text-xs text-rose-400">
             {errorMsg}
           </p>
+        )}
+
+        {(!isOnboarding || googleLinked) && (googleAuthEnabled || googleLinked) && status !== "success" && (
+          <div className="mt-3 rounded-xl border border-white/10 bg-white/[0.03] p-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="min-w-0">
+                <p className="font-mono text-[10px] uppercase tracking-wider text-white/45">
+                  Google Backup (optional)
+                </p>
+                {googleLinked ? (
+                  <p className="mt-0.5 truncate text-xs text-emerald-300">
+                    Synced to Google{googleEmail ? ` · ${googleEmail}` : ""}
+                  </p>
+                ) : (
+                  <p className="mt-0.5 text-xs text-white/65">
+                    Saved on this device · link Google to keep marks across browsers
+                  </p>
+                )}
+              </div>
+              <span
+                className={`shrink-0 rounded-full border px-2 py-0.5 font-mono text-[10px] ${
+                  googleLinked
+                    ? "border-emerald-400/35 bg-emerald-500/15 text-emerald-200"
+                    : "border-white/15 bg-white/[0.04] text-white/55"
+                }`}
+              >
+                {googleLinked ? "Synced" : "Local device"}
+              </span>
+            </div>
+
+            {googleMsg && (
+              <p role="alert" className="mt-2 text-[11px] text-amber-200">
+                {googleMsg}
+              </p>
+            )}
+
+            {!googleLinked && googleAuthEnabled && (
+              <div className="mt-2.5">
+                <button
+                  type="button"
+                  disabled={googleBusy || isOffline}
+                  onClick={async () => {
+                    setGoogleBusy(true);
+                    setGoogleMsg(null);
+                    try {
+                      if (IS_DEV_UI_PREVIEW) {
+                        setGoogleMsg(
+                          "UI preview mode — configure Firebase Auth (or Google OAuth) & set GOOGLE_AUTH_ENABLED=1 to enable live sign-in."
+                        );
+                        setGoogleBusy(false);
+                        return;
+                      }
+                      if (onStartGoogleSignIn) {
+                        await onStartGoogleSignIn();
+                        return;
+                      }
+                      if (onFlushPending) {
+                        const flushed = await onFlushPending();
+                        if (!flushed.ok) {
+                          setGoogleMsg(
+                            flushed.error ??
+                              "Finish syncing your offline marks before signing in with Google."
+                          );
+                          setGoogleBusy(false);
+                          return;
+                        }
+                      }
+                      await ensureSession();
+                      window.location.assign("/api/auth/google/start");
+                    } catch (err) {
+                      setGoogleMsg(formatUserError(err, "Could not start Google sign-in."));
+                      setGoogleBusy(false);
+                    }
+                  }}
+                  className="btn-press inline-flex h-9 w-full items-center justify-center gap-2 rounded-lg border border-white/20 bg-white/[0.08] px-3 text-xs font-medium text-white transition-colors hover:border-white/35 hover:bg-white/[0.14] disabled:opacity-45"
+                >
+                  {!googleBusy && <GoogleIcon className="h-4 w-4 shrink-0" />}
+                  <span>{googleBusy ? "Saving marks & redirecting…" : "Sign in with Google"}</span>
+                </button>
+                <p className="mt-1.5 text-[10px] leading-relaxed text-white/40">
+                  Your current browser marks are saved first and kept on your Google account. Email &amp; name are stored for display only and deleted when unlinked.
+                </p>
+              </div>
+            )}
+
+            {googleLinked && !confirmUnlink && !confirmSignOut && (
+              <div className="mt-2.5 flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  disabled={googleBusy}
+                  onClick={() => {
+                    setGoogleMsg(null);
+                    setConfirmSignOut(true);
+                  }}
+                  className="inline-flex h-8 items-center justify-center rounded-lg border border-white/15 bg-white/[0.05] px-3 font-mono text-[11px] text-white/80 hover:bg-white/10 disabled:opacity-40"
+                >
+                  Sign out
+                </button>
+                <button
+                  type="button"
+                  disabled={googleBusy || isOffline}
+                  onClick={() => {
+                    setGoogleMsg(null);
+                    setConfirmUnlink(true);
+                  }}
+                  className="inline-flex h-8 items-center justify-center rounded-lg border border-rose-400/25 bg-rose-500/10 px-3 font-mono text-[11px] text-rose-200 hover:bg-rose-500/20 disabled:opacity-40"
+                >
+                  Unlink Google
+                </button>
+              </div>
+            )}
+
+            {googleLinked && confirmUnlink && (
+              <div className="mt-2.5 rounded-lg border border-rose-400/30 bg-rose-500/10 p-2.5">
+                <p className="text-[11px] text-rose-100">
+                  {hasRecoveryPin || hasRecoveryKey
+                    ? "Your marks stay safe on this profile anonymously after unlinking."
+                    : "You have no Recovery PIN or Backup Key set. If you clear cookies after unlinking, you could lose access to this profile."}
+                </p>
+                <div className="mt-2 flex items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={googleBusy}
+                    onClick={async () => {
+                      setGoogleBusy(true);
+                      setGoogleMsg(null);
+                      try {
+                        await unlinkGoogleAccount();
+                        setConfirmUnlink(false);
+                        onGoogleUnlinked?.();
+                      } catch (err) {
+                        setGoogleMsg(formatUserError(err, "Could not unlink Google account."));
+                      } finally {
+                        setGoogleBusy(false);
+                      }
+                    }}
+                    className="inline-flex h-7 items-center rounded-md bg-rose-500/30 px-2.5 font-mono text-[10px] font-semibold text-rose-100 hover:bg-rose-500/45 disabled:opacity-40"
+                  >
+                    {googleBusy ? "Unlinking…" : "Confirm unlink"}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={googleBusy}
+                    onClick={() => setConfirmUnlink(false)}
+                    className="inline-flex h-7 items-center rounded-md border border-white/15 px-2.5 font-mono text-[10px] text-white/75 hover:bg-white/10"
+                  >
+                    Cancel
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {googleLinked && confirmSignOut && (
+              <div className="mt-2.5 rounded-lg border border-white/15 bg-white/[0.04] p-2.5">
+                <p className="text-[11px] text-white/80">
+                  Sign out detaches this browser into a fresh anonymous session. Your marks stay safe on your Google account — sign back in anytime.
+                  {hasRecoveryKey ? " (A backup recovery key is also configured.)" : ""}
+                </p>
+                <div className="mt-2 flex items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={googleBusy}
+                    onClick={async () => {
+                      setGoogleBusy(true);
+                      setGoogleMsg(null);
+                      try {
+                        if (onFlushPending) {
+                          const flushed = await onFlushPending();
+                          if (!flushed.ok) {
+                            setGoogleMsg(
+                              flushed.error ??
+                                "Finish saving pending marks before signing out."
+                            );
+                            setGoogleBusy(false);
+                            return;
+                          }
+                        }
+                        await signOutFirebaseSilently();
+                        await resetBrowserSession();
+                        try {
+                          localStorage.setItem(PROFILE_PROMPT_DISMISSED_KEY, "true");
+                          sessionStorage.setItem("mba-tracker:just-signed-out", "1");
+                        } catch {
+                          /* ignore storage access errors */
+                        }
+                        window.location.reload();
+                      } catch (err) {
+                        setGoogleMsg(formatUserError(err, "Could not sign out."));
+                        setGoogleBusy(false);
+                      }
+                    }}
+                    className="inline-flex h-7 items-center rounded-md bg-white/15 px-2.5 font-mono text-[10px] font-semibold text-white hover:bg-white/25 disabled:opacity-40"
+                  >
+                    {googleBusy ? "Signing out…" : "Confirm sign out"}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={googleBusy}
+                    onClick={() => setConfirmSignOut(false)}
+                    className="inline-flex h-7 items-center rounded-md border border-white/15 px-2.5 font-mono text-[10px] text-white/75 hover:bg-white/10"
+                  >
+                    Cancel
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
         )}
 
         {status !== "success" && (

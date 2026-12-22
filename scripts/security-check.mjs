@@ -193,6 +193,32 @@ async function main() {
   });
   assert(formRes.status === 415, `Expected 415 on form-encoded POST, got ${formRes.status}`);
 
+  // 5b. Optional Google OAuth routes must fail closed when disabled/unauthenticated
+  const gStartRes = await fetch(`${baseUrl}/api/auth/google/start`, {
+    redirect: "manual",
+    headers: { "Sec-Fetch-Site": "cross-site" },
+  });
+  assert(
+    [302, 403, 503].includes(gStartRes.status),
+    `Expected 302/403/503 on cross-site GET /api/auth/google/start, got ${gStartRes.status}`
+  );
+  for (const gPost of [
+    "/api/auth/google/complete",
+    "/api/auth/google/preview",
+    "/api/auth/google/resolve",
+    "/api/auth/google/unlink",
+  ]) {
+    const res = await fetch(`${baseUrl}${gPost}`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Origin: "https://evil.example.com",
+      },
+      body: JSON.stringify({}),
+    });
+    assert(res.status === 403, `Expected 403 on cross-origin POST ${gPost}, got ${res.status}`);
+  }
+
   // 6. security.txt present
   const secTxtRes = await fetch(`${baseUrl}/.well-known/security.txt`);
   assert(secTxtRes.status === 200, `Expected 200 on security.txt, got ${secTxtRes.status}`);

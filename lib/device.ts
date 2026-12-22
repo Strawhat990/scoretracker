@@ -30,7 +30,9 @@ export const DEVICE_SECRET_KEY = "mba-tracker:device-secret";
 export const RECOVERY_DONE_KEY = "mba-tracker:recovery-done";
 export const PENDING_MARKS_KEY = "mba-tracker:pending-marks";
 export const PENDING_EXTRA_KEY = "mba-tracker:pending-extra";
+export const PENDING_OWNER_KEY = "mba-tracker:pending-owner";
 export const PIN_NUDGE_DISMISSED_KEY = "mba-tracker:pin-nudge-dismissed";
+export const GOOGLE_NUDGE_DISMISSED_KEY = "mba-tracker:google-nudge-dismissed";
 export const DASHBOARD_CACHE_KEY = "mba-tracker:dashboard-cache";
 export const PROFILE_DRAFT_KEY = "mba-tracker:profile-draft";
 export const PROFILE_PROMPT_DISMISSED_KEY = "mba-tracker:profile-prompt-dismissed";
@@ -48,6 +50,7 @@ export function clearPendingDrafts(): void {
   if (typeof window === "undefined") return;
   localStorage.removeItem(PENDING_MARKS_KEY);
   localStorage.removeItem(PENDING_EXTRA_KEY);
+  localStorage.removeItem(PENDING_OWNER_KEY);
 }
 
 export function clearProfileCaches(): void {
@@ -79,6 +82,7 @@ export function clearLocalSession(): void {
   localStorage.removeItem(DEVICE_SECRET_KEY);
   localStorage.removeItem(RECOVERY_DONE_KEY);
   localStorage.removeItem(PIN_NUDGE_DISMISSED_KEY);
+  localStorage.removeItem(GOOGLE_NUDGE_DISMISSED_KEY);
   localStorage.removeItem(PROFILE_PROMPT_DISMISSED_KEY);
   localStorage.removeItem(TRIMESTER_STORAGE_KEY);
   localStorage.removeItem(SOUND_ENABLED_STORAGE_KEY);
@@ -149,8 +153,19 @@ export function readDashboardCache(): CachedDashboardSnapshot | null {
             Boolean(e) && typeof e === "object" && !Array.isArray(e) && typeof e.type === "string"
         )
       : [];
+    const storedProfileId = localStorage.getItem(PROFILE_ID_KEY);
+    if (storedProfileId && parsed.data.profileId !== storedProfileId) {
+      return null;
+    }
     const normalizedData: DashboardResponse = {
       ...parsed.data,
+      googleAuthEnabled: Boolean(parsed.data.googleAuthEnabled),
+      googleAuthProvider:
+        parsed.data.googleAuthProvider === "firebase" ||
+        parsed.data.googleAuthProvider === "oauth" ||
+        parsed.data.googleAuthProvider === "disabled"
+          ? parsed.data.googleAuthProvider
+          : undefined,
       subjects: safeSubjects,
       marks: safeMarks,
       extraMarks: safeExtraMarks,
@@ -159,6 +174,8 @@ export function readDashboardCache(): CachedDashboardSnapshot | null {
         reg_no: parsed.data.profile?.reg_no ?? null,
         hasRecoveryPin: Boolean(parsed.data.profile?.hasRecoveryPin),
         hasRecoveryKey: Boolean(parsed.data.profile?.hasRecoveryKey),
+        googleLinked: Boolean(parsed.data.profile?.googleLinked),
+        googleEmail: typeof parsed.data.profile?.googleEmail === "string" ? parsed.data.profile.googleEmail : null,
       },
     };
     return {
@@ -304,16 +321,20 @@ export function formatUserError(err: unknown, fallback = "Something went wrong. 
 
 export class ApiError extends Error {
   status: number;
-  constructor(status: number, message: string) {
+  data?: unknown;
+  constructor(status: number, message: string, data?: unknown) {
     super(message);
     this.name = "ApiError";
     this.status = status;
+    this.data = data;
   }
 }
 
 export interface DashboardResponse {
   deviceId: string;
   profileId: string;
+  googleAuthEnabled?: boolean;
+  googleAuthProvider?: "firebase" | "oauth" | "disabled";
   subjects: Subject[];
   marks: Marks[];
   extraMarks: { type: string; marks: number | null; updated_at?: string }[];
@@ -322,6 +343,8 @@ export interface DashboardResponse {
     reg_no: string | null;
     hasRecoveryPin: boolean;
     hasRecoveryKey: boolean;
+    googleLinked?: boolean;
+    googleEmail?: string | null;
   };
 }
 
@@ -384,34 +407,44 @@ async function putWithKeepalive<T = unknown>(
   url: string,
   payload: unknown,
   fallbackError: string,
-  keepalive: boolean
+  keepalive: boolean,
+  extraHeaders?: Record<string, string>
 ): Promise<T | null> {
   const res = await apiFetch(url, {
     method: "PUT",
     body: JSON.stringify(payload),
     keepalive,
+    ...(extraHeaders ? { headers: extraHeaders } : {}),
   });
   if (!res.ok) {
     const err = await parseJsonSafe(res);
-    throw new ApiError(res.status, err?.error ?? fallbackError);
+    throw new ApiError(res.status, err?.error ?? fallbackError, err);
   }
   if (keepalive) return null;
   return (await parseJsonSafe(res)) as T | null;
+}
+
+function getExpectedProfileHeaders(): Record<string, string> | undefined {
+  if (typeof window === "undefined") return undefined;
+  const pid = localStorage.getItem(PROFILE_ID_KEY)?.trim();
+  return pid ? { "x-expected-profile-id": pid } : undefined;
 }
 
 async function requestJsonOrThrow<T>(
   url: string,
   fallbackError: string,
   payload?: unknown,
-  method = "POST"
+  method = "POST",
+  extraHeaders?: Record<string, string>
 ): Promise<T> {
   const res = await apiFetch(url, {
     method,
+    ...(extraHeaders ? { headers: extraHeaders } : {}),
     ...(payload !== undefined ? { body: JSON.stringify(payload) } : {}),
   });
   const data = await parseJsonSafe(res);
   if (!res.ok) {
-    throw new ApiError(res.status, data?.error ?? fallbackError);
+    throw new ApiError(res.status, data?.error ?? fallbackError, data);
   }
   return (data ?? {}) as T;
 }
@@ -530,9 +563,12 @@ export async function ensureSession(options?: {
       clearProfileCaches();
     }
 
+    if (legacyDeviceId && data.deviceId && data.deviceId !== legacyDeviceId && !data.deviceSecret) {
+      localStorage.removeItem(DEVICE_SECRET_KEY);
+    }
+    if (data.deviceSecret) localStorage.setItem(DEVICE_SECRET_KEY, data.deviceSecret);
     if (data.deviceId) localStorage.setItem(DEVICE_ID_KEY, data.deviceId);
     if (data.profileId) localStorage.setItem(PROFILE_ID_KEY, data.profileId);
-    if (data.deviceSecret) localStorage.setItem(DEVICE_SECRET_KEY, data.deviceSecret);
 
     return {
       deviceId: data.deviceId as string,
@@ -590,13 +626,23 @@ export async function loadDashboard(): Promise<DashboardResponse> {
 export async function saveSubjectMarks(
   subjectCode: string,
   patch: Partial<Marks>,
-  keepalive = false
+  keepalive = false,
+  baseUpdatedAt?: string | null,
+  expectedProfileId?: string | null
 ): Promise<{ marks?: Marks; updatedAt?: string } | void> {
+  const payload =
+    baseUpdatedAt && !keepalive
+      ? { ...patch, baseUpdatedAt }
+      : patch;
+  const extraHeaders = expectedProfileId
+    ? { "x-expected-profile-id": expectedProfileId }
+    : undefined;
   const res = await putWithKeepalive<{ ok?: boolean; marks?: Marks; updatedAt?: string }>(
     `/api/marks/${encodeURIComponent(subjectCode)}`,
-    patch,
+    payload,
     "Failed to save marks",
-    keepalive
+    keepalive,
+    extraHeaders
   );
   if (res && (res.marks || res.updatedAt)) {
     return { marks: res.marks, updatedAt: res.updatedAt };
@@ -606,14 +652,236 @@ export async function saveSubjectMarks(
 export async function saveExtraMark(
   type: ExtraKey,
   marks: number | null,
-  keepalive = false
-): Promise<void> {
-  await putWithKeepalive(
+  keepalive = false,
+  baseUpdatedAt?: string | null,
+  expectedProfileId?: string | null
+): Promise<{ updatedAt?: string } | void> {
+  const payload =
+    baseUpdatedAt && !keepalive
+      ? { marks, baseUpdatedAt }
+      : { marks };
+  const extraHeaders = expectedProfileId
+    ? { "x-expected-profile-id": expectedProfileId }
+    : undefined;
+  const res = await putWithKeepalive<{ ok?: boolean; updatedAt?: string }>(
     `/api/extra-marks/${encodeURIComponent(type)}`,
-    { marks },
+    payload,
     "Failed to save extra marks",
-    keepalive
+    keepalive,
+    extraHeaders
   );
+  if (res && res.updatedAt) {
+    return { updatedAt: res.updatedAt };
+  }
+}
+
+export interface GoogleMergePreviewSummary {
+  name: string | null;
+  regNo: string | null;
+  subjectMarksCount: number;
+  extraMarksCount: number;
+  customSubjectsCount: number;
+  hasCustomSubjects: boolean;
+}
+
+export interface GoogleMergePreviewResponse {
+  ok: true;
+  googleEmail: string | null;
+  googleName: string | null;
+  preview: {
+    source: GoogleMergePreviewSummary;
+    target: GoogleMergePreviewSummary;
+    collisions: number;
+  };
+}
+
+/** Cookie-only fetch that intentionally omits stale localStorage x-device-* headers. */
+async function cookieOnlyPost<T>(
+  url: string,
+  fallbackError: string,
+  payload?: unknown
+): Promise<T> {
+  const headers = new Headers();
+  if (payload !== undefined) {
+    headers.set("Content-Type", "application/json");
+  }
+  const res = await fetchWithTimeout(
+    url,
+    {
+      method: "POST",
+      headers,
+      credentials: "include",
+      ...(payload !== undefined ? { body: JSON.stringify(payload) } : {}),
+    },
+    12000
+  );
+  const data = await parseJsonSafe(res);
+  if (!res.ok) {
+    throw new ApiError(res.status, data?.error ?? fallbackError, data);
+  }
+  return (data ?? {}) as T;
+}
+
+function applyAuthenticatedCredentials(
+  data: { deviceId?: string; profileId?: string; deviceSecret?: string; dashboard?: DashboardResponse },
+  options?: { alwaysClear?: boolean; alwaysBroadcast?: boolean }
+): boolean {
+  const prevProfileId = localStorage.getItem(PROFILE_ID_KEY);
+  const pendingOwner = localStorage.getItem(PENDING_OWNER_KEY);
+  const profileChanged = Boolean(
+    data.profileId &&
+      ((prevProfileId && prevProfileId !== data.profileId) ||
+        (pendingOwner && pendingOwner !== data.profileId))
+  );
+  localStorage.removeItem(PENDING_SESSION_RESET_KEY);
+  if (profileChanged || options?.alwaysClear) {
+    clearPendingDrafts();
+    clearProfileCaches();
+  }
+  // Write secret first so cross-tab storage listeners on DEVICE_ID_KEY/PROFILE_ID_KEY never pair new ID with old secret
+  if (data.deviceSecret) localStorage.setItem(DEVICE_SECRET_KEY, data.deviceSecret);
+  if (data.deviceId) localStorage.setItem(DEVICE_ID_KEY, data.deviceId);
+  if (data.profileId) localStorage.setItem(PROFILE_ID_KEY, data.profileId);
+  if (data.dashboard) writeDashboardCache(data.dashboard);
+  if ((profileChanged || options?.alwaysBroadcast) && typeof BroadcastChannel !== "undefined") {
+    try {
+      const bc = new BroadcastChannel("mba-tracker-sync");
+      bc.postMessage({ type: "profile-changed", profileId: data.profileId });
+      bc.close();
+    } catch {
+      /* ignore BroadcastChannel errors */
+    }
+  }
+  return profileChanged;
+}
+
+export type FirebaseExchangeResult =
+  | {
+      outcome: "linked" | "signed_in";
+      deviceId: string;
+      profileId: string;
+      dashboard?: DashboardResponse;
+      profileChanged: boolean;
+    }
+  | {
+      outcome: "conflict";
+    };
+
+export async function exchangeFirebaseGoogleToken(
+  idToken: string
+): Promise<FirebaseExchangeResult> {
+  const data = await cookieOnlyPost<{
+    ok: true;
+    outcome: "linked" | "signed_in" | "conflict";
+    deviceId?: string;
+    profileId?: string;
+    deviceSecret?: string;
+    dashboard?: DashboardResponse;
+  }>("/api/auth/google/firebase", "Could not finish Google sign-in", { idToken });
+
+  if (data.outcome === "conflict") {
+    return { outcome: "conflict" };
+  }
+
+  const profileChanged = applyAuthenticatedCredentials(data);
+  return {
+    outcome: data.outcome,
+    deviceId: data.deviceId ?? "",
+    profileId: data.profileId ?? "",
+    dashboard: data.dashboard,
+    profileChanged,
+  };
+}
+
+export async function completeGoogleAuth(): Promise<{
+  deviceId: string;
+  profileId: string;
+  dashboard: DashboardResponse;
+  profileChanged: boolean;
+}> {
+  const data = await cookieOnlyPost<{
+    ok: true;
+    deviceId: string;
+    profileId: string;
+    deviceSecret: string;
+    dashboard: DashboardResponse;
+  }>("/api/auth/google/complete", "Could not finish Google sign-in");
+  const profileChanged = applyAuthenticatedCredentials(data);
+  return {
+    deviceId: data.deviceId,
+    profileId: data.profileId,
+    dashboard: data.dashboard,
+    profileChanged,
+  };
+}
+
+export async function previewGoogleMerge(): Promise<GoogleMergePreviewResponse> {
+  return cookieOnlyPost<GoogleMergePreviewResponse>(
+    "/api/auth/google/preview",
+    "Could not load account comparison"
+  );
+}
+
+export async function resolveGoogleConflict(
+  choice: "merge" | "use_cloud"
+): Promise<{
+  deviceId: string;
+  profileId: string;
+  dashboard?: DashboardResponse;
+  profileChanged: boolean;
+}> {
+  const data = await cookieOnlyPost<{
+    ok: true;
+    choice: "merge" | "use_cloud";
+    deviceId: string;
+    profileId: string;
+    deviceSecret: string;
+    dashboard?: DashboardResponse;
+  }>("/api/auth/google/resolve", "Could not complete account sync", { choice });
+  const profileChanged = applyAuthenticatedCredentials(data);
+  return {
+    deviceId: data.deviceId,
+    profileId: data.profileId,
+    dashboard: data.dashboard,
+    profileChanged,
+  };
+}
+
+export async function unlinkGoogleAccount(): Promise<void> {
+  await cookieOnlyPost<{ ok: true }>(
+    "/api/auth/google/unlink",
+    "Failed to unlink Google account",
+    {}
+  );
+}
+
+export function formatGoogleAuthError(reason: string | null | undefined): string {
+  switch (reason) {
+    case "disabled":
+      return "Google sign-in is not enabled on this deployment.";
+    case "cancelled":
+      return "Google sign-in was cancelled. Your browser data is unchanged.";
+    case "popup_blocked":
+      return "Browser blocked the sign-in popup. Allow popups for this site and try again.";
+    case "unauthorized_domain":
+      return "This domain isn't authorized for Google sign-in yet. Add it in Firebase Console → Authentication → Settings → Authorized domains.";
+    case "expired":
+      return "Sign-in session expired. Please try again — your marks are safe.";
+    case "invalid_state":
+      return "Security check failed for Google sign-in. Please try again.";
+    case "no_session":
+      return "Browser session wasn't ready yet. Wait a moment and try again.";
+    case "already_linked_other":
+      return "This profile is already linked to another Google account. Unlink it first.";
+    case "token_invalid":
+      return "Could not verify your Google account. Make sure your email is verified and try again.";
+    case "rate_limited":
+      return "Too many sign-in attempts. Please wait a few minutes.";
+    case "provider_error":
+      return "Google couldn't complete sign-in right now. Your browser data is unchanged.";
+    default:
+      return "Google sign-in failed. Your current browser marks are unchanged.";
+  }
 }
 
 export async function updateProfileDetails(payload: {
@@ -625,7 +893,8 @@ export async function updateProfileDetails(payload: {
     "/api/profile",
     "Failed to save profile",
     payload,
-    "PATCH"
+    "PATCH",
+    getExpectedProfileHeaders()
   );
 }
 
@@ -651,12 +920,14 @@ export async function redeemSyncCode(code: string): Promise<string> {
   if (!res.ok || !data?.profileId) {
     throw new ApiError(res.status, data?.error ?? "Invalid or expired code");
   }
-  localStorage.removeItem(PENDING_SESSION_RESET_KEY);
-  clearPendingDrafts();
-  clearProfileCaches();
-  if (data.deviceId) localStorage.setItem(DEVICE_ID_KEY, data.deviceId);
-  localStorage.setItem(PROFILE_ID_KEY, data.profileId);
-  if (data.deviceSecret) localStorage.setItem(DEVICE_SECRET_KEY, data.deviceSecret);
+  applyAuthenticatedCredentials(
+    {
+      deviceId: data.deviceId,
+      profileId: data.profileId,
+      deviceSecret: data.deviceSecret,
+    },
+    { alwaysClear: true, alwaysBroadcast: true }
+  );
   localStorage.setItem(RECOVERY_DONE_KEY, "true");
   return data.profileId as string;
 }
@@ -683,12 +954,14 @@ export async function recoverAccount(
     deviceSecret?: string;
     profileName?: string | null;
   }>("/api/recover", "Recovery failed", payload);
-  localStorage.removeItem(PENDING_SESSION_RESET_KEY);
-  clearPendingDrafts();
-  clearProfileCaches();
-  if (data.deviceId) localStorage.setItem(DEVICE_ID_KEY, data.deviceId);
-  if (data.profileId) localStorage.setItem(PROFILE_ID_KEY, data.profileId);
-  if (data.deviceSecret) localStorage.setItem(DEVICE_SECRET_KEY, data.deviceSecret);
+  applyAuthenticatedCredentials(
+    {
+      deviceId: data.deviceId,
+      profileId: data.profileId,
+      deviceSecret: data.deviceSecret,
+    },
+    { alwaysClear: true, alwaysBroadcast: true }
+  );
   localStorage.setItem(RECOVERY_DONE_KEY, "true");
   return { profileName: data.profileName ?? null };
 }
@@ -863,6 +1136,16 @@ export function updateCachedSubjectsAndPending(
   } catch {
     /* ignore storage errors */
   }
+
+  if (typeof BroadcastChannel !== "undefined") {
+    try {
+      const bc = new BroadcastChannel("mba-tracker-sync");
+      bc.postMessage({ type: "drafts-updated" });
+      bc.close();
+    } catch {
+      /* ignore BroadcastChannel errors */
+    }
+  }
 }
 
 export async function fetchSubjects(
@@ -884,7 +1167,8 @@ export async function createSubject(
     "/api/subjects",
     "Failed to create subject",
     payload,
-    "POST"
+    "POST",
+    getExpectedProfileHeaders()
   );
   if (Array.isArray(data.subjects)) {
     updateCachedSubjectsAndPending(data.subjects);
@@ -900,7 +1184,8 @@ export async function updateSubject(
     `/api/subjects/${encodeURIComponent(code)}`,
     "Failed to update subject",
     payload,
-    "PATCH"
+    "PATCH",
+    getExpectedProfileHeaders()
   );
   if (Array.isArray(data.subjects)) {
     updateCachedSubjectsAndPending(
@@ -921,7 +1206,8 @@ export async function deleteSubject(
     `/api/subjects/${encodeURIComponent(code)}${query}`,
     "Failed to remove subject",
     undefined,
-    "DELETE"
+    "DELETE",
+    getExpectedProfileHeaders()
   );
   if (Array.isArray(data.subjects)) {
     updateCachedSubjectsAndPending(
@@ -941,7 +1227,8 @@ export async function reorderOrResetSubjects(
     "/api/subjects",
     "Failed to update subjects",
     payload,
-    "PUT"
+    "PUT",
+    getExpectedProfileHeaders()
   );
   if (Array.isArray(data.subjects)) {
     updateCachedSubjectsAndPending(data.subjects);

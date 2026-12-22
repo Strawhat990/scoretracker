@@ -59,16 +59,22 @@ import {
   DASHBOARD_CACHE_KEY,
   DEVICE_ID_KEY,
   DashboardResponse,
+  GOOGLE_NUDGE_DISMISSED_KEY,
   OPEN_SUBJECTS_KEY,
   PENDING_EXTRA_KEY,
   PENDING_MARKS_KEY,
+  PENDING_OWNER_KEY,
   PIN_NUDGE_DISMISSED_KEY,
   PROFILE_DRAFT_KEY,
   PROFILE_ID_KEY,
   PROFILE_PROMPT_DISMISSED_KEY,
   TRIMESTER_STORAGE_KEY,
+  clearPendingDrafts,
   clearRevokedDeviceSession,
+  completeGoogleAuth,
   ensureSession,
+  exchangeFirebaseGoogleToken,
+  formatGoogleAuthError,
   formatUserError,
   isAuthRejectionError,
   isNetworkError,
@@ -105,8 +111,15 @@ import { getSubjectColor } from "@/lib/subjectColors";
 import type { ProfileModalMode, ProfileStep } from "@/components/ProfileModal";
 import SubjectCard from "@/components/SubjectCard";
 import ExtraMarkCard from "@/components/ExtraMarkCard";
+import GoogleIcon from "@/components/GoogleIcon";
 import { DashboardSkeleton } from "@/components/PageSkeletons";
 import { OriginRect, captureOriginRect } from "@/components/useOriginTransition";
+import {
+  consumeFirebaseRedirectResult,
+  hasPendingFirebaseRedirect,
+  shouldUsePopupAuth,
+  startFirebaseGoogleSignIn,
+} from "@/lib/firebaseClient";
 
 const preloadSyncModal = () => void import("@/components/SyncModal");
 const preloadProfileModal = () => void import("@/components/ProfileModal");
@@ -114,6 +127,7 @@ const preloadAnalyticsModal = () => void import("@/components/AnalyticsModal");
 
 const SyncModal = dynamic(() => import("@/components/SyncModal"), { ssr: false });
 const ProfileModal = dynamic(() => import("@/components/ProfileModal"), { ssr: false });
+const GoogleConflictModal = dynamic(() => import("@/components/GoogleConflictModal"), { ssr: false });
 const AnalyticsModal = dynamic(() => import("@/components/AnalyticsModal"), {
   ssr: false,
   loading: () => null,
@@ -186,13 +200,19 @@ function mergeMarksPatch(
 
 export default function DashboardClient({
   initialSubjects = [],
+  initialGoogleAuthEnabled = false,
+  initialGoogleAuthProvider = "disabled",
 }: {
   initialSubjects?: Subject[];
+  initialGoogleAuthEnabled?: boolean;
+  initialGoogleAuthProvider?: "firebase" | "oauth" | "disabled";
 }) {
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [loadErrorIsNetwork, setLoadErrorIsNetwork] = useState(false);
   const [resetConfirm, setResetConfirm] = useState(false);
+  const [authErrorResetConfirm, setAuthErrorResetConfirm] = useState(false);
+  const [serverSyncedOnce, setServerSyncedOnce] = useState(false);
   const [isOffline, setIsOffline] = useState(false);
   const [syncNotice, setSyncNotice] = useState<string | null>(null);
   const [profileId, setProfileId] = useState<string | null>(null);
@@ -213,12 +233,24 @@ export default function DashboardClient({
   const [profileRegNo, setProfileRegNo] = useState<string | null>(null);
   const [hasRecoveryPin, setHasRecoveryPin] = useState(false);
   const [hasRecoveryKey, setHasRecoveryKey] = useState(false);
+  const [googleAuthEnabled, setGoogleAuthEnabled] = useState(initialGoogleAuthEnabled);
+  const [googleAuthProvider, setGoogleAuthProvider] = useState<"firebase" | "oauth" | "disabled">(initialGoogleAuthProvider);
+  const [googleLinked, setGoogleLinked] = useState(false);
+  const [googleEmail, setGoogleEmail] = useState<string | null>(null);
+  const [googleConflictOpen, setGoogleConflictOpen] = useState(false);
+  const [googleRedirecting, setGoogleRedirecting] = useState(false);
+  const [googleNudgeDismissed, setGoogleNudgeDismissed] = useState(false);
+  const [authBanner, setAuthBanner] = useState<{
+    tone: "ok" | "error";
+    text: string;
+    action?: "google_signin";
+  } | null>(null);
   const [pinNudgeDismissed, setPinNudgeDismissed] = useState<boolean>(false);
   const [saveState, setSaveState] = useState<SaveState>("idle");
   const [trimester, setTrimester] = useState<number>(1);
   const [trimesterOpen, setTrimesterOpen] = useState(false);
   const [openSubjects, setOpenSubjects] = useState<string[]>([]);
-  const { enabled: soundEnabled, toggle: toggleSound, playTap, playTick } = useUiSound();
+  const { playTap, playTick } = useUiSound();
 
   // Warm modal chunks on browser idle so first click / touch never flashes a loading fallback
   useEffect(() => {
@@ -262,11 +294,14 @@ export default function DashboardClient({
   const failedKeysRef = useRef<Record<string, "offline" | "error" | "auth_error" | "rejected">>({});
   const dashboardSnapshotRef = useRef<DashboardResponse | null>(null);
   const serverSyncedOnceRef = useRef(false);
+  const lastServerSyncAtRef = useRef(0);
   const reauthPromiseRef = useRef<Promise<boolean> | null>(null);
   const syncEpochRef = useRef(0);
   const mutationEpochRef = useRef(0);
   const lastSubjectAckAtRef = useRef<Record<string, number>>({});
   const lastExtraAckAtRef = useRef<Record<string, number>>({});
+  const authOutcomeHandledRef = useRef(false);
+  const pendingStartGoogleRef = useRef(false);
   const syncChannelRef = useRef<BroadcastChannel | null>(null);
 
   const hasPendingDrafts = useCallback(
@@ -379,6 +414,8 @@ export default function DashboardClient({
     []
   );
 
+  const syncFromServerRef = useRef<() => Promise<void>>(async () => {});
+
   const executeQueuedSave = useCallback(
     async (
       key: string,
@@ -387,7 +424,8 @@ export default function DashboardClient({
       onSuccess: () => void,
       onQuarantine: () => void,
       retrySelf: () => void,
-      errorFallback: string
+      errorFallback: string,
+      onConflict?: (data: unknown) => void
     ) => {
       if (typeof navigator !== "undefined" && navigator.onLine === false && !keepalive) {
         setIsOffline(true);
@@ -408,11 +446,26 @@ export default function DashboardClient({
       delete failedKeysRef.current[key];
       recomputeSaveState();
 
+      const startProfileId =
+        dashboardSnapshotRef.current?.profileId ??
+        (typeof window !== "undefined" ? localStorage.getItem(PROFILE_ID_KEY) : null);
+      const isSameProfile = () => {
+        const currentProfileId =
+          dashboardSnapshotRef.current?.profileId ??
+          (typeof window !== "undefined" ? localStorage.getItem(PROFILE_ID_KEY) : null);
+        return currentProfileId === startProfileId;
+      };
+
       let didSucceed = false;
       let shouldFollowUp = false;
+      let profileSwitched = false;
 
       try {
         await perform();
+        if (!isSameProfile()) {
+          profileSwitched = true;
+          return;
+        }
         retryCounts.current[key] = 0;
         delete failedKeysRef.current[key];
         setIsOffline(false);
@@ -420,9 +473,17 @@ export default function DashboardClient({
         onSuccess();
         didSucceed = true;
       } catch (err) {
+        if (!isSameProfile()) {
+          profileSwitched = true;
+          return;
+        }
         if (err instanceof ApiError) {
           if (err.status === 401) {
             if (!keepalive && (await attemptReauth())) {
+              if (!isSameProfile()) {
+                profileSwitched = true;
+                return;
+              }
               shouldFollowUp = true;
             } else {
               failedKeysRef.current[key] = "auth_error";
@@ -436,6 +497,19 @@ export default function DashboardClient({
               clearTimeout(saveTimers.current[key]);
               saveTimers.current[key] = setTimeout(retrySelf, 15000);
             }
+          } else if (err.status === 409) {
+            if ((err.data as { profileChanged?: boolean } | undefined)?.profileChanged === true) {
+              profileSwitched = true;
+              cancelPendingSyncState();
+              syncEpochRef.current += 1;
+              dashboardSnapshotRef.current = null;
+              void syncFromServerRef.current();
+              return;
+            }
+            onConflict?.(err.data);
+            onQuarantine();
+            failedKeysRef.current[key] = "rejected";
+            setSyncNotice(err.message || "Updated on another device — refreshed latest version.");
           } else if (err.status >= 400 && err.status < 500) {
             onQuarantine();
             failedKeysRef.current[key] = "rejected";
@@ -464,17 +538,21 @@ export default function DashboardClient({
       } finally {
         inFlightKeysRef.current.delete(key);
         inFlightKeepaliveRef.current.delete(key);
-        if (queuedFlushRef.current.has(key)) {
+        if (!profileSwitched && isSameProfile()) {
+          if (queuedFlushRef.current.has(key)) {
+            queuedFlushRef.current.delete(key);
+            shouldFollowUp = true;
+          }
+          recomputeSaveState(didSucceed);
+          if (shouldFollowUp && !keepalive) {
+            retrySelf();
+          }
+        } else {
           queuedFlushRef.current.delete(key);
-          shouldFollowUp = true;
-        }
-        recomputeSaveState(didSucceed);
-        if (shouldFollowUp && !keepalive) {
-          retrySelf();
         }
       }
     },
-    [attemptReauth, recomputeSaveState]
+    [attemptReauth, cancelPendingSyncState, recomputeSaveState]
   );
 
   const flushSubject = useCallback(
@@ -562,7 +640,19 @@ export default function DashboardClient({
         subjectCode,
         keepalive,
         async () => {
-          savedServerResult = await saveSubjectMarks(subjectCode, snapshot, keepalive);
+          const expectedProfileId =
+            dashboardSnapshotRef.current?.profileId ??
+            (typeof window !== "undefined" ? localStorage.getItem(PROFILE_ID_KEY) : null);
+          const baseRow = dashboardSnapshotRef.current?.marks.find(
+            (m) => m.subject_code === subjectCode
+          );
+          savedServerResult = await saveSubjectMarks(
+            subjectCode,
+            snapshot,
+            keepalive,
+            baseRow?.updated_at ?? null,
+            expectedProfileId
+          );
         },
         () => {
           lastSubjectAckAtRef.current[subjectCode] = Date.now();
@@ -585,7 +675,28 @@ export default function DashboardClient({
         () => {
           void flushSubject(subjectCode, false);
         },
-        "Some mark changes could not be saved."
+        "Some mark changes could not be saved.",
+        (data) => {
+          const conflictData = data as { marks?: Marks; updatedAt?: string } | undefined;
+          const cMarks = conflictData?.marks;
+          if (
+            cMarks &&
+            typeof cMarks === "object" &&
+            typeof cMarks.subject_code === "string" &&
+            dashboardSnapshotRef.current
+          ) {
+            const nextRow: Marks = conflictData?.updatedAt && !cMarks.updated_at
+              ? { ...cMarks, updated_at: conflictData.updatedAt }
+              : cMarks;
+            const nextSnapMarks = [...dashboardSnapshotRef.current.marks];
+            const idx = nextSnapMarks.findIndex((m) => m.subject_code === nextRow.subject_code);
+            if (idx >= 0) nextSnapMarks[idx] = nextRow;
+            else nextSnapMarks.push(nextRow);
+            const nextSnap = { ...dashboardSnapshotRef.current, marks: nextSnapMarks };
+            dashboardSnapshotRef.current = nextSnap;
+            writeDashboardCache(nextSnap);
+          }
+        }
       );
     },
     [executeQueuedSave, recomputeSaveState, updateCachedSnapshotMarks]
@@ -637,21 +748,67 @@ export default function DashboardClient({
         return;
       }
 
+      let savedExtraResult: { updatedAt?: string } | void;
       await executeQueuedSave(
         timerKey,
         keepalive,
-        () => saveExtraMark(key, val, keepalive),
+        async () => {
+          const expectedProfileId =
+            dashboardSnapshotRef.current?.profileId ??
+            (typeof window !== "undefined" ? localStorage.getItem(PROFILE_ID_KEY) : null);
+          const baseExtra = dashboardSnapshotRef.current?.extraMarks.find(
+            (r) => r.type === key
+          );
+          savedExtraResult = await saveExtraMark(
+            key,
+            val,
+            keepalive,
+            baseExtra?.updated_at ?? null,
+            expectedProfileId
+          );
+        },
         () => {
           lastExtraAckAtRef.current[key] = Date.now();
           mutationEpochRef.current += 1;
           clearMatchingExtra();
           updateCachedSnapshotExtra(key, val);
+          if (savedExtraResult?.updatedAt && dashboardSnapshotRef.current) {
+            const nextExtras = dashboardSnapshotRef.current.extraMarks.map((e) =>
+              e.type === key ? { ...e, updated_at: savedExtraResult!.updatedAt } : e
+            );
+            const nextSnap = { ...dashboardSnapshotRef.current, extraMarks: nextExtras };
+            dashboardSnapshotRef.current = nextSnap;
+            writeDashboardCache(nextSnap);
+          }
         },
         revertAndClearExtra,
         () => {
           void flushExtra(key, false);
         },
-        "Could not save extra marks."
+        "Could not save extra marks.",
+        (data) => {
+          const conflictData = data as { marks?: number | null; updatedAt?: string } | undefined;
+          if (!conflictData || !dashboardSnapshotRef.current) return;
+          if (!("marks" in conflictData) && !conflictData.updatedAt) return;
+          const nextExtras = [...dashboardSnapshotRef.current.extraMarks];
+          const idx = nextExtras.findIndex((r) => r.type === key);
+          const hasMarks = "marks" in conflictData;
+          const nextVal =
+            hasMarks && (typeof conflictData.marks === "number" || conflictData.marks === null)
+              ? conflictData.marks
+              : idx >= 0
+                ? nextExtras[idx].marks
+                : null;
+          const updatedAtPatch = conflictData.updatedAt ? { updated_at: conflictData.updatedAt } : {};
+          if (idx >= 0) {
+            nextExtras[idx] = { ...nextExtras[idx], marks: nextVal, ...updatedAtPatch };
+          } else {
+            nextExtras.push({ type: key, marks: nextVal, ...updatedAtPatch });
+          }
+          const nextSnap = { ...dashboardSnapshotRef.current, extraMarks: nextExtras };
+          dashboardSnapshotRef.current = nextSnap;
+          writeDashboardCache(nextSnap);
+        }
       );
     },
     [executeQueuedSave, recomputeSaveState, updateCachedSnapshotExtra]
@@ -689,6 +846,8 @@ export default function DashboardClient({
     [flushExtra, flushSubject, hasPendingDrafts, syncNotice]
   );
 
+
+
   const applyDashboardSnapshot = useCallback(
     (
       dashboard: DashboardResponse,
@@ -700,11 +859,24 @@ export default function DashboardClient({
       setProfileRegNo(dashboard.profile.reg_no);
       setHasRecoveryPin(dashboard.profile.hasRecoveryPin);
       setHasRecoveryKey(dashboard.profile.hasRecoveryKey);
+      setGoogleAuthEnabled(Boolean(dashboard.googleAuthEnabled));
+      setGoogleAuthProvider(dashboard.googleAuthProvider ?? (dashboard.googleAuthEnabled ? "oauth" : "disabled"));
+      setGoogleLinked(Boolean(dashboard.profile.googleLinked));
+      setGoogleEmail(dashboard.profile.googleEmail ?? null);
+
+      const pendingOwner =
+        typeof window !== "undefined" ? localStorage.getItem(PENDING_OWNER_KEY) : null;
+      const draftsMatchProfile = !pendingOwner || pendingOwner === dashboard.profileId;
+      if (!draftsMatchProfile) {
+        pendingMarksRef.current = {};
+        pendingExtraRef.current = {};
+        clearPendingDrafts();
+      }
 
       const { subjects: resolvedSubjects, marksMap, extraMap } = reconcileDashboardData(
         dashboard,
-        pendingMarksRef.current,
-        pendingExtraRef.current
+        draftsMatchProfile ? pendingMarksRef.current : {},
+        draftsMatchProfile ? pendingExtraRef.current : {}
       );
 
       setAllSubjects(resolvedSubjects);
@@ -725,6 +897,8 @@ export default function DashboardClient({
 
       if (options.fromServer) {
         serverSyncedOnceRef.current = true;
+        setServerSyncedOnce(true);
+        lastServerSyncAtRef.current = Date.now();
         setIsOffline(false);
         setLoadError(null);
         setLoadErrorIsNetwork(false);
@@ -739,9 +913,17 @@ export default function DashboardClient({
         const promptDismissed =
           localStorage.getItem(PROFILE_PROMPT_DISMISSED_KEY) === "true";
         const hasDraft = Boolean(readJsonStorage(PROFILE_DRAFT_KEY, null));
-        const hasAnyMarks =
-          hasPendingDrafts() || Object.values(marksMap).some(hasEnteredMarks);
-        if (!dashboard.profile.name && !dashboard.profile.reg_no && !promptDismissed && !hasDraft && !hasAnyMarks) {
+        const hasAnyExtra = Object.values(extraMap).some((v) => v !== null);
+        const hasAnyAccountSignal =
+          Boolean(dashboard.profile.name) ||
+          Boolean(dashboard.profile.reg_no) ||
+          Boolean(dashboard.profile.googleLinked) ||
+          Boolean(dashboard.profile.hasRecoveryPin) ||
+          Boolean(dashboard.profile.hasRecoveryKey) ||
+          hasAnyExtra ||
+          hasPendingDrafts() ||
+          Object.values(marksMap).some(hasEnteredMarks);
+        if (!hasAnyAccountSignal && !promptDismissed && !hasDraft) {
           setProfileModalConfig({ mode: "onboarding", initialStep: 1 });
           setProfileModalOpen(true);
         }
@@ -841,6 +1023,200 @@ export default function DashboardClient({
     }
   }, [applyDashboardSnapshot, flushAllPending, hasPendingDrafts, recomputeSaveState]);
 
+  syncFromServerRef.current = syncFromServer;
+
+  const applyAuthOutcomeResult = useCallback(
+    (
+      outcome: "linked" | "signed_in" | "conflict",
+      res?: {
+        profileId: string;
+        dashboard?: DashboardResponse;
+        profileChanged: boolean;
+      }
+    ) => {
+      if (outcome === "conflict") {
+        setGoogleConflictOpen(true);
+        void syncFromServer();
+        return;
+      }
+      if (!res) {
+        void syncFromServer();
+        return;
+      }
+      syncEpochRef.current += 1;
+      if (
+        res.profileChanged ||
+        (dashboardSnapshotRef.current?.profileId &&
+          dashboardSnapshotRef.current.profileId !== res.profileId)
+      ) {
+        cancelPendingSyncState();
+      }
+      if (res.dashboard) {
+        applyDashboardSnapshot(res.dashboard, { fromServer: true });
+      } else {
+        dashboardSnapshotRef.current = null;
+        void syncFromServer();
+      }
+      try {
+        localStorage.setItem(PROFILE_PROMPT_DISMISSED_KEY, "true");
+      } catch {
+        /* ignore storage quota errors */
+      }
+      const linkedEmail = res.dashboard?.profile.googleEmail ?? null;
+      setAuthBanner({
+        tone: "ok",
+        text:
+          outcome === "linked"
+            ? linkedEmail
+              ? `Google account linked (${linkedEmail}) — your browser marks are now backed up.`
+              : "Google account linked — your browser marks are now backed up."
+            : linkedEmail
+              ? `Welcome back — signed in as ${linkedEmail}. Your existing marks are synced.`
+              : "Welcome back — signed in with Google. Your existing marks are synced.",
+      });
+    },
+    [applyDashboardSnapshot, cancelPendingSyncState, syncFromServer]
+  );
+
+  const handleDirectGoogleSignIn = useCallback(async () => {
+    if (googleRedirecting) return;
+    if (isOffline) {
+      setAuthBanner({
+        tone: "error",
+        text: "You're offline. Reconnect before signing in with Google — your local marks are safe.",
+      });
+      return;
+    }
+    setGoogleRedirecting(true);
+    setAuthBanner(null);
+    try {
+      if (IS_DEV_UI_PREVIEW) {
+        setAuthBanner({
+          tone: "ok",
+          text: "UI preview mode — configure Firebase Auth (or Google OAuth) & set GOOGLE_AUTH_ENABLED=1 to enable live sign-in.",
+        });
+        setGoogleRedirecting(false);
+        return;
+      }
+
+      const useFirebase = googleAuthProvider === "firebase";
+      const skipPreFlushForCleanPopup = useFirebase && shouldUsePopupAuth() && !hasPendingDrafts();
+      if (!skipPreFlushForCleanPopup) {
+        const flushed = await flushAllPending(false);
+        if (!flushed.ok) {
+          setAuthBanner({
+            tone: "error",
+            text:
+              flushed.error ??
+              "Finish syncing your offline marks before signing in with Google.",
+          });
+          setGoogleRedirecting(false);
+          return;
+        }
+      }
+
+      const usePopup = useFirebase && shouldUsePopupAuth();
+      if (
+        !usePopup ||
+        (!profileId && (typeof window === "undefined" || !localStorage.getItem(PROFILE_ID_KEY)))
+      ) {
+        await ensureSession();
+      }
+
+      if (useFirebase) {
+        const fbRes = await startFirebaseGoogleSignIn();
+        if (fbRes.kind === "redirected") {
+          return;
+        }
+        if (fbRes.kind === "cancelled") {
+          setAuthBanner({
+            tone: "error",
+            text: formatGoogleAuthError("cancelled"),
+          });
+          setGoogleRedirecting(false);
+          return;
+        }
+        if (fbRes.kind === "error") {
+          setAuthBanner({
+            tone: "error",
+            text: formatGoogleAuthError(fbRes.reason),
+          });
+          setGoogleRedirecting(false);
+          return;
+        }
+
+        const exchanged = await exchangeFirebaseGoogleToken(fbRes.idToken);
+        applyAuthOutcomeResult(
+          exchanged.outcome,
+          exchanged.outcome === "conflict"
+            ? undefined
+            : {
+                profileId: exchanged.profileId,
+                dashboard: exchanged.dashboard,
+                profileChanged: exchanged.profileChanged,
+              }
+        );
+        setGoogleRedirecting(false);
+        return;
+      }
+
+      window.location.assign("/api/auth/google/start");
+    } catch (err) {
+      setAuthBanner({
+        tone: "error",
+        text: formatUserError(err, "Could not start Google sign-in."),
+      });
+      setGoogleRedirecting(false);
+    }
+  }, [
+    applyAuthOutcomeResult,
+    flushAllPending,
+    googleAuthProvider,
+    googleRedirecting,
+    hasPendingDrafts,
+    isOffline,
+    profileId,
+  ]);
+
+  useEffect(() => {
+    if (!pendingStartGoogleRef.current || loading || !serverSyncedOnce) return;
+    pendingStartGoogleRef.current = false;
+    if (!googleAuthEnabled) {
+      setAuthBanner({
+        tone: "error",
+        text: formatGoogleAuthError("disabled"),
+      });
+      return;
+    }
+    if (googleLinked) {
+      setAuthBanner({
+        tone: "ok",
+        text: googleEmail
+          ? `Already signed in as ${googleEmail}. Your marks are synced.`
+          : "Already signed in with Google. Your marks are synced.",
+      });
+      return;
+    }
+    // Popup auth needs a direct user click gesture (otherwise browsers block it)
+    if (googleAuthProvider === "firebase" && shouldUsePopupAuth()) {
+      setAuthBanner({
+        tone: "ok",
+        text: "Tap Continue with Google to open sign-in.",
+        action: "google_signin",
+      });
+      return;
+    }
+    void handleDirectGoogleSignIn();
+  }, [
+    googleAuthEnabled,
+    googleAuthProvider,
+    googleEmail,
+    googleLinked,
+    handleDirectGoogleSignIn,
+    loading,
+    serverSyncedOnce,
+  ]);
+
   const openProfileModal = useCallback(
     (
       initialStep: ProfileStep = 1,
@@ -879,6 +1255,9 @@ export default function DashboardClient({
     if (localStorage.getItem(PIN_NUDGE_DISMISSED_KEY) === "true") {
       setPinNudgeDismissed(true);
     }
+    if (localStorage.getItem(GOOGLE_NUDGE_DISMISSED_KEY) === "true") {
+      setGoogleNudgeDismissed(true);
+    }
     const savedTrimesterRaw = localStorage.getItem(TRIMESTER_KEY);
     const savedTrimester = savedTrimesterRaw ? Number(savedTrimesterRaw) : 1;
     if (Number.isInteger(savedTrimester) && savedTrimester >= 1) {
@@ -889,6 +1268,9 @@ export default function DashboardClient({
       setOpenSubjects(savedOpen.filter((x): x is string => typeof x === "string"));
     }
 
+    const searchParams = new URLSearchParams(window.location.search);
+    const pendingAuthOutcome = searchParams.get("auth");
+
     // Load any un-synced local drafts first so hydration & edits never lose work
     pendingMarksRef.current = readPlainObjectStorage<PendingMarksDrafts>(PENDING_MARKS_KEY, {});
     pendingExtraRef.current = readPlainObjectStorage<PendingExtraDrafts>(PENDING_EXTRA_KEY, {});
@@ -896,6 +1278,16 @@ export default function DashboardClient({
     if (IS_DEV_UI_PREVIEW) {
       applyDashboardSnapshot(DEV_PREVIEW_DASHBOARD, { fromServer: false });
       setLoading(false);
+      return;
+    }
+
+    // When returning from Google OAuth or Firebase redirect, wait for server exchange before flashing old cache
+    if (
+      pendingAuthOutcome === "linked" ||
+      pendingAuthOutcome === "signed_in" ||
+      searchParams.get("startGoogle") === "1" ||
+      hasPendingFirebaseRedirect()
+    ) {
       return;
     }
 
@@ -926,7 +1318,21 @@ export default function DashboardClient({
         const bc = new BroadcastChannel("mba-tracker-sync");
         syncChannelRef.current = bc;
         bc.onmessage = (msg) => {
+          if (msg?.data?.type === "profile-changed") {
+            const nextPid = typeof msg?.data?.profileId === "string" ? msg.data.profileId : null;
+            const curPid =
+              dashboardSnapshotRef.current?.profileId ??
+              localStorage.getItem(PROFILE_ID_KEY);
+            if (nextPid && curPid === nextPid) return;
+            cancelPendingSyncState();
+            syncEpochRef.current += 1;
+            dashboardSnapshotRef.current = null;
+            void syncFromServer();
+            return;
+          }
           if (msg?.data?.type === "drafts-updated" && dashboardSnapshotRef.current) {
+            const owner = localStorage.getItem(PENDING_OWNER_KEY);
+            if (owner && owner !== dashboardSnapshotRef.current.profileId) return;
             pendingMarksRef.current = readPlainObjectStorage<PendingMarksDrafts>(
               PENDING_MARKS_KEY,
               {}
@@ -948,7 +1354,131 @@ export default function DashboardClient({
       return;
     }
 
-    void syncFromServer();
+    const searchParams = new URLSearchParams(window.location.search);
+    const authOutcome = searchParams.get("auth");
+    const authReason = searchParams.get("reason");
+    const startGoogleParam = searchParams.get("startGoogle") === "1";
+
+    try {
+      if (sessionStorage.getItem("mba-tracker:just-signed-out") === "1") {
+        sessionStorage.removeItem("mba-tracker:just-signed-out");
+        setAuthBanner({
+          tone: "ok",
+          text: "Signed out — sign back in with Google anytime to restore your marks.",
+        });
+      }
+    } catch {
+      /* ignore sessionStorage access errors */
+    }
+
+    if (startGoogleParam && !authOutcome && !authOutcomeHandledRef.current) {
+      pendingStartGoogleRef.current = true;
+      window.history.replaceState({}, "", window.location.pathname);
+    }
+
+    if (authOutcome && !authOutcomeHandledRef.current) {
+      authOutcomeHandledRef.current = true;
+      window.history.replaceState({}, "", window.location.pathname);
+
+      if (authOutcome === "linked" || authOutcome === "signed_in") {
+        void (async () => {
+          try {
+            const res = await completeGoogleAuth();
+            syncEpochRef.current += 1;
+            if (
+              res.profileChanged ||
+              (dashboardSnapshotRef.current?.profileId &&
+                dashboardSnapshotRef.current.profileId !== res.profileId)
+            ) {
+              cancelPendingSyncState();
+            }
+            applyDashboardSnapshot(res.dashboard, { fromServer: true });
+            try {
+              localStorage.setItem(PROFILE_PROMPT_DISMISSED_KEY, "true");
+            } catch {
+              /* ignore storage quota errors */
+            }
+            const linkedEmail = res.dashboard.profile.googleEmail ?? null;
+            setAuthBanner({
+              tone: "ok",
+              text:
+                authOutcome === "linked"
+                  ? linkedEmail
+                    ? `Google account linked (${linkedEmail}) — your browser marks are now backed up.`
+                    : "Google account linked — your browser marks are now backed up."
+                  : linkedEmail
+                    ? `Welcome back — signed in as ${linkedEmail}. Your existing marks are synced.`
+                    : "Welcome back — signed in with Google. Your existing marks are synced.",
+            });
+          } catch (err) {
+            setAuthBanner({
+              tone: "error",
+              text: formatUserError(err, "Could not finalize Google sign-in. Your marks are safe."),
+            });
+            await syncFromServer();
+          } finally {
+            setLoading(false);
+          }
+        })();
+      } else if (authOutcome === "conflict") {
+        setGoogleConflictOpen(true);
+        void syncFromServer();
+      } else {
+        setAuthBanner({
+          tone: "error",
+          text: formatGoogleAuthError(authReason),
+        });
+        void syncFromServer();
+      }
+    } else if (!authOutcome && hasPendingFirebaseRedirect() && !authOutcomeHandledRef.current) {
+      authOutcomeHandledRef.current = true;
+      void (async () => {
+        try {
+          const fbRes = await consumeFirebaseRedirectResult();
+          if (!fbRes) {
+            await syncFromServer();
+            return;
+          }
+          if (fbRes.kind === "cancelled") {
+            setAuthBanner({
+              tone: "error",
+              text: formatGoogleAuthError("cancelled"),
+            });
+            await syncFromServer();
+            return;
+          }
+          if (fbRes.kind === "error") {
+            setAuthBanner({
+              tone: "error",
+              text: formatGoogleAuthError(fbRes.reason),
+            });
+            await syncFromServer();
+            return;
+          }
+          const exchanged = await exchangeFirebaseGoogleToken(fbRes.idToken);
+          applyAuthOutcomeResult(
+            exchanged.outcome,
+            exchanged.outcome === "conflict"
+              ? undefined
+              : {
+                  profileId: exchanged.profileId,
+                  dashboard: exchanged.dashboard,
+                  profileChanged: exchanged.profileChanged,
+                }
+          );
+        } catch (err) {
+          setAuthBanner({
+            tone: "error",
+            text: formatUserError(err, "Could not finalize Google sign-in. Your marks are safe."),
+          });
+          await syncFromServer();
+        } finally {
+          setLoading(false);
+        }
+      })();
+    } else if (!authOutcome && !authOutcomeHandledRef.current) {
+      void syncFromServer();
+    }
 
     const onVisibilityChange = () => {
       if (document.visibilityState === "hidden") {
@@ -957,8 +1487,10 @@ export default function DashboardClient({
         if (typeof navigator === "undefined" || navigator.onLine !== false) {
           if (!serverSyncedOnceRef.current) {
             void syncFromServer();
-          } else {
+          } else if (hasPendingDrafts()) {
             flushAllPending(false);
+          } else if (Date.now() - lastServerSyncAtRef.current >= 30_000) {
+            void syncFromServer();
           }
         }
       }
@@ -985,7 +1517,8 @@ export default function DashboardClient({
       } else if (e.key === null || e.key === DEVICE_ID_KEY || e.key === PROFILE_ID_KEY) {
         if (e.key === null || e.oldValue !== e.newValue) {
           cancelPendingSyncState();
-          if (e.key === null || e.newValue === null) {
+          syncEpochRef.current += 1;
+          if (e.key === null || e.newValue === null || (dashboardSnapshotRef.current && e.newValue !== dashboardSnapshotRef.current.profileId)) {
             dashboardSnapshotRef.current = null;
           }
           void syncFromServer();
@@ -996,6 +1529,8 @@ export default function DashboardClient({
           e.key === DASHBOARD_CACHE_KEY) &&
         dashboardSnapshotRef.current
       ) {
+        const owner = localStorage.getItem(PENDING_OWNER_KEY);
+        if (owner && owner !== dashboardSnapshotRef.current.profileId) return;
         pendingMarksRef.current = readPlainObjectStorage<PendingMarksDrafts>(PENDING_MARKS_KEY, {});
         pendingExtraRef.current = readPlainObjectStorage<PendingExtraDrafts>(PENDING_EXTRA_KEY, {});
         const latest = readDashboardCache()?.data ?? dashboardSnapshotRef.current;
@@ -1021,6 +1556,7 @@ export default function DashboardClient({
       window.removeEventListener("storage", onStorage);
     };
   }, [
+    applyAuthOutcomeResult,
     applyDashboardSnapshot,
     cancelPendingSyncState,
     flushAllPending,
@@ -1091,6 +1627,9 @@ export default function DashboardClient({
       };
       const storedLatest = readPlainObjectStorage<PendingMarksDrafts>(PENDING_MARKS_KEY, {});
       storedLatest[subjectCode] = mergeMarksPatch(storedLatest[subjectCode], patch);
+      if (effectiveProfileId) {
+        localStorage.setItem(PENDING_OWNER_KEY, effectiveProfileId);
+      }
       writeJsonStorage(PENDING_MARKS_KEY, storedLatest);
       syncChannelRef.current?.postMessage({ type: "drafts-updated" });
       scheduleDraftFlush(subjectCode, () => {
@@ -1151,6 +1690,9 @@ export default function DashboardClient({
       };
       const storedLatest = readPlainObjectStorage<PendingExtraDrafts>(PENDING_EXTRA_KEY, {});
       storedLatest[extraKey] = val;
+      if (effectiveProfileId) {
+        localStorage.setItem(PENDING_OWNER_KEY, effectiveProfileId);
+      }
       writeJsonStorage(PENDING_EXTRA_KEY, storedLatest);
       syncChannelRef.current?.postMessage({ type: "drafts-updated" });
       scheduleDraftFlush(timerKey, () => {
@@ -1196,11 +1738,16 @@ export default function DashboardClient({
           : "pending";
   const statusMarkColor = saveState === "offline" ? "#fcd34d" : "rgba(255, 255, 255, 0.5)";
 
+  const showGoogleNudge = useMemo(() => {
+    if (!googleAuthEnabled || googleLinked || googleNudgeDismissed) return false;
+    return Object.values(marks).some(hasEnteredMarks);
+  }, [googleAuthEnabled, googleLinked, googleNudgeDismissed, marks]);
+
   const showPinNudge = useMemo(() => {
-    if (hasRecoveryPin || hasRecoveryKey || pinNudgeDismissed) return false;
+    if (showGoogleNudge || hasRecoveryPin || hasRecoveryKey || googleLinked || pinNudgeDismissed) return false;
     if (profileName || profileRegNo) return true;
     return Object.values(marks).some(hasEnteredMarks);
-  }, [hasRecoveryPin, hasRecoveryKey, pinNudgeDismissed, profileName, profileRegNo, marks]);
+  }, [showGoogleNudge, hasRecoveryPin, hasRecoveryKey, googleLinked, pinNudgeDismissed, profileName, profileRegNo, marks]);
 
   if (loading) {
     return <DashboardSkeleton initialSubjects={initialSubjects} />;
@@ -1208,7 +1755,7 @@ export default function DashboardClient({
 
   if (loadError) {
     return (
-      <main className="mx-auto flex min-h-screen max-w-md flex-col items-center justify-center px-4 pb-28 text-center">
+      <main id="main-content" tabIndex={-1} className="mx-auto flex min-h-screen max-w-md flex-col items-center justify-center px-4 pb-28 text-center">
         <p className="font-mono text-sm text-rose-400">{loadError}</p>
         <p className="mt-2 text-xs text-white/50">
           {loadErrorIsNetwork
@@ -1227,6 +1774,24 @@ export default function DashboardClient({
           >
             Retry
           </button>
+          {!loadErrorIsNetwork && googleAuthEnabled && (
+            <button
+              type="button"
+              onClick={() => {
+                if (hasPendingDrafts()) {
+                  setResetConfirm(true);
+                  return;
+                }
+                void resetBrowserSession().then(() => {
+                  window.location.assign("/?startGoogle=1");
+                });
+              }}
+              className="btn-press inline-flex h-9 items-center justify-center gap-2 rounded-full border border-white/20 bg-white/[0.08] px-4 text-xs font-medium text-white transition-colors hover:border-white/35 hover:bg-white/[0.14]"
+            >
+              <GoogleIcon className="h-3.5 w-3.5 shrink-0" />
+              Sign in with Google
+            </button>
+          )}
           <Link
             href="/recover?force=true"
             className="btn-press inline-flex h-9 items-center justify-center rounded-full border border-[#3B48F6]/50 bg-[#3B48F6]/20 px-4 text-xs font-medium text-white transition-colors hover:bg-[#3B48F6]/35"
@@ -1265,6 +1830,19 @@ export default function DashboardClient({
               >
                 Confirm Reset
               </button>
+              {googleAuthEnabled && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    void resetBrowserSession().then(() => {
+                      window.location.assign("/?startGoogle=1");
+                    });
+                  }}
+                  className="inline-flex h-8 items-center justify-center rounded-full border border-white/20 bg-white/[0.1] px-3.5 text-xs font-semibold text-white hover:bg-white/[0.18]"
+                >
+                  Reset &amp; Sign in with Google
+                </button>
+              )}
             </div>
           </div>
         )}
@@ -1273,50 +1851,38 @@ export default function DashboardClient({
   }
 
   return (
-    <main className="mx-auto min-h-screen max-w-2xl px-4 pb-28 pt-6 sm:px-6 lg:max-w-6xl lg:px-8">
-      {/* Top Author Badge */}
-      <div className="mb-6 flex justify-center lg:justify-start">
-        <div className="inline-flex max-w-full flex-wrap items-center justify-center gap-x-2 gap-y-1 rounded-2xl border border-white/15 bg-white/[0.05] px-3.5 py-1.5 shadow-lg transition-[background-color,border-color] hover:border-white/25 hover:bg-white/[0.08] sm:rounded-full sm:px-4">
-          <span className="inline-flex items-center gap-2">
-            <span className="relative flex h-2 w-2 shrink-0">
-              <span className="motion-safe:animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
-              <span className="relative inline-flex h-2 w-2 rounded-full bg-emerald-400"></span>
-            </span>
-            <span className="text-[11px] font-medium uppercase tracking-wider text-white/50">Developed by</span>
-            <span className="font-mono text-xs font-bold tracking-tight text-white">Philip Samuel Rajan A Y</span>
-          </span>
-          <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
-            <span className="rounded-full bg-[#9B6BFF]/20 border border-[#9B6BFF]/45 px-2 py-0.5 font-mono text-[10px] font-semibold text-[#F4F4F6]">1MBA J</span>
-            <span className="text-[10px] text-white/40">&copy; {new Date().getFullYear()}</span>
-          </span>
-        </div>
-      </div>
-
+    <main id="main-content" tabIndex={-1} className="mx-auto min-h-screen max-w-2xl px-4 pb-36 pt-6 sm:px-6 lg:max-w-6xl lg:px-8">
       {/* Two-column layout: main content left, sticky sidebar right (lg+) */}
       <div className="lg:grid lg:grid-cols-[1fr_300px] lg:gap-8 xl:grid-cols-[1fr_320px]">
 
         {/* ── LEFT COLUMN: header + cards ── */}
         <div className="min-w-0">
-      {/* Header */}
+      {/* Minimal Header */}
       <header className={`relative mb-6 ${trimesterOpen ? "z-50" : "z-30"}`}>
-        <p className="mb-1.5 font-mono text-xs uppercase tracking-widest text-white/40">
-          MBA · Trimester {trimester}
-        </p>
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-          <span
-            aria-hidden="true"
-            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-white/10 bg-[#2C2B30]"
-          >
-            <svg viewBox="0 0 256 256" className="h-5 w-5" fill="#9B6BFF">
-              <path d="M128 24 A104 104 0 1 1 24 128 H58 A70 70 0 1 0 128 58 Z" />
-              <path d="M30.27 92.43 A104 104 0 0 1 92.43 30.27 L100.64 52.82 A80 80 0 0 0 52.82 100.64 Z" />
-              <path d="M80 152 L88 144 L112 168 L104 176 Z" />
-              <path d="M98 134 L134 98 L166.78 89.22 L158 122 L122 158 Z" />
-            </svg>
-          </span>
-          <h1 className="whitespace-nowrap font-serif text-[26px] font-bold leading-none text-white sm:text-3xl">
-            Grade Tracker
-          </h1>
+        {/* Row 1: Single-line brand + quiet profile chip */}
+        <div className="flex items-center justify-between gap-3 border-b border-white/[0.07] pb-4">
+          <div className="flex min-w-0 items-center gap-2.5">
+            <span
+              aria-hidden="true"
+              className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-white/[0.1] bg-[#2C2B30]"
+            >
+              <svg viewBox="0 0 256 256" className="h-[18px] w-[18px]" fill="#9B6BFF" aria-hidden="true">
+                <path d="M128 24 A104 104 0 1 1 24 128 H58 A70 70 0 1 0 128 58 Z" />
+                <path d="M30.27 92.43 A104 104 0 0 1 92.43 30.27 L100.64 52.82 A80 80 0 0 0 52.82 100.64 Z" />
+                <path d="M80 152 L88 144 L112 168 L104 176 Z" />
+                <path d="M98 134 L134 98 L166.78 89.22 L158 122 L122 158 Z" />
+              </svg>
+            </span>
+            <div className="min-w-0">
+              <h1 className="truncate font-serif text-[22px] font-bold leading-none tracking-tight text-white sm:text-2xl">
+                Grade Tracker
+              </h1>
+              <p className="mt-1 truncate font-mono text-[10px] tracking-wide text-white/40">
+                by <span className="text-white/70">Philip Samuel Rajan A Y</span> · 1MBA J
+              </p>
+            </div>
+          </div>
+
           <button
             type="button"
             onMouseEnter={preloadProfileModal}
@@ -1330,28 +1896,57 @@ export default function DashboardClient({
                 ? `${profileName ?? ""}${profileRegNo ? ` (${profileRegNo})` : ""}`.trim()
                 : "Add your details"
             }
-            className="btn-press inline-flex h-7 max-w-full items-center rounded-full border border-white/15 bg-white/[0.05] px-3 font-mono text-[10px] uppercase tracking-wide text-white/70 transition-colors hover:border-white/25 hover:bg-white/10 hover:text-white sm:max-w-[260px]"
+            className="btn-press inline-flex h-9 min-w-0 max-w-[190px] items-center gap-2 rounded-full border border-white/[0.09] bg-white/[0.04] pl-1.5 pr-3 text-xs text-white/80 transition-colors hover:border-white/20 hover:bg-white/[0.08] hover:text-white sm:max-w-[280px]"
           >
+            <span
+              aria-hidden="true"
+              className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-[#9B6BFF]/20 font-mono text-[11px] font-semibold uppercase text-[#D8C5FF]"
+            >
+              {(
+                profileName?.trim()?.[0] ||
+                profileRegNo?.trim()?.[0] ||
+                (googleLinked ? googleEmail?.trim()?.[0] || "G" : "+")
+              ).toUpperCase()}
+            </span>
             <span className="truncate">
               {profileName || profileRegNo ? (
                 <>
-                  {profileName} {profileRegNo && `(${profileRegNo})`}
+                  <span className="font-medium text-white/90">{profileName || "Student"}</span>
+                  {profileRegNo && (
+                    <span className="ml-1.5 font-mono text-[10px] text-white/45">
+                      {profileRegNo}
+                    </span>
+                  )}
                 </>
+              ) : googleLinked ? (
+                <span className="font-medium text-white/90">
+                  {googleEmail ? googleEmail.split("@")[0] : "Google Account"}
+                </span>
               ) : (
-                "+ Add Details"
+                <span className="font-medium">Add Profile</span>
               )}
             </span>
           </button>
         </div>
 
-        <p className="mt-2.5 text-sm text-white/50">
-          Average across {subjects.length} {subjects.length === 1 ? "subject" : "subjects"}:{" "}
-          <span className="font-mono font-semibold text-white">{overall.toFixed(1)}</span>
-          <span className="text-white/40">/100</span>
-        </p>
+        {/* Row 2: Calm summary + trimester switcher */}
+        <div className="mt-5 flex flex-wrap items-end justify-between gap-3">
+          <div className="min-w-0">
+            <div className="flex items-baseline gap-1 lg:hidden">
+              <span className="font-mono text-2xl font-bold tabular-nums leading-none text-white">
+                {overall.toFixed(1)}
+              </span>
+              <span className="font-mono text-xs text-white/40">/100</span>
+            </div>
+            <p className="mt-1 font-mono text-[11px] uppercase tracking-wider text-white/45 lg:mt-0">
+              MBA · Trimester {trimester} · {subjects.length}{" "}
+              {subjects.length === 1 ? "subject" : "subjects"}
+              <span className="hidden text-white/55 lg:inline">
+                {" "}· Avg <span className="font-semibold tabular-nums text-white/85">{overall.toFixed(1)}</span>/100
+              </span>
+            </p>
+          </div>
 
-        {/* Action & Trimester Toolbar */}
-        <div className="mt-5 flex flex-wrap items-center justify-between gap-3.5">
           {/* Trimester switcher */}
           {trimestersToShow.length <= 4 ? (
             <RubberSegment
@@ -1387,7 +1982,7 @@ export default function DashboardClient({
           ) : (
             <div className="relative h-9 w-[126px] shrink-0">
               {trimesterOpen && (
-                <div className="fixed inset-0 z-30" onClick={() => setTrimesterOpen(false)} />
+                <div className="fixed inset-0 z-30" aria-hidden="true" onClick={() => setTrimesterOpen(false)} />
               )}
               <div
                 className="cm-shell absolute left-0 top-0 z-40 border bg-[#2C2B30]"
@@ -1410,6 +2005,7 @@ export default function DashboardClient({
                 >
                   <span className="truncate">Trimester {trimester}</span>
                   <svg
+                    aria-hidden="true"
                     data-open={trimesterOpen}
                     className="cm-chevron h-3 w-3 shrink-0"
                     fill="none"
@@ -1469,7 +2065,11 @@ export default function DashboardClient({
             </div>
           )}
 
-          <div className="flex shrink-0 flex-wrap items-center gap-2">
+        </div>
+
+        {/* Row 3: Uniform h-9 action row */}
+        <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.06] pb-5">
+          <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
               onMouseEnter={preloadAnalyticsModal}
@@ -1481,7 +2081,7 @@ export default function DashboardClient({
               }}
               className="btn-press inline-flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-[10px] border border-[#3B48F6]/60 bg-[#3B48F6] px-3.5 text-xs font-semibold text-white transition-colors hover:bg-[#303CE0]"
             >
-              <svg className="h-3.5 w-3.5 shrink-0 text-white" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+              <svg aria-hidden="true" className="h-3.5 w-3.5 shrink-0 text-white" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
                 <path strokeLinecap="round" strokeLinejoin="round" d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z" />
               </svg>
               Analytics
@@ -1495,9 +2095,9 @@ export default function DashboardClient({
                 setSyncOrigin(captureOriginRect(e.currentTarget));
                 setSyncOpen(true);
               }}
-              className="btn-press inline-flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-[10px] border border-white/10 bg-[#36353B] px-3.5 text-xs font-medium text-[#F4F4F6] shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] transition-[background-color,border-color,color,transform] hover:border-[#00C8FF]/45 hover:bg-[#3F3E45]"
+              className="btn-press inline-flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-[10px] border border-white/[0.1] bg-[#2C2B30] px-3.5 text-xs font-medium text-[#F4F4F6] transition-[background-color,border-color,color,transform] hover:border-white/25 hover:bg-[#36353B]"
             >
-              <svg className="h-3.5 w-3.5 shrink-0 text-[#00C8FF]" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+              <svg aria-hidden="true" className="h-3.5 w-3.5 shrink-0 text-[#00C8FF]" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
                 <path
                   strokeLinecap="round"
                   strokeLinejoin="round"
@@ -1509,47 +2109,52 @@ export default function DashboardClient({
             <Link
               href="/subjects"
               onClick={() => playTap()}
-              className="btn-press inline-flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-[10px] border border-white/10 bg-[#36353B] px-3 text-xs font-medium text-[#F4F4F6] transition-[background-color,border-color,color,transform] hover:border-[#9B6BFF]/50 hover:bg-[#3F3E45]"
+              className="btn-press inline-flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-[10px] border border-white/[0.1] bg-[#2C2B30] px-3.5 text-xs font-medium text-[#F4F4F6] transition-[background-color,border-color,color,transform] hover:border-white/25 hover:bg-[#36353B]"
             >
-              <svg className="h-3.5 w-3.5 shrink-0 text-[#B794FF]" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+              <svg aria-hidden="true" className="h-3.5 w-3.5 shrink-0 text-[#B794FF]" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
                 <path strokeLinecap="round" strokeLinejoin="round" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z" />
               </svg>
               Edit Subjects
             </Link>
+          </div>
+
+          {(googleAuthEnabled || googleLinked) && (
             <button
               type="button"
-              onClick={() => {
-                const turningOn = !soundEnabled;
-                toggleSound();
-                if (turningOn) playTick();
+              disabled={!googleLinked && googleRedirecting}
+              onMouseEnter={googleLinked ? preloadProfileModal : undefined}
+              onFocus={googleLinked ? preloadProfileModal : undefined}
+              onClick={(e) => {
+                playTap();
+                if (googleLinked) {
+                  openProfileModal(1, "edit", captureOriginRect(e.currentTarget));
+                } else {
+                  void handleDirectGoogleSignIn();
+                }
               }}
-              aria-pressed={soundEnabled}
-              aria-label={soundEnabled ? "Mute UI sound effects" : "Enable UI sound effects"}
-              title={soundEnabled ? "Sound effects: On" : "Sound effects: Off"}
-              className={`btn-press inline-flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-[10px] border px-2.5 font-mono text-[11px] font-medium transition-[background-color,border-color,color,transform] ${
-                soundEnabled
-                  ? "border-[#9B6BFF]/55 bg-[#9B6BFF]/22 text-white hover:bg-[#9B6BFF]/32"
-                  : "border-white/10 bg-[#36353B] text-[#A8A8B3] hover:border-[#9B6BFF]/45 hover:bg-[#3F3E45] hover:text-white"
+              title={
+                googleLinked
+                  ? `Synced with Google${googleEmail ? ` (${googleEmail})` : ""}`
+                  : "Optional — keep using this browser locally or back up marks with Google"
+              }
+              className={`btn-press inline-flex h-9 shrink-0 items-center justify-center gap-2 rounded-[10px] border px-3.5 text-xs font-medium transition-[background-color,border-color,color,transform] disabled:opacity-50 ${
+                googleLinked
+                  ? "border-emerald-400/35 bg-emerald-500/12 text-emerald-200 hover:bg-emerald-500/20"
+                  : "border-white/[0.15] bg-white/[0.06] text-white hover:border-white/30 hover:bg-white/[0.12]"
               }`}
             >
-              {soundEnabled ? (
-                <svg className="h-3.5 w-3.5 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-                  <path strokeLinecap="round" strokeLinejoin="round" d="M15.536 8.464a5 5 0 010 7.072m2.828-9.9a9 9 0 010 12.728M5.586 15H4a1 1 0 01-1-1v-4a1 1 0 011-1h1.586l4.707-4.707C10.923 3.663 12 4.109 12 5v14c0 .891-1.077 1.337-1.707.707L5.586 15z" />
-                </svg>
-              ) : (
-                <svg className="h-3.5 w-3.5 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-                  <path strokeLinecap="round" strokeLinejoin="round" d="M5.586 15H4a1 1 0 01-1-1v-4a1 1 0 011-1h1.586l4.707-4.707C10.923 3.663 12 4.109 12 5v14c0 .891-1.077 1.337-1.707.707L5.586 15z" />
-                  <path strokeLinecap="round" strokeLinejoin="round" d="M17 14l2-2m0 0l2-2m-2 2l-2-2m2 2l2 2" />
-                </svg>
-              )}
-              <span className="hidden sm:inline">{soundEnabled ? "Sound" : "Muted"}</span>
+              {(!googleRedirecting || googleLinked) && <GoogleIcon className="h-4 w-4 shrink-0" />}
+              <span className="whitespace-nowrap">
+                {googleLinked
+                  ? "Synced with Google"
+                  : googleRedirecting
+                    ? "Redirecting…"
+                    : "Sign in with Google"}
+              </span>
             </button>
-          </div>
+          )}
         </div>
       </header>
-
-      {/* Ruled divider under header, like the top rule of a mark sheet */}
-      <div className="ledger-rule mb-6" />
 
       {(isOffline || saveState === "offline" || saveState === "auth_error" || saveState === "error" || syncNotice) && (
         <div
@@ -1582,12 +2187,54 @@ export default function DashboardClient({
           </div>
           <div className="flex shrink-0 items-center gap-2">
             {saveState === "auth_error" ? (
-              <Link
-                href="/recover?force=true"
-                className="inline-flex h-8 items-center justify-center rounded-full border border-[#3B48F6]/50 bg-[#3B48F6]/20 px-3 font-mono text-[11px] font-semibold text-white hover:bg-[#3B48F6]/35"
-              >
-                Recover
-              </Link>
+              <>
+                {googleAuthEnabled && !authErrorResetConfirm && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (hasPendingDrafts()) {
+                        setAuthErrorResetConfirm(true);
+                        return;
+                      }
+                      void resetBrowserSession().then(() => {
+                        window.location.assign("/?startGoogle=1");
+                      });
+                    }}
+                    className="inline-flex h-8 items-center justify-center gap-1.5 rounded-full border border-white/20 bg-white/[0.08] px-3 text-xs font-medium text-white hover:bg-white/[0.14]"
+                  >
+                    <GoogleIcon className="h-3.5 w-3.5 shrink-0" />
+                    Sign in
+                  </button>
+                )}
+                {googleAuthEnabled && authErrorResetConfirm && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        void resetBrowserSession().then(() => {
+                          window.location.assign("/?startGoogle=1");
+                        });
+                      }}
+                      className="inline-flex h-8 items-center justify-center rounded-full bg-rose-500/30 px-3 text-[11px] font-semibold text-rose-100 hover:bg-rose-500/45"
+                    >
+                      Discard &amp; Sign in
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setAuthErrorResetConfirm(false)}
+                      className="inline-flex h-8 items-center justify-center rounded-full border border-white/15 px-2.5 text-[11px] text-white/70 hover:bg-white/10"
+                    >
+                      Cancel
+                    </button>
+                  </>
+                )}
+                <Link
+                  href="/recover?force=true"
+                  className="inline-flex h-8 items-center justify-center rounded-full border border-[#3B48F6]/50 bg-[#3B48F6]/20 px-3 font-mono text-[11px] font-semibold text-white hover:bg-[#3B48F6]/35"
+                >
+                  Recover
+                </Link>
+              </>
             ) : (isOffline || saveState === "offline" || saveState === "error" || hasPendingDrafts()) ? (
               <button
                 type="button"
@@ -1626,6 +2273,81 @@ export default function DashboardClient({
                 Dismiss
               </button>
             )}
+          </div>
+        </div>
+      )}
+
+      {authBanner && (
+        <div
+          role={authBanner.tone === "error" ? "alert" : "status"}
+          className={`mb-5 flex flex-wrap items-center justify-between gap-3 rounded-2xl border px-4 py-3 ${
+            authBanner.tone === "ok"
+              ? "border-emerald-400/35 bg-emerald-500/12 text-emerald-100"
+              : "border-rose-400/35 bg-rose-500/12 text-rose-100"
+          }`}
+        >
+          <p className="text-xs">{authBanner.text}</p>
+          <div className="flex shrink-0 items-center gap-2">
+            {authBanner.action === "google_signin" && (
+              <button
+                type="button"
+                disabled={googleRedirecting}
+                onClick={() => {
+                  setAuthBanner(null);
+                  void handleDirectGoogleSignIn();
+                }}
+                className="inline-flex h-7 items-center gap-1.5 rounded-full border border-white/25 bg-white/10 px-3 text-[11px] font-semibold text-white hover:bg-white/20 disabled:opacity-50"
+              >
+                <GoogleIcon className="h-3 w-3 shrink-0" />
+                Continue with Google
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setAuthBanner(null)}
+              className="inline-flex h-7 items-center rounded-full px-2.5 font-mono text-[10px] text-white/65 hover:bg-white/10 hover:text-white"
+            >
+              Dismiss
+            </button>
+          </div>
+        </div>
+      )}
+
+      {showGoogleNudge && (
+        <div className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#3B48F6]/35 bg-[#3B48F6]/12 px-4 py-3">
+          <div className="min-w-0 flex-1">
+            <p className="text-xs font-medium text-white">
+              Back up your marks with Google (optional)
+            </p>
+            <p className="text-[11px] text-white/65">
+              Keep your grades across cleared cookies, browsers, and phones. Your current marks sync automatically.
+            </p>
+          </div>
+          <div className="flex shrink-0 items-center gap-2">
+            <button
+              type="button"
+              disabled={googleRedirecting}
+              onClick={() => {
+                playTap();
+                void handleDirectGoogleSignIn();
+              }}
+              className="btn-press inline-flex h-9 items-center justify-center gap-2 rounded-xl border border-white/20 bg-white/[0.08] px-3.5 text-xs font-semibold text-white transition-colors hover:border-white/35 hover:bg-white/[0.14] disabled:opacity-50"
+            >
+              {!googleRedirecting && <GoogleIcon className="h-3.5 w-3.5 shrink-0" />}
+              <span className="whitespace-nowrap">
+                {googleRedirecting ? "Redirecting…" : "Sign in with Google"}
+              </span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                localStorage.setItem(GOOGLE_NUDGE_DISMISSED_KEY, "true");
+                setGoogleNudgeDismissed(true);
+              }}
+              className="inline-flex h-8 items-center justify-center rounded-full px-2.5 font-mono text-[11px] text-white/45 hover:bg-white/5 hover:text-white/75"
+            >
+              Dismiss
+            </button>
           </div>
         </div>
       )}
@@ -1795,7 +2517,7 @@ export default function DashboardClient({
                             </span>
                             <p className="truncate font-sans text-[11px] text-white/60 leading-tight">{s.full_name}</p>
                           </div>
-                          <span className="ml-2 shrink-0 font-mono text-xs font-semibold text-white">
+                          <span className="ml-2 shrink-0 font-mono text-xs font-semibold tabular-nums text-white">
                             {grade.grandTotal.toFixed(1)}
                             {grade.totalMax !== 100 && (
                               <span className="text-[10px] font-normal text-white/45">/{grade.totalMax}</span>
@@ -1835,7 +2557,7 @@ export default function DashboardClient({
                   }}
                   className="btn-press flex h-10 w-full items-center gap-2.5 rounded-xl border border-white/10 bg-[#36353B]/80 px-3 text-left transition-colors hover:border-[#9B6BFF]/45 hover:bg-[#3F3E45]"
                 >
-                  <svg className="h-4 w-4 shrink-0 text-[#B794FF]" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                  <svg aria-hidden="true" className="h-4 w-4 shrink-0 text-[#B794FF]" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
                     <path strokeLinecap="round" strokeLinejoin="round" d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z" />
                   </svg>
                   <span className="text-xs font-medium text-[#F4F4F6]">View Analytics</span>
@@ -1851,7 +2573,7 @@ export default function DashboardClient({
                   }}
                   className="btn-press flex h-10 w-full items-center gap-2.5 rounded-xl border border-white/10 bg-[#36353B]/80 px-3 text-left transition-colors hover:border-[#00C8FF]/45 hover:bg-[#3F3E45]"
                 >
-                  <svg className="h-4 w-4 shrink-0 text-[#00C8FF]" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                  <svg aria-hidden="true" className="h-4 w-4 shrink-0 text-[#00C8FF]" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
                     <path strokeLinecap="round" strokeLinejoin="round" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
                   </svg>
                   <span className="text-xs font-medium text-[#F4F4F6]">Sync Device</span>
@@ -1861,7 +2583,7 @@ export default function DashboardClient({
                   onClick={() => playTap()}
                   className="btn-press flex h-10 w-full items-center gap-2.5 rounded-xl border border-white/10 bg-[#36353B]/80 px-3 text-left transition-colors hover:border-[#9B6BFF]/45 hover:bg-[#3F3E45]"
                 >
-                  <svg className="h-4 w-4 shrink-0 text-[#B794FF]" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                  <svg aria-hidden="true" className="h-4 w-4 shrink-0 text-[#B794FF]" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
                     <path strokeLinecap="round" strokeLinejoin="round" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z" />
                   </svg>
                   <span className="text-xs font-medium text-white">Edit Subjects</span>
@@ -1876,7 +2598,7 @@ export default function DashboardClient({
                   }}
                   className="btn-press flex h-10 w-full items-center gap-2.5 rounded-xl border border-white/10 bg-[#36353B]/80 px-3 text-left transition-colors hover:border-[#9B6BFF]/45 hover:bg-[#3F3E45]"
                 >
-                  <svg className="h-4 w-4 shrink-0 text-[#B794FF]" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                  <svg aria-hidden="true" className="h-4 w-4 shrink-0 text-[#B794FF]" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
                     <path strokeLinecap="round" strokeLinejoin="round" d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z" />
                   </svg>
                   <span className="text-xs font-medium text-white">Edit Profile</span>
@@ -1937,16 +2659,92 @@ export default function DashboardClient({
         />
       )}
 
+      {googleConflictOpen && (
+        <GoogleConflictModal
+          onClose={() => setGoogleConflictOpen(false)}
+          onRetrySignIn={() => {
+            setGoogleConflictOpen(false);
+            void handleDirectGoogleSignIn();
+          }}
+          onResolved={(result) => {
+            setGoogleConflictOpen(false);
+            try {
+              localStorage.setItem(PROFILE_PROMPT_DISMISSED_KEY, "true");
+            } catch {
+              /* ignore storage quota errors */
+            }
+            syncEpochRef.current += 1;
+            const snapChanged = Boolean(
+              dashboardSnapshotRef.current?.profileId &&
+                dashboardSnapshotRef.current.profileId !== result.profileId
+            );
+            if (result.profileChanged || snapChanged) {
+              cancelPendingSyncState();
+            }
+            if (result.dashboard) {
+              applyDashboardSnapshot(result.dashboard, { fromServer: true });
+              setAuthBanner({
+                tone: "ok",
+                text:
+                  result.choice === "merge"
+                    ? "Marks merged and synced to your Google account."
+                    : "Switched this browser to your Google cloud marks.",
+              });
+            } else {
+              dashboardSnapshotRef.current = null;
+              setAuthBanner({
+                tone: "ok",
+                text:
+                  result.choice === "merge"
+                    ? "Marks merged — loading latest view…"
+                    : "Switched to Google cloud — loading latest view…",
+              });
+              void syncFromServer();
+            }
+          }}
+        />
+      )}
+
       {profileModalOpen && (
         <ProfileModal
           defaultName={profileName || ""}
           defaultRegNo={profileRegNo || ""}
           hasRecoveryPin={hasRecoveryPin}
+          hasRecoveryKey={hasRecoveryKey}
+          googleAuthEnabled={googleAuthEnabled}
+          googleAuthProvider={googleAuthProvider}
+          googleLinked={googleLinked}
+          googleEmail={googleEmail}
           hasSession={Boolean(profileId)}
           isOffline={isOffline}
           mode={profileModalConfig.mode}
           initialStep={profileModalConfig.initialStep}
           originRect={profileOrigin}
+          onFlushPending={() => flushAllPending(false)}
+          onStartGoogleSignIn={async () => {
+            setProfileModalOpen(false);
+            await handleDirectGoogleSignIn();
+          }}
+          onGoogleUnlinked={() => {
+            setGoogleLinked(false);
+            setGoogleEmail(null);
+            if (dashboardSnapshotRef.current) {
+              const nextSnap: DashboardResponse = {
+                ...dashboardSnapshotRef.current,
+                profile: {
+                  ...dashboardSnapshotRef.current.profile,
+                  googleLinked: false,
+                  googleEmail: null,
+                },
+              };
+              dashboardSnapshotRef.current = nextSnap;
+              writeDashboardCache(nextSnap);
+            }
+            setAuthBanner({
+              tone: "ok",
+              text: "Google account unlinked. Your marks stay safe on this profile.",
+            });
+          }}
           onClose={() => {
             if (!profileName && !profileRegNo) {
               localStorage.setItem(PROFILE_PROMPT_DISMISSED_KEY, "true");
@@ -1988,9 +2786,9 @@ export default function DashboardClient({
       )}
 
       {/* Footer */}
-      <footer className="mt-10 text-center">
-        <p className="text-xs text-white/30 font-mono">
-          Developed by Philip Samuel Rajan A Y, 1MBA J &copy; {new Date().getFullYear()}. All rights reserved.
+      <footer className="mt-12 border-t border-white/[0.06] pt-6 text-center">
+        <p className="font-mono text-[11px] text-white/35">
+          Developed by Philip Samuel Rajan A Y · 1MBA J · &copy; {new Date().getFullYear()}
         </p>
       </footer>
     </main>

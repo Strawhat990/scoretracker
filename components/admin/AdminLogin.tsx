@@ -49,7 +49,7 @@ export default function AdminLogin({ configured = true }: AdminLoginProps) {
   }
 
   return (
-    <main className="mx-auto flex min-h-screen max-w-md flex-col items-center justify-center px-4">
+    <main id="main-content" tabIndex={-1} className="mx-auto flex min-h-screen max-w-md flex-col items-center justify-center px-4">
       <div className="mb-7 text-center">
         <p className="mb-1.5 font-mono text-[11px] uppercase tracking-widest text-[#B794FF]">
           MBA · Score Tracker
@@ -75,8 +75,10 @@ export default function AdminLogin({ configured = true }: AdminLoginProps) {
               Username
             </span>
             <input
+              name="username"
               type="text"
               autoComplete="username"
+              spellCheck={false}
               value={username}
               onChange={(e) => {
                 setUsername(e.target.value);
@@ -96,6 +98,7 @@ export default function AdminLogin({ configured = true }: AdminLoginProps) {
             </span>
             <div className="relative">
               <input
+                name="password"
                 type={showPassword ? "text" : "password"}
                 autoComplete="current-password"
                 value={password}
@@ -123,9 +126,11 @@ export default function AdminLogin({ configured = true }: AdminLoginProps) {
               Authenticator Code <span className="text-white/30">(if 2FA enabled)</span>
             </span>
             <input
+              name="totp"
               type="text"
               inputMode="numeric"
               autoComplete="one-time-code"
+              spellCheck={false}
               maxLength={6}
               value={totp}
               onChange={(e) => {
@@ -139,7 +144,7 @@ export default function AdminLogin({ configured = true }: AdminLoginProps) {
           </label>
 
           {error && (
-            <div className="rounded-xl border border-rose-400/25 bg-rose-500/10 px-3.5 py-2.5 text-xs text-rose-300">
+            <div role="alert" className="rounded-xl border border-rose-400/25 bg-rose-500/10 px-3.5 py-2.5 text-xs text-rose-300">
               {error}
             </div>
           )}

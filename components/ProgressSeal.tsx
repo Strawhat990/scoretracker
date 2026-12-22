@@ -20,7 +20,7 @@ export default function ProgressSeal({ percentage, accent, glow, size = 56 }: Pr
 
   return (
     <div className="relative shrink-0" style={{ width: size, height: size }}>
-      <svg width={size} height={size} className="-rotate-90">
+      <svg aria-hidden="true" width={size} height={size} className="-rotate-90">
         <circle
           cx={size / 2}
           cy={size / 2}
@@ -45,7 +45,7 @@ export default function ProgressSeal({ percentage, accent, glow, size = 56 }: Pr
         />
       </svg>
       <div className="absolute inset-0 flex items-center justify-center">
-        <span className="font-mono text-[13px] font-semibold text-white">
+        <span className="font-mono text-[13px] font-semibold tabular-nums text-white">
           {Math.round(clamped)}
         </span>
       </div>

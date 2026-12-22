@@ -200,7 +200,7 @@ function SubjectCard({
                 {isDefaultMcq ? "(5 MCQs)" : `(${sub.count} × ${formatNum(sub.maxEach)})`}
               </span>
             </span>
-            <span className="shrink-0 font-mono text-[11px] text-white/80">
+            <span className="shrink-0 font-mono text-[11px] tabular-nums text-white/80">
               {(rawParent ?? 0).toFixed(1)} / {formatNum(comp.maxRaw)}
               {comp.weight !== comp.maxRaw && (
                 <span className="ml-1 text-white/45">
@@ -295,7 +295,7 @@ function SubjectCard({
 
         <div className="flex shrink-0 items-center gap-2.5 sm:gap-3">
           <div className="flex flex-col items-end">
-            <span className="font-mono text-base font-semibold leading-tight text-white sm:text-lg">
+            <span className="font-mono text-base font-semibold tabular-nums leading-tight text-white sm:text-lg">
               {grade.grandTotal.toFixed(1)}
               <span className="text-xs font-normal text-white/70 sm:text-sm">
                 /{formatNum(grade.totalMax)}
@@ -304,7 +304,7 @@ function SubjectCard({
             {grade.evaluatedMax > 0 && grade.evaluatedMax < grade.totalMax && (
               <span className="mt-0.5 whitespace-nowrap text-[10px] font-medium leading-tight text-white/55">
                 <span className="hidden sm:inline">So far: </span>
-                <span className="font-mono text-white/75">
+                <span className="font-mono tabular-nums text-white/75">
                   {grade.grandTotal.toFixed(1)}/{formatNum(grade.evaluatedMax)}
                 </span>{" "}
                 ({((grade.grandTotal / grade.evaluatedMax) * 100).toFixed(1)}%)
@@ -312,6 +312,7 @@ function SubjectCard({
             )}
           </div>
           <svg
+            aria-hidden="true"
             className={`h-4 w-4 shrink-0 text-white/60 transition-transform ${open ? "rotate-180" : ""}`}
             fill="none"
             viewBox="0 0 24 24"
@@ -334,7 +335,7 @@ function SubjectCard({
                   <span className="text-xs font-semibold uppercase tracking-wide text-white/70">
                     Internals
                   </span>
-                  <span className="font-mono text-xs text-white/70">
+                  <span className="font-mono text-xs tabular-nums text-white/70">
                     {grade.internalTotal.toFixed(1)} / {formatNum(grade.internalMax)}
                   </span>
                 </div>
@@ -353,7 +354,7 @@ function SubjectCard({
                   <span className="text-xs font-semibold uppercase tracking-wide text-white/70">
                     End Exam
                   </span>
-                  <span className="font-mono text-xs text-white/70">
+                  <span className="font-mono text-xs tabular-nums text-white/70">
                     {grade.endSemScaled.toFixed(1)} / {formatNum(grade.endMax)}
                   </span>
                 </div>
@@ -381,14 +382,14 @@ function SubjectCard({
                   {grade.evaluatedMax > 0 && grade.evaluatedMax < grade.totalMax && (
                     <span className="mt-1 text-[11px] font-medium text-white/50">
                       Score so far:{" "}
-                      <span className="font-mono text-white/80">
+                      <span className="font-mono tabular-nums text-white/80">
                         {grade.grandTotal.toFixed(1)} / {formatNum(grade.evaluatedMax)}
                       </span>{" "}
                       ({((grade.grandTotal / grade.evaluatedMax) * 100).toFixed(1)}%)
                     </span>
                   )}
                 </div>
-                <span className="font-mono text-xs font-semibold text-white">
+                <span className="font-mono text-xs font-semibold tabular-nums text-white">
                   {grade.grandTotal.toFixed(1)} / {formatNum(grade.totalMax)}
                 </span>
               </div>

@@ -8,6 +8,22 @@ const nextConfig = {
   experimental: {
     optimizePackageImports: ["recharts", "motion"],
   },
+  async rewrites() {
+    const projectId = (
+      process.env.FIREBASE_PROJECT_ID ||
+      process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID ||
+      ""
+    ).trim();
+    if (!/^[a-z][a-z0-9-]{4,28}[a-z0-9]$/.test(projectId)) {
+      return [];
+    }
+    return [
+      {
+        source: "/__/auth/:path*",
+        destination: `https://${projectId}.firebaseapp.com/__/auth/:path*`,
+      },
+    ];
+  },
   async redirects() {
     return [
       {
@@ -129,13 +145,30 @@ const nextConfig = {
         ],
       },
       {
+        source: "/__/auth/:path*",
+        headers: [
+          { key: "X-Frame-Options", value: "SAMEORIGIN" },
+        ],
+      },
+      {
+        source: "/((?!__/auth/).*)",
+        headers: [
+          { key: "X-Frame-Options", value: "DENY" },
+        ],
+      },
+      {
         source: "/:path*",
         headers: [
           { key: "Reporting-Endpoints", value: 'csp-endpoint="/api/csp-report"' },
           { key: "Strict-Transport-Security", value: "max-age=63072000; includeSubDomains; preload" },
           { key: "X-Content-Type-Options", value: "nosniff" },
-          { key: "X-Frame-Options", value: "DENY" },
-          { key: "Cross-Origin-Opener-Policy", value: "same-origin" },
+          {
+            key: "Cross-Origin-Opener-Policy",
+            value:
+              process.env.NODE_ENV === "production"
+                ? "same-origin"
+                : "same-origin-allow-popups",
+          },
           { key: "Cross-Origin-Resource-Policy", value: "same-origin" },
           { key: "X-DNS-Prefetch-Control", value: "off" },
           { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },

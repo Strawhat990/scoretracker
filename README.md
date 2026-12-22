@@ -16,13 +16,13 @@
 
 <!-- Tech Stack Badges -->
 <p align="center">
-  <img src="https://img.shields.io/badge/Next.js_14-App_Router-0A0E1A?style=flat-square&logo=nextdotjs&logoColor=white" alt="Next.js" />
+  <img src="https://img.shields.io/badge/Next.js_15-App_Router-0A0E1A?style=flat-square&logo=nextdotjs&logoColor=white" alt="Next.js" />
   <img src="https://img.shields.io/badge/React_18-Client_%2B_RSC-38BDF8?style=flat-square&logo=react&logoColor=0A0E1A" alt="React" />
   <img src="https://img.shields.io/badge/TypeScript-5.x-60A5FA?style=flat-square&logo=typescript&logoColor=white" alt="TypeScript" />
   <img src="https://img.shields.io/badge/Tailwind_CSS-Glassmorphism-2DD4BF?style=flat-square&logo=tailwindcss&logoColor=0A0E1A" alt="Tailwind CSS" />
   <img src="https://img.shields.io/badge/Supabase-PostgreSQL_%2B_RLS-4ADE80?style=flat-square&logo=supabase&logoColor=0A0E1A" alt="Supabase" />
   <img src="https://img.shields.io/badge/Recharts-Bar_%26_Radar-FB923C?style=flat-square" alt="Recharts" />
-  <img src="https://img.shields.io/badge/Vitest-30_Passing-FBBF24?style=flat-square&logo=vitest&logoColor=0A0E1A" alt="Vitest" />
+  <img src="https://img.shields.io/badge/Vitest-106%2B_Passing-FBBF24?style=flat-square&logo=vitest&logoColor=0A0E1A" alt="Vitest" />
 </p>
 
 <p>
@@ -232,7 +232,7 @@ node scripts/hash-admin-password.mjs   # generates ADMIN_PASSWORD_HASH
 
 ```bash
 npm install
-npm test        # runs Vitest suite (30 tests across grading, security & UX)
+npm test        # runs Vitest suite (grading, analytics, security & UX)
 npm run dev     # starts http://localhost:3000
 ```
 

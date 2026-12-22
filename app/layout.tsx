@@ -1,4 +1,4 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import { headers } from "next/headers";
 import { Inter, Source_Serif_4, IBM_Plex_Mono } from "next/font/google";
 import SwRegister from "@/components/SwRegister";
@@ -56,6 +56,11 @@ export const metadata: Metadata = {
   },
 };
 
+export const viewport: Viewport = {
+  themeColor: "#232227",
+  colorScheme: "dark",
+};
+
 export default async function RootLayout({ children }: { children: React.ReactNode }) {
   // Opt into dynamic rendering so Next.js reads the middleware Content-Security-Policy
   // header and attaches its per-request nonce to internal script tags.
@@ -64,6 +69,12 @@ export default async function RootLayout({ children }: { children: React.ReactNo
   return (
     <html lang="en" className={`${inter.variable} ${serif.variable} ${mono.variable}`}>
       <body>
+        <a
+          href="#main-content"
+          className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-[100] focus:rounded-lg focus:bg-[#3B48F6] focus:px-4 focus:py-2 focus:text-sm focus:font-semibold focus:text-white focus:shadow-lg"
+        >
+          Skip to main content
+        </a>
         <SwRegister />
         <WebVitalsReporter />
         {children}

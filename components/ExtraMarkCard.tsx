@@ -36,7 +36,7 @@ function ExtraMarkCard({
       <div className="flex w-full items-center gap-2.5 px-3.5 py-3.5 sm:gap-4 sm:px-5 sm:py-4">
         {/* Mini percentage circle */}
         <div className="relative flex h-10 w-10 shrink-0 items-center justify-center">
-          <svg className="h-10 w-10 -rotate-90" viewBox="0 0 36 36">
+          <svg aria-hidden="true" className="h-10 w-10 -rotate-90" viewBox="0 0 36 36">
             <circle cx="18" cy="18" r="15" fill="none" stroke="rgba(255,255,255,0.07)" strokeWidth="2.5" />
             <circle
               cx="18" cy="18" r="15" fill="none"
@@ -46,7 +46,7 @@ function ExtraMarkCard({
               style={{ transition: "stroke-dasharray 0.4s ease" }}
             />
           </svg>
-          <span className="absolute text-[10px] font-mono font-bold text-white/90">
+          <span className="absolute text-[10px] font-mono font-bold tabular-nums text-white/90">
             {value != null ? Math.round(pct) : "—"}
           </span>
         </div>
@@ -72,7 +72,7 @@ function ExtraMarkCard({
             step={0.5}
             onChange={(val) => onChange(val, extraKey)}
           />
-          <span className="font-mono text-xs text-white/45 sm:text-sm">/{maxMarks}</span>
+          <span className="font-mono text-xs tabular-nums text-white/45 sm:text-sm">/{maxMarks}</span>
         </div>
       </div>
     </div>

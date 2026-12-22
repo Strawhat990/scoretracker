@@ -92,6 +92,8 @@ export const DEV_PREVIEW_SUBJECTS: Subject[] = [
 export const DEV_PREVIEW_DASHBOARD: DashboardResponse = {
   deviceId: "preview-device",
   profileId: "preview-profile",
+  googleAuthEnabled: true,
+  googleAuthProvider: "firebase",
   subjects: DEV_PREVIEW_SUBJECTS,
   marks: [
     {
@@ -206,5 +208,7 @@ export const DEV_PREVIEW_DASHBOARD: DashboardResponse = {
     reg_no: "2410506",
     hasRecoveryPin: true,
     hasRecoveryKey: true,
+    googleLinked: false,
+    googleEmail: null,
   },
 };

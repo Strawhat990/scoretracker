@@ -62,8 +62,12 @@ self.addEventListener("fetch", (event) => {
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
 
-  // Never cache authenticated API data or admin routes
-  if (url.pathname.startsWith("/api/") || url.pathname.startsWith("/admin")) {
+  // Never cache authenticated API data, Firebase Auth handler proxy, or admin routes
+  if (
+    url.pathname.startsWith("/api/") ||
+    url.pathname.startsWith("/admin") ||
+    url.pathname.startsWith("/__/auth/")
+  ) {
     return;
   }
 

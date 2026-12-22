@@ -794,12 +794,31 @@ export async function saveMarksPatchAtomic(
   subjectCode: string,
   splitUp: SubjectComponent[],
   patch: DynamicMarkValues,
-  existing: (MarkValues & { custom_marks?: Record<string, number | null> | null }) | null | undefined,
-  now: string
+  existing: (MarkValues & { custom_marks?: Record<string, number | null> | null; updated_at?: string | null }) | null | undefined,
+  now: string,
+  expectedUpdatedAt?: string | null
 ): Promise<{
   error: { message: string; code?: string } | null;
   row?: Partial<Marks> & Record<string, unknown>;
+  conflict?: boolean;
 }> {
+  if (expectedUpdatedAt && existing?.updated_at) {
+    const existingMs = Date.parse(existing.updated_at);
+    const expectedMs = Date.parse(expectedUpdatedAt);
+    if (Number.isFinite(existingMs) && Number.isFinite(expectedMs) && existingMs > expectedMs) {
+      return {
+        error: null,
+        conflict: true,
+        row: existing as Partial<Marks> & Record<string, unknown>,
+      };
+    }
+  }
+
+  const effectiveNow =
+    existing?.updated_at && Number.isFinite(Date.parse(existing.updated_at))
+      ? new Date(Math.max(Date.parse(now), Date.parse(existing.updated_at) + 1)).toISOString()
+      : now;
+
   const { legacyPatch, customPatch } = splitLegacyAndCustomPatch(patch);
   const providedKeys = Array.from(
     new Set([...Object.keys(legacyPatch), ...Object.keys(customPatch)])
@@ -811,7 +830,7 @@ export async function saveMarksPatchAtomic(
     const rollups = isMcq ? [] : buildSqlRollupSpecs(splitUp, providedSet);
 
     try {
-      const { data, error } = await supabase.rpc("save_device_mark", {
+      const rpcArgs: Record<string, unknown> = {
         p_profile_id: profileId,
         p_subject_code: subjectCode,
         p_legacy_patch: legacyPatch,
@@ -819,11 +838,63 @@ export async function saveMarksPatchAtomic(
         p_provided_keys: providedKeys,
         p_is_mcq: isMcq,
         p_rollups: rollups,
-        p_now: now,
-      });
+        p_now: effectiveNow,
+      };
+      if (expectedUpdatedAt) {
+        rpcArgs.p_expected_updated_at = expectedUpdatedAt;
+      }
+
+      try {
+        const checkedRes = await supabase.rpc("save_device_mark_checked", rpcArgs);
+        if (
+          !checkedRes.error &&
+          Array.isArray(checkedRes.data) &&
+          checkedRes.data.length > 0 &&
+          "conflict" in checkedRes.data[0]
+        ) {
+          const rec = checkedRes.data[0] as {
+            conflict?: boolean;
+            row_data?: (Partial<Marks> & Record<string, unknown>) | null;
+          };
+          if (rec.conflict) {
+            return {
+              error: null,
+              conflict: true,
+              row: rec.row_data ?? (existing as Partial<Marks> & Record<string, unknown> | undefined),
+            };
+          }
+          if (rec.row_data && typeof rec.row_data === "object") {
+            return { error: null, row: rec.row_data };
+          }
+        }
+        if (checkedRes.error && !isMissingRelationError(checkedRes.error)) {
+          return { error: checkedRes.error };
+        }
+      } catch {
+        /* fall back cleanly to legacy save_device_mark RPC in isolated tests or pre-migration deploys */
+      }
+
+      const { data, error } = await supabase.rpc("save_device_mark", rpcArgs);
 
       if (!error && Array.isArray(data) && data.length > 0 && data[0]?.subject_code) {
-        return { error: null, row: data[0] as Partial<Marks> & Record<string, unknown> };
+        const saved = data[0] as Partial<Marks> & Record<string, unknown>;
+        if (expectedUpdatedAt && typeof saved.updated_at === "string") {
+          const savedMs = Date.parse(saved.updated_at);
+          const expectedMs = Date.parse(expectedUpdatedAt);
+          const existingMs = existing?.updated_at ? Date.parse(existing.updated_at) : NaN;
+          const effMs = Date.parse(effectiveNow);
+          const unchangedExisting =
+            Number.isFinite(existingMs) && Number.isFinite(savedMs) && savedMs === existingMs;
+          if (
+            Number.isFinite(savedMs) &&
+            Number.isFinite(expectedMs) &&
+            savedMs > expectedMs &&
+            (unchangedExisting || (Number.isFinite(effMs) && savedMs < effMs))
+          ) {
+            return { error: null, conflict: true, row: saved };
+          }
+        }
+        return { error: null, row: saved };
       }
       if (error && !isMissingRelationError(error)) {
         return { error };
@@ -833,7 +904,7 @@ export async function saveMarksPatchAtomic(
     }
   }
 
-  const { error } = await saveMarksPatch(supabase, profileId, subjectCode, patch, existing, now);
+  const { error } = await saveMarksPatch(supabase, profileId, subjectCode, patch, existing, effectiveNow);
   return { error };
 }
 

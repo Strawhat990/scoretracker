@@ -986,16 +986,29 @@ export default function SubjectEditorClient({
           void syncFromServer();
         }
       } else if (e.key === DASHBOARD_CACHE_KEY) {
-        const latest = readDashboardCache();
-        if (latest && Array.isArray(latest.data.subjects)) {
-          setSubjects(latest.data.subjects);
-        }
+        // Re-fetch with ?includeArchived=1 instead of overwriting from active-only cache
+        void syncFromServer();
       }
     };
+    let bc: BroadcastChannel | null = null;
+    if (typeof BroadcastChannel !== "undefined") {
+      try {
+        bc = new BroadcastChannel("mba-tracker-sync");
+        bc.onmessage = (msg) => {
+          if (msg?.data?.type === "profile-changed") {
+            setHasSession(Boolean(localStorage.getItem(PROFILE_ID_KEY)));
+            void syncFromServer();
+          }
+        };
+      } catch {
+        bc = null;
+      }
+    }
     window.addEventListener("online", onOnline);
     window.addEventListener("offline", onOffline);
     window.addEventListener("storage", onStorage);
     return () => {
+      bc?.close();
       window.removeEventListener("online", onOnline);
       window.removeEventListener("offline", onOffline);
       window.removeEventListener("storage", onStorage);
@@ -1191,6 +1204,12 @@ export default function SubjectEditorClient({
       setBannerStatus({ status: "done", text: `Added ${finalCode} to Trimester ${newTrimester}` });
       setWizardStep(4);
     } catch (err: unknown) {
+      if (
+        (err as { status?: number; data?: { profileChanged?: boolean } })?.status === 409 &&
+        (err as { data?: { profileChanged?: boolean } })?.data?.profileChanged === true
+      ) {
+        void syncFromServer();
+      }
       setCreateStatus("failed");
       setCreateError(formatUserError(err, "Failed to create subject."));
     }
@@ -1324,6 +1343,12 @@ export default function SubjectEditorClient({
       });
       setEditingSubject(null);
     } catch (err: unknown) {
+      if (
+        (err as { status?: number; data?: { profileChanged?: boolean } })?.status === 409 &&
+        (err as { data?: { profileChanged?: boolean } })?.data?.profileChanged === true
+      ) {
+        void syncFromServer();
+      }
       setEditStatus("failed");
       setEditError(formatUserError(err, "Failed to update subject."));
     }
@@ -1354,6 +1379,12 @@ export default function SubjectEditorClient({
         setEditingSubject(null);
       }
     } catch (err: unknown) {
+      if (
+        (err as { status?: number; data?: { profileChanged?: boolean } })?.status === 409 &&
+        (err as { data?: { profileChanged?: boolean } })?.data?.profileChanged === true
+      ) {
+        void syncFromServer();
+      }
       const msg = formatUserError(err, "Failed to archive subject.");
       setBannerStatus({ status: "failed", text: msg });
       if (editingSubject?.code === subject.code) {
@@ -1384,6 +1415,12 @@ export default function SubjectEditorClient({
       playTap();
       setBannerStatus({ status: "done", text: `Restored ${subject.code} to Trimester ${subject.trimester}` });
     } catch (err: unknown) {
+      if (
+        (err as { status?: number; data?: { profileChanged?: boolean } })?.status === 409 &&
+        (err as { data?: { profileChanged?: boolean } })?.data?.profileChanged === true
+      ) {
+        void syncFromServer();
+      }
       setBannerStatus({
         status: "failed",
         text: formatUserError(err, "Failed to restore subject."),
@@ -1415,6 +1452,12 @@ export default function SubjectEditorClient({
         setEditingSubject(null);
       }
     } catch (err: unknown) {
+      if (
+        (err as { status?: number; data?: { profileChanged?: boolean } })?.status === 409 &&
+        (err as { data?: { profileChanged?: boolean } })?.data?.profileChanged === true
+      ) {
+        void syncFromServer();
+      }
       const msg = formatUserError(err, "Failed to delete subject.");
       setBannerStatus({ status: "failed", text: msg });
       if (editingSubject?.code === subject.code) {
@@ -1453,6 +1496,12 @@ export default function SubjectEditorClient({
       setBannerStatus({ status: "done", text: "Restored default MBA curriculum" });
       setResetModalOpen(false);
     } catch (err: unknown) {
+      if (
+        (err as { status?: number; data?: { profileChanged?: boolean } })?.status === 409 &&
+        (err as { data?: { profileChanged?: boolean } })?.data?.profileChanged === true
+      ) {
+        void syncFromServer();
+      }
       setResetStatus("failed");
       setResetError(formatUserError(err, "Failed to reset curriculum."));
     }
@@ -1479,7 +1528,7 @@ export default function SubjectEditorClient({
   const mutationsBlocked = isOffline || (!hydrating && !hasSession) || Boolean(authError);
 
   return (
-    <main className="mx-auto min-h-screen max-w-4xl px-4 pb-28 pt-6 sm:px-6">
+    <main id="main-content" tabIndex={-1} className="mx-auto min-h-screen max-w-4xl px-4 pb-28 pt-6 sm:px-6">
       {/* Header */}
       <header className="mb-6">
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
@@ -1487,7 +1536,7 @@ export default function SubjectEditorClient({
             href="/"
             className="btn-press inline-flex h-8 items-center gap-1.5 rounded-full border border-white/15 bg-white/[0.05] px-3 font-mono text-[11px] font-medium text-white/70 transition-colors hover:border-white/25 hover:bg-white/10 hover:text-white"
           >
-            <svg className="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+            <svg aria-hidden="true" className="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
               <path strokeLinecap="round" strokeLinejoin="round" d="M15 19l-7-7 7-7" />
             </svg>
             Back to Tracker
@@ -2142,7 +2191,7 @@ export default function SubjectEditorClient({
           canClose={() => editStatus !== "running"}
           labelledBy="edit-subject-title"
           containerClassName="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-5"
-          panelClassName="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-2xl border border-white/10 bg-[#2C2B30] p-5 shadow-2xl sm:p-6"
+          panelClassName="max-h-[90vh] w-full max-w-2xl overflow-y-auto overscroll-contain rounded-2xl border border-white/10 bg-[#2C2B30] p-5 shadow-2xl sm:p-6"
         >
           {(requestClose) => (
             <>

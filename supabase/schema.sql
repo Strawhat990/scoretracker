@@ -200,6 +200,54 @@ create index if not exists support_queries_status_created_idx on support_queries
 create index if not exists support_queries_created_at_idx on support_queries(created_at desc);
 create index if not exists support_queries_profile_id_idx on support_queries(profile_id) where profile_id is not null;
 
+-- 9. AUTH IDENTITIES & SINGLE-USE OAUTH NONCES (optional Google sign-in)
+create table if not exists auth_identities (
+  id uuid primary key default gen_random_uuid(),
+  profile_id uuid not null references profiles(id) on delete cascade,
+  provider text not null default 'google' check (provider in ('google')),
+  provider_sub text not null check (char_length(provider_sub) between 1 and 255),
+  email text check (email is null or char_length(email) <= 254),
+  name text check (name is null or char_length(name) <= 120),
+  created_at timestamptz not null default now(),
+  last_login_at timestamptz not null default now(),
+  unique (provider, provider_sub),
+  unique (profile_id, provider)
+);
+
+create table if not exists oauth_used_nonces (
+  jti text primary key check (char_length(jti) between 16 and 128),
+  expires_at timestamptz not null,
+  used_at timestamptz not null default now()
+);
+
+create index if not exists oauth_used_nonces_expires_at_idx on oauth_used_nonces(expires_at);
+
+create or replace function public.set_updated_at()
+returns trigger
+language plpgsql
+set search_path = public, pg_temp
+as $$
+begin
+  new.updated_at := greatest(now(), coalesce(new.updated_at, now()));
+  return new;
+end;
+$$;
+
+revoke all on function public.set_updated_at() from public, anon, authenticated;
+grant execute on function public.set_updated_at() to service_role;
+
+drop trigger if exists profiles_set_updated_at on public.profiles;
+create trigger profiles_set_updated_at before update on public.profiles for each row execute function public.set_updated_at();
+
+drop trigger if exists marks_set_updated_at on public.marks;
+create trigger marks_set_updated_at before update on public.marks for each row execute function public.set_updated_at();
+
+drop trigger if exists extra_marks_set_updated_at on public.extra_marks;
+create trigger extra_marks_set_updated_at before update on public.extra_marks for each row execute function public.set_updated_at();
+
+drop trigger if exists profile_subjects_set_updated_at on public.profile_subjects;
+create trigger profile_subjects_set_updated_at before update on public.profile_subjects for each row execute function public.set_updated_at();
+
 -- ============================================================
 -- Row Level Security (Zero-Anon BFF Lockdown)
 -- All application reads/writes go through Next.js BFF API routes
@@ -218,6 +266,8 @@ alter table security_events enable row level security;
 alter table rate_limits enable row level security;
 alter table admin_revoked_tokens enable row level security;
 alter table support_queries enable row level security;
+alter table auth_identities enable row level security;
+alter table oauth_used_nonces enable row level security;
 
 drop policy if exists "anon full access - profiles" on profiles;
 drop policy if exists "anon full access - devices" on devices;
@@ -237,6 +287,8 @@ revoke all on public.security_events from public, anon, authenticated;
 revoke all on public.rate_limits from public, anon, authenticated;
 revoke all on public.admin_revoked_tokens from public, anon, authenticated;
 revoke all on public.support_queries from public, anon, authenticated;
+revoke all on public.auth_identities from public, anon, authenticated;
+revoke all on public.oauth_used_nonces from public, anon, authenticated;
 
 grant all on all tables in schema public to service_role;
 grant all on all sequences in schema public to service_role;

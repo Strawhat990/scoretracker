@@ -1776,9 +1776,9 @@ describe("20-point security hardening invariants", () => {
     const pkg = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8"));
     const deps = Object.keys({ ...pkg.dependencies, ...pkg.devDependencies });
 
+    // Note: `jose` is intentionally allowed solely for RS256 JWKS verification of Google OAuth ID tokens.
     for (const forbidden of [
       "jsonwebtoken",
-      "jose",
       "graphql",
       "xml2js",
       "fast-xml-parser",
@@ -4480,11 +4480,16 @@ describe("wave 5/6 architecture, crypto & RPC regression invariants", () => {
     expect(rpcResult.row?.cia2).toBe(18);
     expect(upsertSpy).not.toHaveBeenCalled();
 
-    // Verify fallback path triggers when RPC reports missing function (42883)
-    rpcSpy.mockImplementationOnce(async () => ({
+    // Verify fallback path triggers when both atomic RPCs report missing function (42883)
+    const missingChecked = async () => ({
+      data: null,
+      error: { code: "42883", message: "function public.save_device_mark_checked does not exist" } as any,
+    });
+    const missingLegacy = async () => ({
       data: null,
       error: { code: "42883", message: "function public.save_device_mark does not exist" } as any,
-    }));
+    });
+    rpcSpy.mockImplementationOnce(missingChecked).mockImplementationOnce(missingLegacy);
     const fallbackResult = await saveMarksPatchAtomic(
       mockSupabase,
       "22222222-2222-4222-8222-222222222222",
@@ -4617,6 +4622,26 @@ describe("wave 5/6 architecture, crypto & RPC regression invariants", () => {
       "utf8"
     );
     expect(statusMarkSrc).not.toContain("<style>");
+
+    // Firebase CSP mode keeps strict nonced script-src and only widens connect-src / frame-src
+    const fbProdCsp = buildCspHeader("test-nonce-123", false, {
+      enabled: true,
+      projectId: "mba-grade-tracker-test",
+      authDomain: "scoretracker-lyart.vercel.app",
+    });
+    expect(fbProdCsp).toContain("script-src 'self' 'nonce-test-nonce-123' 'strict-dynamic'");
+    expect(fbProdCsp).not.toMatch(/script-src[^;]*'unsafe-inline'/);
+    expect(fbProdCsp).toContain("connect-src 'self' https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://apis.google.com");
+    expect(fbProdCsp).toContain("frame-src 'self'");
+    expect(fbProdCsp).not.toContain("firebaseapp.com");
+
+    // Disabled Firebase keeps exact minimal surface
+    const minCsp = buildCspHeader("test-nonce-123", false, null);
+    expect(minCsp).toContain("connect-src 'self';");
+    expect(minCsp).toContain("frame-src 'none';");
+
+    // Middleware matcher excludes /__/auth/* Firebase proxy routes
+    expect(mwConfig.matcher[0]).toContain("__/auth/");
   });
 
   it("enforces server-peppered PIN hashing, silent legacy rehash, and persistent PIN failure budget", async () => {

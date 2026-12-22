@@ -43,6 +43,14 @@
   html {
     -webkit-tap-highlight-color: transparent;
     scrollbar-gutter: stable;
+    color-scheme: dark;
+  }
+  button,
+  a,
+  select,
+  input,
+  textarea {
+    touch-action: manipulation;
   }
   body {
     color: var(--text-primary);
@@ -192,7 +200,8 @@
 
   button:focus-visible,
   a:focus-visible,
-  select:focus-visible {
+  select:focus-visible,
+  textarea:focus-visible {
     outline: 2px solid rgba(0, 200, 255, 0.85);
     outline-offset: 2px;
   }
@@ -297,6 +306,14 @@
   }
 
   @media (prefers-reduced-motion: reduce) {
+    .btn-press,
+    .btn-press-subtle {
+      transition: opacity 120ms linear;
+    }
+    .btn-press:active,
+    .btn-press-subtle:active {
+      transform: none;
+    }
     .card-enter,
     .sidebar-enter {
       animation: none;

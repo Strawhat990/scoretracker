@@ -205,7 +205,7 @@ export default function SyncModal({
         role="dialog"
         aria-modal="true"
         aria-labelledby="sync-modal-title"
-        className="glass-panel relative max-h-[90dvh] w-full overflow-y-auto rounded-t-card p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] sm:max-w-sm sm:rounded-card sm:pb-5"
+        className="glass-panel relative max-h-[90dvh] w-full overflow-y-auto overscroll-contain rounded-t-card p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] sm:max-w-sm sm:rounded-card sm:pb-5"
         style={{ boxShadow: "0 20px 60px rgba(0,0,0,0.5)" }}
       >
         <div ref={contentRef} className="w-full">
@@ -220,7 +220,7 @@ export default function SyncModal({
             onClick={() => requestClose()}
             className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-white/55 transition-colors hover:bg-white/10 hover:text-white disabled:opacity-30"
           >
-            <svg className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+            <svg aria-hidden="true" className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
               <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
             </svg>
           </button>
@@ -369,8 +369,12 @@ export default function SyncModal({
               that dataset.
             </p>
             <input
+              name="syncCode"
               type="text"
               inputMode="numeric"
+              autoComplete="one-time-code"
+              spellCheck={false}
+              aria-label="6-digit sync code"
               maxLength={6}
               value={entered}
               onChange={(e) => {

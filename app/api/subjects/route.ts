@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { attachSessionCookie, authenticateDevice } from "@/lib/server/auth";
+import { attachSessionCookie, authenticateDevice, isExpectedProfileMismatch } from "@/lib/server/auth";
 import { logSecurityEventBackground } from "@/lib/server/audit";
 import { getClientIpHash } from "@/lib/server/crypto";
 import { getRequestId, logEvent } from "@/lib/server/logger";
@@ -36,6 +36,16 @@ export async function GET(req: Request) {
     const auth = await authenticateDevice(req);
     if (!auth) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    }
+    if (isExpectedProfileMismatch(req, auth.profileId)) {
+      return NextResponse.json(
+        {
+          error: "Active account changed in another tab. Refreshing latest subjects.",
+          conflict: true,
+          profileChanged: true,
+        },
+        { status: 409 }
+      );
     }
 
     const rl = checkMemoryRateLimit(`subjects_read:${auth.deviceId}`, 120, 60);
@@ -98,6 +108,16 @@ export async function POST(req: Request) {
     const auth = await authenticateDevice(req);
     if (!auth) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    }
+    if (isExpectedProfileMismatch(req, auth.profileId)) {
+      return NextResponse.json(
+        {
+          error: "Active account changed in another tab. Refreshing latest subjects.",
+          conflict: true,
+          profileChanged: true,
+        },
+        { status: 409 }
+      );
     }
 
     const rl = checkMemoryRateLimit(`subjects_write:${auth.deviceId}`, 60, 60);
@@ -236,6 +256,16 @@ export async function PUT(req: Request) {
     const auth = await authenticateDevice(req);
     if (!auth) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    }
+    if (isExpectedProfileMismatch(req, auth.profileId)) {
+      return NextResponse.json(
+        {
+          error: "Active account changed in another tab. Refreshing latest subjects.",
+          conflict: true,
+          profileChanged: true,
+        },
+        { status: 409 }
+      );
     }
 
     const rl = checkMemoryRateLimit(`subjects_write:${auth.deviceId}`, 60, 60);

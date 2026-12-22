@@ -250,6 +250,40 @@ async function loadSecurityEventsTotalSafe(
   return resolveExactCount(table.select("id", { count: "exact", head: true }), fallbackCount);
 }
 
+async function loadGoogleLinksSafe(
+  supabase: ReturnType<typeof getSupabaseAdmin>
+): Promise<Map<string, { email: string | null }>> {
+  const map = new Map<string, { email: string | null }>();
+  const table = supabase.from("auth_identities") as unknown as {
+    select?: (...args: unknown[]) => any;
+  };
+  if (typeof table?.select !== "function") {
+    return map;
+  }
+  try {
+    const rows = await fetchAllPaginated<{ profile_id: string; provider: string; email: string | null }>(
+      (from, to) =>
+        table
+          .select!("profile_id, provider, email")
+          .eq("provider", "google")
+          .order("profile_id")
+          .range(from, to)
+    );
+    for (const row of rows) {
+      if (row.profile_id) {
+        map.set(row.profile_id, { email: row.email ?? null });
+      }
+    }
+  } catch (err) {
+    if (!isMissingRelationError(err)) {
+      logEvent("warn", "admin_google_links_load_failed", {
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
+  }
+  return map;
+}
+
 async function loadProfileSubjectsSafe(
   supabase: ReturnType<typeof getSupabaseAdmin>
 ): Promise<Record<string, Subject[]>> {
@@ -334,6 +368,7 @@ export async function GET(req: Request) {
       supportListRes,
       profileSubjects,
       rpcStats,
+      googleLinks,
     ] = await Promise.all([
       getCachedSubjects(),
       fetchAllPaginated<any>(
@@ -373,6 +408,7 @@ export async function GET(req: Request) {
       loadSupportQueriesListSafe(supabase),
       loadProfileSubjectsSafe(supabase),
       loadOverviewStatsRpc(supabase),
+      loadGoogleLinksSafe(supabase),
     ]);
 
     if (subjErr || eventsErr) {
@@ -384,16 +420,21 @@ export async function GET(req: Request) {
       return NextResponse.json({ error: "Failed to load admin data" }, { status: 500 });
     }
 
-    const sanitizedProfiles = profiles.map((p) => ({
-      id: p.id,
-      created_date: p.created_date,
-      created_time: p.created_time,
-      name: p.name,
-      reg_no: p.reg_no,
-      updated_at: p.updated_at,
-      hasRecoveryPin: Boolean(p.recovery_pin_hash),
-      hasRecoveryKey: Boolean(p.recovery_key_hash),
-    }));
+    const sanitizedProfiles = profiles.map((p) => {
+      const gLink = googleLinks.get(p.id);
+      return {
+        id: p.id,
+        created_date: p.created_date,
+        created_time: p.created_time,
+        name: p.name,
+        reg_no: p.reg_no,
+        updated_at: p.updated_at,
+        hasRecoveryPin: Boolean(p.recovery_pin_hash),
+        hasRecoveryKey: Boolean(p.recovery_key_hash),
+        hasGoogleLink: Boolean(gLink),
+        googleEmail: gLink?.email ?? null,
+      };
+    });
 
     const sanitizedDevices = devices.map((d) => ({
       device_id: d.device_id,

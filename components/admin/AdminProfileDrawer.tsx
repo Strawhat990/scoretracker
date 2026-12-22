@@ -760,6 +760,9 @@ export default function AdminProfileDrawer({
       />
       <aside
         ref={panelRef as React.RefObject<HTMLElement>}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="admin-profile-drawer-title"
         className="relative z-10 flex h-full w-full max-w-2xl flex-col border-l border-white/10 bg-[#2C2B30]/98 shadow-2xl"
       >
         {/* Header */}
@@ -768,7 +771,7 @@ export default function AdminProfileDrawer({
             <p className="font-mono text-[10px] uppercase tracking-widest text-[#B794FF]">
               Student Record
             </p>
-            <h2 className="truncate font-serif text-xl font-bold text-white">
+            <h2 id="admin-profile-drawer-title" className="truncate font-serif text-xl font-bold text-white">
               {profile.name || "Unnamed Student"}{" "}
               {profile.reg_no && (
                 <span className="font-mono text-sm font-normal text-white/55">
@@ -786,7 +789,7 @@ export default function AdminProfileDrawer({
             onClick={requestClose}
             className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-white/55 transition-colors hover:bg-white/10 hover:text-white"
           >
-            <svg className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+            <svg aria-hidden="true" className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
               <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
             </svg>
           </button>
@@ -815,7 +818,7 @@ export default function AdminProfileDrawer({
         )}
 
         {/* Scrollable body */}
-        <div className="flex-1 space-y-6 overflow-y-auto px-4 py-5 sm:px-6">
+        <div className="flex-1 space-y-6 overflow-y-auto overscroll-contain px-4 py-5 sm:px-6">
           {/* 1. Profile & Recovery Controls */}
           <section className="rounded-2xl border border-white/10 bg-white/[0.03] p-4">
             <h3 className="mb-3 font-mono text-xs font-semibold uppercase tracking-wider text-white/70">
@@ -825,7 +828,9 @@ export default function AdminProfileDrawer({
               <label className="block">
                 <span className="mb-1 block text-[11px] text-white/45">Name</span>
                 <input
+                  name="studentName"
                   type="text"
+                  autoComplete="off"
                   value={name}
                   onChange={(e) => setName(e.target.value)}
                   placeholder="Student name"
@@ -836,7 +841,10 @@ export default function AdminProfileDrawer({
               <label className="block">
                 <span className="mb-1 block text-[11px] text-white/45">Reg No.</span>
                 <input
+                  name="studentRegNo"
                   type="text"
+                  autoComplete="off"
+                  spellCheck={false}
                   value={regNo}
                   onChange={(e) => setRegNo(e.target.value)}
                   placeholder="e.g. 2410506"
@@ -849,8 +857,11 @@ export default function AdminProfileDrawer({
                   Set New PIN {profile.hasRecoveryPin && "(set ✓)"}
                 </span>
                 <input
+                  name="studentNewPin"
                   type="text"
                   inputMode="numeric"
+                  autoComplete="off"
+                  spellCheck={false}
                   maxLength={6}
                   value={newPin}
                   onChange={(e) => setNewPin(e.target.value.replace(/\D/g, ""))}
@@ -860,6 +871,11 @@ export default function AdminProfileDrawer({
                 />
               </label>
               <div className="flex flex-wrap items-center gap-2 sm:col-span-3">
+                {profile.hasGoogleLink && (
+                  <span className="inline-flex h-8 items-center rounded-lg border border-emerald-400/30 bg-emerald-500/12 px-2.5 font-mono text-[11px] text-emerald-200">
+                    Google linked{profile.googleEmail ? ` · ${profile.googleEmail}` : ""}
+                  </span>
+                )}
                 <button
                   type="submit"
                   disabled={profileSaving}

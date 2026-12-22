@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { authenticateDevice } from "@/lib/server/auth";
+import { authenticateDevice, isExpectedProfileMismatch } from "@/lib/server/auth";
 import { logSecurityEventBackground } from "@/lib/server/audit";
 import { getClientIpHash } from "@/lib/server/crypto";
 import { getRequestId, logEvent } from "@/lib/server/logger";
@@ -46,6 +46,16 @@ export async function PATCH(
     const auth = await authenticateDevice(req);
     if (!auth) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    }
+    if (isExpectedProfileMismatch(req, auth.profileId)) {
+      return NextResponse.json(
+        {
+          error: "Active account changed in another tab. Refreshing latest subjects.",
+          conflict: true,
+          profileChanged: true,
+        },
+        { status: 409 }
+      );
     }
 
     const subjectCode = canonicalizeIdentifier(params.subjectCode ?? "");
@@ -130,7 +140,15 @@ export async function PATCH(
 
       if (renameErr) {
         if (renameErr.code === "23505") {
-          return NextResponse.json({ error: "Subject code already exists" }, { status: 409 });
+          const isMarksConflict = (renameErr as { details?: string }).details === "marks_conflict";
+          return NextResponse.json(
+            {
+              error: isMarksConflict
+                ? "Target subject code already has saved marks. Move or clear those marks before renaming."
+                : "Subject code already exists",
+            },
+            { status: 409 }
+          );
         }
         if (isMissingRelationError(renameErr)) {
           logEvent("error", "subject_rename_migration_missing", {
@@ -243,6 +261,16 @@ export async function DELETE(
     const auth = await authenticateDevice(req);
     if (!auth) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    }
+    if (isExpectedProfileMismatch(req, auth.profileId)) {
+      return NextResponse.json(
+        {
+          error: "Active account changed in another tab. Refreshing latest subjects.",
+          conflict: true,
+          profileChanged: true,
+        },
+        { status: 409 }
+      );
     }
 
     const subjectCode = canonicalizeIdentifier(params.subjectCode ?? "");

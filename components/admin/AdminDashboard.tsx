@@ -339,9 +339,9 @@ const SupportQueryCard = memo(function SupportQueryCard({
             }}
             className="h-9 w-full rounded-xl border border-white/12 bg-[#26252B] px-3 font-mono text-xs text-white"
           >
-            <option value="open">Open</option>
-            <option value="in_progress">In Progress</option>
-            <option value="resolved">Resolved</option>
+            <option value="open" className="bg-[#26252B] text-[#F4F4F6]">Open</option>
+            <option value="in_progress" className="bg-[#26252B] text-[#F4F4F6]">In Progress</option>
+            <option value="resolved" className="bg-[#26252B] text-[#F4F4F6]">Resolved</option>
           </select>
         </label>
 
@@ -1143,6 +1143,7 @@ export default function AdminDashboard({ username }: AdminDashboardProps) {
       ),
       "Recovery PIN",
       "Recovery Key",
+      "Google Linked",
       "Devices",
     ];
     const rows = filteredProfiles.map((item) => {
@@ -1162,6 +1163,7 @@ export default function AdminDashboard({ username }: AdminDashboardProps) {
         ...subjectScores,
         item.profile.hasRecoveryPin ? "Yes" : "No",
         item.profile.hasRecoveryKey ? "Yes" : "No",
+        item.profile.hasGoogleLink ? "Yes" : "No",
         String(item.devices.length),
       ]
         .map(sanitizeCsvCell)
@@ -1187,7 +1189,7 @@ export default function AdminDashboard({ username }: AdminDashboardProps) {
 
   if (error || !data) {
     return (
-      <main className="mx-auto flex min-h-screen max-w-md flex-col items-center justify-center px-4 text-center">
+      <main id="main-content" tabIndex={-1} className="mx-auto flex min-h-screen max-w-md flex-col items-center justify-center px-4 text-center">
         <p className="font-mono text-sm text-rose-400">{error ?? "Unable to load admin data"}</p>
         <button
           type="button"
@@ -1201,7 +1203,7 @@ export default function AdminDashboard({ username }: AdminDashboardProps) {
   }
 
   return (
-    <main className="mx-auto min-h-screen max-w-6xl px-4 pb-16 pt-6 sm:px-6 lg:px-8">
+    <main id="main-content" tabIndex={-1} className="mx-auto min-h-screen max-w-6xl px-4 pb-16 pt-6 sm:px-6 lg:px-8">
       {/* Header */}
       <header className="mb-6 flex flex-wrap items-center justify-between gap-4">
         <div>
@@ -1356,6 +1358,7 @@ export default function AdminDashboard({ username }: AdminDashboardProps) {
           <div className="flex flex-wrap items-center gap-3">
             <input
               type="text"
+              aria-label="Search students"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder="Search name, reg no, profile ID, or device ID…"
@@ -1363,14 +1366,15 @@ export default function AdminDashboard({ username }: AdminDashboardProps) {
               style={{ textAlign: "left" }}
             />
             <select
+              aria-label="Sort students"
               value={sortBy}
               onChange={(e) => setSortBy(e.target.value as SortKey)}
               className="h-10 rounded-xl border border-white/12 bg-[#26252B] px-3 font-mono text-xs text-white"
             >
-              <option value="avg_desc">Sort: Average ↓</option>
-              <option value="updated_desc">Sort: Last Active ↓</option>
-              <option value="name_asc">Sort: Name A–Z</option>
-              <option value="reg_asc">Sort: Reg No</option>
+              <option value="avg_desc" className="bg-[#26252B] text-[#F4F4F6]">Sort: Average ↓</option>
+              <option value="updated_desc" className="bg-[#26252B] text-[#F4F4F6]">Sort: Last Active ↓</option>
+              <option value="name_asc" className="bg-[#26252B] text-[#F4F4F6]">Sort: Name A–Z</option>
+              <option value="reg_asc" className="bg-[#26252B] text-[#F4F4F6]">Sort: Reg No</option>
             </select>
           </div>
 

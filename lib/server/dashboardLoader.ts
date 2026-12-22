@@ -18,6 +18,7 @@ import {
   timingSafeEqualHex,
   verifySessionTokenWithKeyStatus,
 } from "./crypto";
+import { getGoogleAuthMode, isGoogleAuthEnabled } from "./env";
 import { logEvent } from "./logger";
 import {
   MARKS_SELECT_LEGACY,
@@ -63,6 +64,48 @@ function mapRpcSubjects(raw: {
   return (defRows as Subject[]).map(mapDefaultSubject);
 }
 
+async function loadGoogleIdentitySafe(
+  supabase: SupabaseClient,
+  profileId: string
+): Promise<{ googleLinked: boolean; googleEmail: string | null }> {
+  try {
+    const table = supabase.from("auth_identities") as unknown as {
+      select?: (cols: string) => {
+        eq: (c1: string, v1: string) => {
+          eq: (c2: string, v2: string) => {
+            maybeSingle: () => PromiseLike<{
+              data?: { email?: string | null } | null;
+              error?: { code?: string; message: string } | null;
+            }>;
+          };
+        };
+      };
+    };
+    if (typeof table?.select !== "function") {
+      return { googleLinked: false, googleEmail: null };
+    }
+    const { data, error } = await table
+      .select("email")
+      .eq("profile_id", profileId)
+      .eq("provider", "google")
+      .maybeSingle();
+    if (error) {
+      if (!isMissingRelationError(error)) {
+        logEvent("warn", "google_identity_fallback_lookup_failed", {
+          profileId,
+          code: error.code,
+          error: error.message,
+        });
+      }
+      return { googleLinked: false, googleEmail: null };
+    }
+    if (!data) return { googleLinked: false, googleEmail: null };
+    return { googleLinked: true, googleEmail: data.email ?? null };
+  } catch {
+    return { googleLinked: false, googleEmail: null };
+  }
+}
+
 /**
  * Loads full dashboard data for an already-authenticated device in minimal RTTs
  * (using `get_dashboard_payload` RPC when available).
@@ -94,6 +137,8 @@ export async function loadDashboardForAuth(
             reg_no?: string | null;
             hasRecoveryPin?: boolean;
             hasRecoveryKey?: boolean;
+            googleLinked?: boolean;
+            googleEmail?: string | null;
           };
           customized?: boolean;
           profileSubjects?: unknown;
@@ -102,11 +147,23 @@ export async function loadDashboardForAuth(
           extraMarks?: unknown;
         };
 
+        const rpcHasGoogleField =
+          typed.profile !== undefined &&
+          Object.prototype.hasOwnProperty.call(typed.profile, "googleLinked");
+        const googleMeta = rpcHasGoogleField
+          ? {
+              googleLinked: Boolean(typed.profile?.googleLinked),
+              googleEmail: typed.profile?.googleEmail ?? null,
+            }
+          : await loadGoogleIdentitySafe(supabase, auth.profileId);
+
         return {
           ok: true,
           data: {
             deviceId: auth.deviceId,
             profileId: auth.profileId,
+            googleAuthEnabled: isGoogleAuthEnabled(),
+            googleAuthProvider: getGoogleAuthMode(),
             subjects: mapRpcSubjects(typed),
             marks: (Array.isArray(typed.marks) ? typed.marks : []).map((m) => ({
               profile_id: auth.profileId,
@@ -120,6 +177,8 @@ export async function loadDashboardForAuth(
               reg_no: typed.profile?.reg_no ?? null,
               hasRecoveryPin: Boolean(typed.profile?.hasRecoveryPin),
               hasRecoveryKey: Boolean(typed.profile?.hasRecoveryKey),
+              googleLinked: googleMeta.googleLinked,
+              googleEmail: googleMeta.googleEmail,
             },
           },
         };
@@ -137,6 +196,7 @@ export async function loadDashboardForAuth(
     { data: marks, error: marksErr },
     { data: profile, error: profErr },
     { data: extraMarks, error: extraErr },
+    googleMeta,
   ] = await Promise.all([
     loadProfileSubjectsOrDefaults(supabase, auth.profileId, { includeArchived: false }),
     loadDashboardMarks(supabase, auth.profileId),
@@ -149,6 +209,7 @@ export async function loadDashboardForAuth(
       .from("extra_marks")
       .select("type, marks, updated_at")
       .eq("profile_id", auth.profileId),
+    loadGoogleIdentitySafe(supabase, auth.profileId),
     ...(refreshLastSeen
       ? [
           runAfterResponse(async () => {
@@ -178,6 +239,8 @@ export async function loadDashboardForAuth(
     data: {
       deviceId: auth.deviceId,
       profileId: auth.profileId,
+      googleAuthEnabled: isGoogleAuthEnabled(),
+            googleAuthProvider: getGoogleAuthMode(),
       subjects: subjectsResult.subjects,
       marks: (marks ?? []).map((m) => ({
         profile_id: auth.profileId,
@@ -189,6 +252,8 @@ export async function loadDashboardForAuth(
         reg_no: profile?.reg_no ?? null,
         hasRecoveryPin: Boolean(profile?.recovery_pin_hash),
         hasRecoveryKey: Boolean(profile?.recovery_key_hash),
+        googleLinked: googleMeta.googleLinked,
+        googleEmail: googleMeta.googleEmail,
       },
     },
   };
@@ -234,6 +299,8 @@ export async function authenticateAndLoadDashboard(
               reg_no?: string | null;
               hasRecoveryPin?: boolean;
               hasRecoveryKey?: boolean;
+              googleLinked?: boolean;
+              googleEmail?: string | null;
             };
             customized?: boolean;
             profileSubjects?: unknown;
@@ -253,16 +320,28 @@ export async function authenticateAndLoadDashboard(
           const verified = verifyCookiePayloadAgainstDevice(cookiePayload, typed.device);
           if (verified) {
             if (tokenRes?.rotated) verified.needsCookieRefresh = true;
+            const rpcHasGoogleField =
+              typed.profile !== undefined &&
+              Object.prototype.hasOwnProperty.call(typed.profile, "googleLinked");
+            const googleMeta = rpcHasGoogleField
+              ? {
+                  googleLinked: Boolean(typed.profile?.googleLinked),
+                  googleEmail: typed.profile?.googleEmail ?? null,
+                }
+              : await loadGoogleIdentitySafe(supabase, verified.profileId);
             return {
               authenticated: true,
               auth: verified,
               data: {
                 deviceId: verified.deviceId,
                 profileId: verified.profileId,
+                googleAuthEnabled: isGoogleAuthEnabled(),
+            googleAuthProvider: getGoogleAuthMode(),
                 subjects: mapRpcSubjects(typed),
-                marks: (Array.isArray(typed.marks)
-                  ? typed.marks
-                  : []) as DashboardResponse["marks"],
+                marks: (Array.isArray(typed.marks) ? typed.marks : []).map((m) => ({
+                  profile_id: verified.profileId,
+                  ...(m as Omit<Marks, "profile_id">),
+                })),
                 extraMarks: (Array.isArray(typed.extraMarks)
                   ? typed.extraMarks
                   : []) as DashboardResponse["extraMarks"],
@@ -271,6 +350,8 @@ export async function authenticateAndLoadDashboard(
                   reg_no: typed.profile?.reg_no ?? null,
                   hasRecoveryPin: Boolean(typed.profile?.hasRecoveryPin),
                   hasRecoveryKey: Boolean(typed.profile?.hasRecoveryKey),
+                  googleLinked: googleMeta.googleLinked,
+                  googleEmail: googleMeta.googleEmail,
                 },
               },
             };
@@ -314,6 +395,8 @@ export async function authenticateAndLoadDashboard(
               reg_no?: string | null;
               hasRecoveryPin?: boolean;
               hasRecoveryKey?: boolean;
+              googleLinked?: boolean;
+              googleEmail?: string | null;
             };
             customized?: boolean;
             profileSubjects?: unknown;
@@ -334,16 +417,28 @@ export async function authenticateAndLoadDashboard(
               secretHash: typed.device.secret_hash,
               needsCookieRefresh: true,
             };
+            const rpcHasGoogleField =
+              typed.profile !== undefined &&
+              Object.prototype.hasOwnProperty.call(typed.profile, "googleLinked");
+            const googleMeta = rpcHasGoogleField
+              ? {
+                  googleLinked: Boolean(typed.profile?.googleLinked),
+                  googleEmail: typed.profile?.googleEmail ?? null,
+                }
+              : await loadGoogleIdentitySafe(supabase, auth.profileId);
             return {
               authenticated: true,
               auth,
               data: {
                 deviceId: auth.deviceId,
                 profileId: auth.profileId,
+                googleAuthEnabled: isGoogleAuthEnabled(),
+            googleAuthProvider: getGoogleAuthMode(),
                 subjects: mapRpcSubjects(typed),
-                marks: (Array.isArray(typed.marks)
-                  ? typed.marks
-                  : []) as DashboardResponse["marks"],
+                marks: (Array.isArray(typed.marks) ? typed.marks : []).map((m) => ({
+                  profile_id: auth.profileId,
+                  ...(m as Omit<Marks, "profile_id">),
+                })),
                 extraMarks: (Array.isArray(typed.extraMarks)
                   ? typed.extraMarks
                   : []) as DashboardResponse["extraMarks"],
@@ -352,6 +447,8 @@ export async function authenticateAndLoadDashboard(
                   reg_no: typed.profile?.reg_no ?? null,
                   hasRecoveryPin: Boolean(typed.profile?.hasRecoveryPin),
                   hasRecoveryKey: Boolean(typed.profile?.hasRecoveryKey),
+                  googleLinked: googleMeta.googleLinked,
+                  googleEmail: googleMeta.googleEmail,
                 },
               },
             };
@@ -400,6 +497,8 @@ export async function buildFreshDashboardForProfile(
   return {
     deviceId,
     profileId,
+    googleAuthEnabled: isGoogleAuthEnabled(),
+            googleAuthProvider: getGoogleAuthMode(),
     subjects: data.map(mapDefaultSubject),
     marks: [],
     extraMarks: [],
@@ -408,6 +507,8 @@ export async function buildFreshDashboardForProfile(
       reg_no: null,
       hasRecoveryPin: false,
       hasRecoveryKey: false,
+      googleLinked: false,
+      googleEmail: null,
     },
   };
 }

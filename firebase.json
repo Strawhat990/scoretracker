@@ -1,0 +1,15 @@
+{
+  "auth": {
+    "providers": {
+      "googleSignIn": {
+        "oAuthBrandDisplayName": "Score Tracker",
+        "supportEmail": "samuelrajan05@gmail.com",
+        "authorizedRedirectUris": [
+          "https://score-tracker-6ccdd.firebaseapp.com/__/auth/handler",
+          "https://scoretracker-lyart.vercel.app/__/auth/handler",
+          "http://localhost"
+        ]
+      }
+    }
+  }
+}

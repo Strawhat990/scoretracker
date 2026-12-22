@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { authenticateDevice } from "@/lib/server/auth";
+import { authenticateDevice, isExpectedProfileMismatch } from "@/lib/server/auth";
 import { logSecurityEvent, logSecurityEventBackground } from "@/lib/server/audit";
 import { getClientIpHash, hashRecoveryPinPepperedAsync } from "@/lib/server/crypto";
 import { getRequestId, logEvent } from "@/lib/server/logger";
@@ -22,6 +22,16 @@ export async function PATCH(req: Request) {
     const auth = await authenticateDevice(req);
     if (!auth) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    }
+    if (isExpectedProfileMismatch(req, auth.profileId)) {
+      return NextResponse.json(
+        {
+          error: "Active account changed in another tab. Refreshing latest profile.",
+          conflict: true,
+          profileChanged: true,
+        },
+        { status: 409 }
+      );
     }
 
     const bodyResult = await readJsonBody(req);

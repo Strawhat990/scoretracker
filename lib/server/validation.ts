@@ -4,6 +4,49 @@ import { SubjectComponent } from "@/types";
 import { canonicalizeIdentifier, normalizeDisplayText, stripUnsafeMultilineUnicode, stripUnsafeUnicode } from "./normalize";
 export { EXTRA_MAX, isExtraKey } from "@/lib/extraMarks";
 
+export const googleResolveSchema = z
+  .object({
+    choice: z.enum(["merge", "use_cloud"]),
+  })
+  .strict();
+
+export const firebaseGoogleAuthSchema = z
+  .object({
+    idToken: z.string().min(64).max(8192),
+  })
+  .strict();
+
+export function extractBaseUpdatedAt(rawBody: unknown): {
+  baseUpdatedAt: string | null;
+  cleanedBody: Record<string, unknown>;
+  invalid: boolean;
+} {
+  if (!rawBody || typeof rawBody !== "object" || Array.isArray(rawBody)) {
+    return { baseUpdatedAt: null, cleanedBody: {}, invalid: false };
+  }
+  const copy: Record<string, unknown> = { ...(rawBody as Record<string, unknown>) };
+  if (!Object.prototype.hasOwnProperty.call(copy, "baseUpdatedAt")) {
+    return { baseUpdatedAt: null, cleanedBody: copy, invalid: false };
+  }
+  const rawVal = copy.baseUpdatedAt;
+  delete copy.baseUpdatedAt;
+  if (rawVal === undefined || rawVal === null || rawVal === "") {
+    return { baseUpdatedAt: null, cleanedBody: copy, invalid: false };
+  }
+  if (typeof rawVal !== "string" || rawVal.length > 64) {
+    return { baseUpdatedAt: null, cleanedBody: copy, invalid: true };
+  }
+  const parsedMs = Date.parse(rawVal);
+  if (!Number.isFinite(parsedMs)) {
+    return { baseUpdatedAt: null, cleanedBody: copy, invalid: true };
+  }
+  return {
+    baseUpdatedAt: new Date(parsedMs).toISOString(),
+    cleanedBody: copy,
+    invalid: false,
+  };
+}
+
 export const uuidSchema = z.string().uuid();
 
 const FORBIDDEN_JSON_KEYS = new Set(["__proto__", "constructor", "prototype"]);
@@ -16,6 +59,7 @@ const RESERVED_MARK_META_KEYS = new Set([
   "profile_id",
   "subject_code",
   "updated_at",
+  "baseUpdatedAt",
 ]);
 
 interface JsonBounds {

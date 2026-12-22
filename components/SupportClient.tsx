@@ -255,14 +255,14 @@ export default function SupportClient() {
       : "Ready to send";
 
   return (
-    <main className="mx-auto min-h-screen max-w-3xl px-4 pb-28 pt-6 sm:px-6">
+    <main id="main-content" tabIndex={-1} className="mx-auto min-h-screen max-w-3xl px-4 pb-28 pt-6 sm:px-6">
       <header className="mb-6">
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
           <Link
             href="/"
             className="btn-press inline-flex h-8 items-center gap-1.5 rounded-full border border-white/15 bg-white/[0.05] px-3 font-mono text-[11px] font-medium text-white/70 transition-colors hover:border-white/25 hover:bg-white/10 hover:text-white"
           >
-            <svg className="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+            <svg aria-hidden="true" className="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
               <path strokeLinecap="round" strokeLinejoin="round" d="M15 19l-7-7 7-7" />
             </svg>
             Back to Tracker
@@ -426,7 +426,9 @@ export default function SupportClient() {
                 Your Name <span className="text-white/30">(optional)</span>
               </span>
               <input
+                name="senderName"
                 type="text"
+                autoComplete="name"
                 maxLength={100}
                 value={senderName}
                 onChange={(e) => setSenderName(e.target.value)}
@@ -441,7 +443,10 @@ export default function SupportClient() {
                 Registration No <span className="text-white/30">(optional)</span>
               </span>
               <input
+                name="regNo"
                 type="text"
+                autoComplete="off"
+                spellCheck={false}
                 maxLength={40}
                 value={regNo}
                 onChange={(e) => setRegNo(e.target.value)}
@@ -458,7 +463,10 @@ export default function SupportClient() {
                 Email Address <span className="text-rose-300">*</span>
               </span>
               <input
+                name="senderEmail"
                 type="email"
+                autoComplete="email"
+                spellCheck={false}
                 required
                 maxLength={160}
                 value={senderEmail}
@@ -478,7 +486,7 @@ export default function SupportClient() {
               />
             </label>
             {visibleErrors.senderEmail && (
-              <p id="support-email-error" className="mt-1.5 font-mono text-[11px] text-rose-300">
+              <p id="support-email-error" aria-live="polite" className="mt-1.5 font-mono text-[11px] text-rose-300">
                 {visibleErrors.senderEmail}
               </p>
             )}
@@ -490,7 +498,9 @@ export default function SupportClient() {
                 Subject <span className="text-rose-300">*</span>
               </span>
               <input
+                name="subject"
                 type="text"
+                autoComplete="off"
                 required
                 maxLength={160}
                 value={subject}
@@ -510,7 +520,7 @@ export default function SupportClient() {
               />
             </label>
             {visibleErrors.subject && (
-              <p id="support-subject-error" className="mt-1.5 font-mono text-[11px] text-rose-300">
+              <p id="support-subject-error" aria-live="polite" className="mt-1.5 font-mono text-[11px] text-rose-300">
                 {visibleErrors.subject}
               </p>
             )}
@@ -525,6 +535,7 @@ export default function SupportClient() {
                 <span className="text-[10px] text-white/35">{message.length}/4000</span>
               </span>
               <textarea
+                name="message"
                 required
                 rows={5}
                 maxLength={4000}
@@ -545,7 +556,7 @@ export default function SupportClient() {
               />
             </label>
             {visibleErrors.message && (
-              <p id="support-message-error" className="mt-1.5 font-mono text-[11px] text-rose-300">
+              <p id="support-message-error" aria-live="polite" className="mt-1.5 font-mono text-[11px] text-rose-300">
                 {visibleErrors.message}
               </p>
             )}

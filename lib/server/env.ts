@@ -145,3 +145,189 @@ export function getSupportEnv(): SupportEnv {
     supportToEmail: cleanEmailLike(process.env.SUPPORT_TO_EMAIL),
   };
 }
+
+export type GoogleAuthMode = "firebase" | "oauth" | "disabled";
+
+const FIREBASE_PROJECT_ID_RE = /^[a-z][a-z0-9-]{4,28}[a-z0-9]$/;
+
+export function isValidFirebaseProjectId(val: string | undefined | null): val is string {
+  return typeof val === "string" && FIREBASE_PROJECT_ID_RE.test(val.trim());
+}
+
+function getAllowedProdSiteOrigins(includeNextPublicSiteUrl = true): Set<string> {
+  const allowedOrigins = new Set<string>(["https://scoretracker-lyart.vercel.app"]);
+  const rawCandidates = [
+    includeNextPublicSiteUrl ? process.env.NEXT_PUBLIC_SITE_URL : undefined,
+    process.env.VERCEL_PROJECT_PRODUCTION_URL
+      ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}`
+      : undefined,
+    ...(process.env.ALLOWED_ORIGINS ? process.env.ALLOWED_ORIGINS.split(",") : []),
+  ];
+  for (const candidate of rawCandidates) {
+    if (!candidate) continue;
+    try {
+      allowedOrigins.add(new URL(candidate.trim()).origin);
+    } catch {
+      /* ignore malformed optional origin */
+    }
+  }
+  return allowedOrigins;
+}
+
+export interface FirebaseAuthEnv {
+  projectId: string;
+  redirectOrigin: string;
+  sessionSecret: string;
+  previousSessionSecrets: string[];
+}
+
+export function getFirebaseAuthEnv(): FirebaseAuthEnv | null {
+  if (process.env.GOOGLE_AUTH_ENABLED !== "1") {
+    return null;
+  }
+  if (process.env.GOOGLE_AUTH_PROVIDER?.trim().toLowerCase() !== "firebase") {
+    return null;
+  }
+
+  const projectId = (
+    process.env.FIREBASE_PROJECT_ID ||
+    process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID ||
+    ""
+  ).trim();
+  const sessionSecret = process.env.SESSION_SIGNING_SECRET?.trim() ?? "";
+
+  if (!isValidFirebaseProjectId(projectId) || !sessionSecret || sessionSecret.length < 32) {
+    return null;
+  }
+
+  const rawOrigin =
+    process.env.NEXT_PUBLIC_SITE_URL ||
+    (process.env.VERCEL_PROJECT_PRODUCTION_URL
+      ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}`
+      : process.env.NODE_ENV === "production"
+        ? "https://scoretracker-lyart.vercel.app"
+        : "http://localhost:3000");
+
+  let parsedOrigin: URL;
+  try {
+    parsedOrigin = new URL(rawOrigin.trim());
+  } catch {
+    return null;
+  }
+
+  if (process.env.NODE_ENV === "production") {
+    if (parsedOrigin.protocol !== "https:") return null;
+    if (!getAllowedProdSiteOrigins(false).has(parsedOrigin.origin)) {
+      return null;
+    }
+  }
+
+  let previousSessionSecrets: string[] = [];
+  try {
+    previousSessionSecrets = parsePreviousSessionSecrets(sessionSecret);
+  } catch {
+    return null;
+  }
+
+  return {
+    projectId,
+    redirectOrigin: parsedOrigin.origin,
+    sessionSecret,
+    previousSessionSecrets,
+  };
+}
+
+export interface GoogleAuthEnv {
+  clientId: string;
+  clientSecret: string;
+  redirectUri: string;
+  redirectOrigin: string;
+  sessionSecret: string;
+  previousSessionSecrets: string[];
+}
+
+export function getGoogleAuthEnv(): GoogleAuthEnv | null {
+  if (process.env.GOOGLE_AUTH_ENABLED !== "1") {
+    return null;
+  }
+  // Prevent mixed-mode /start + /callback exposure when Firebase mode is selected
+  if (process.env.GOOGLE_AUTH_PROVIDER?.trim().toLowerCase() === "firebase") {
+    return null;
+  }
+
+  const clientId = process.env.GOOGLE_CLIENT_ID?.trim() ?? "";
+  const clientSecret = process.env.GOOGLE_CLIENT_SECRET?.trim() ?? "";
+  const redirectUri = process.env.GOOGLE_REDIRECT_URI?.trim() ?? "";
+  const sessionSecret = process.env.SESSION_SIGNING_SECRET?.trim() ?? "";
+
+  if (
+    !clientId ||
+    clientId.length > 256 ||
+    !clientSecret ||
+    clientSecret.length > 512 ||
+    !redirectUri ||
+    !sessionSecret ||
+    sessionSecret.length < 32
+  ) {
+    return null;
+  }
+
+  let parsedRedirect: URL;
+  try {
+    parsedRedirect = new URL(redirectUri);
+  } catch {
+    return null;
+  }
+
+  if (
+    parsedRedirect.pathname !== "/api/auth/google/callback" ||
+    parsedRedirect.search ||
+    parsedRedirect.hash ||
+    parsedRedirect.username ||
+    parsedRedirect.password
+  ) {
+    return null;
+  }
+
+  const isLocalDev =
+    process.env.NODE_ENV !== "production" &&
+    parsedRedirect.protocol === "http:" &&
+    (parsedRedirect.hostname === "localhost" || parsedRedirect.hostname === "127.0.0.1");
+  if (!isLocalDev && parsedRedirect.protocol !== "https:") {
+    return null;
+  }
+
+  // In production, pin redirect URI origin to canonical allowed site origins so
+  // a misconfigured env var fails closed (503) rather than redirecting off-domain.
+  if (process.env.NODE_ENV === "production") {
+    if (!getAllowedProdSiteOrigins().has(parsedRedirect.origin)) {
+      return null;
+    }
+  }
+
+  let previousSessionSecrets: string[] = [];
+  try {
+    previousSessionSecrets = parsePreviousSessionSecrets(sessionSecret);
+  } catch {
+    return null;
+  }
+
+  return {
+    clientId,
+    clientSecret,
+    redirectUri: parsedRedirect.toString(),
+    redirectOrigin: parsedRedirect.origin,
+    sessionSecret,
+    previousSessionSecrets,
+  };
+}
+
+export function getGoogleAuthMode(): GoogleAuthMode {
+  if (getFirebaseAuthEnv()) return "firebase";
+  if (getGoogleAuthEnv()) return "oauth";
+  return "disabled";
+}
+
+export function isGoogleAuthEnabled(): boolean {
+  return getGoogleAuthMode() !== "disabled";
+}

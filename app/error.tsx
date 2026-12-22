@@ -36,7 +36,7 @@ export default function Error({
   }, [chunkError]);
 
   return (
-    <main className="mx-auto flex min-h-screen max-w-2xl flex-col items-center justify-center px-4 text-center">
+    <main id="main-content" tabIndex={-1} className="mx-auto flex min-h-screen max-w-2xl flex-col items-center justify-center px-4 text-center">
       <p className="font-mono text-5xl font-bold text-rose-400/40">!</p>
       <h1 className="mt-4 font-serif text-xl font-bold text-white">
         {chunkError ? "App update available" : "Something went wrong"}

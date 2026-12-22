@@ -30,6 +30,16 @@ export interface AuthenticatedDevice {
   needsCookieRefresh?: boolean;
 }
 
+/**
+ * Checks optional `x-expected-profile-id` header against the resolved device profile
+ * to reject stale cross-tab retry writes after merge/relink/sync switches.
+ */
+export function isExpectedProfileMismatch(req: Request, actualProfileId: string): boolean {
+  const expected = req.headers.get("x-expected-profile-id")?.trim();
+  if (!expected) return false;
+  return expected !== actualProfileId;
+}
+
 const LAST_SEEN_REFRESH_MS = 5 * 60 * 1000;
 
 export function shouldRefreshLastSeen(lastSeenAt?: string | null): boolean {
@@ -102,12 +112,14 @@ export function verifyCookiePayloadAgainstDevice(
 }
 
 /**
- * Verifies caller identity via HttpOnly signed cookie or backup device-secret headers.
- * Always resolves profile_id server-side from `devices` to eliminate IDOR.
+ * Verifies caller identity strictly from the HttpOnly signed cookie (ignoring
+ * x-device-id / x-device-secret fallback headers). Used on OAuth handoff routes
+ * so stale localStorage credentials can never hijack a newly linked session.
  */
-export async function authenticateDevice(req: Request): Promise<AuthenticatedDevice | null> {
+export async function authenticateDeviceCookieOnly(
+  req: Request
+): Promise<AuthenticatedDevice | null> {
   const supabase = getSupabaseAdmin();
-
   const cookieTokens = Array.from(
     new Set(parseCookieValues(req.headers.get("cookie"), SESSION_COOKIE_NAME))
   ).slice(0, 3);
@@ -123,24 +135,36 @@ export async function authenticateDevice(req: Request): Promise<AuthenticatedDev
       .eq("device_id", cookiePayload.deviceId)
       .maybeSingle();
 
-    if (device) {
-      if ((device as DeviceAuthRecord).revoked_at) {
-        logEvent("warn", "device_auth_rejected", {
-          reason: "revoked_cookie",
-          deviceId: cookiePayload.deviceId,
-        });
-        continue;
-      }
-      const verified = verifyCookiePayloadAgainstDevice(
-        cookiePayload,
-        device as DeviceAuthRecord
-      );
-      if (verified) {
-        if (tokenRes?.rotated) verified.needsCookieRefresh = true;
-        return verified;
-      }
+    if (!device) continue;
+    if ((device as DeviceAuthRecord).revoked_at) {
+      logEvent("warn", "device_auth_rejected", {
+        reason: "revoked_cookie",
+        deviceId: cookiePayload.deviceId,
+      });
+      continue;
+    }
+    const verified = verifyCookiePayloadAgainstDevice(
+      cookiePayload,
+      device as DeviceAuthRecord
+    );
+    if (verified) {
+      if (tokenRes?.rotated) verified.needsCookieRefresh = true;
+      return verified;
     }
   }
+
+  return null;
+}
+
+/**
+ * Verifies caller identity via HttpOnly signed cookie or backup device-secret headers.
+ * Always resolves profile_id server-side from `devices` to eliminate IDOR.
+ */
+export async function authenticateDevice(req: Request): Promise<AuthenticatedDevice | null> {
+  const cookieAuth = await authenticateDeviceCookieOnly(req);
+  if (cookieAuth) return cookieAuth;
+
+  const supabase = getSupabaseAdmin();
 
   // Fallback when browser cleared cookies while retaining localStorage backup secret
   const headerDeviceId = req.headers.get("x-device-id")?.trim();
