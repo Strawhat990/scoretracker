@@ -5277,7 +5277,7 @@ describe("comprehensive security audit regressions", () => {
     const { sanitizeCsvCell } = await import("@/components/admin/AdminDashboard");
     const { toSafeHref, toSafeImgSrc } = await import("@/components/reactbits/PillNav");
     const { getSubjectColor } = await import("@/lib/subjectColors");
-    const { computeOverviewAnalytics, getTrimesterComponents } = await import("@/lib/analytics");
+    const { computeOverviewAnalytics, computeTrimesterComparison, getTrimesterComponents } = await import("@/lib/analytics");
 
     expect(sanitizeCsvCell("=SUM(1,2)")).toBe(`"'=SUM(1,2)"`);
     expect(sanitizeCsvCell("  =CMD|'/C calc'!A0")).toBe(`"'  =CMD|'/C calc'!A0"`);
@@ -5324,9 +5324,11 @@ describe("comprehensive security audit regressions", () => {
     const typedSubjects = pollutedSubjects as unknown as Parameters<typeof computeOverviewAnalytics>[0];
     const comps = getTrimesterComponents(typedSubjects);
     const analytics = computeOverviewAnalytics(typedSubjects, { FIN101: { cia1: 15 } });
+    const trimesterAnalytics = computeTrimesterComparison(typedSubjects, { FIN101: { cia1: 15 } });
     expect(({} as Record<string, unknown>).FIN101).toBeUndefined();
     expect(({} as Record<string, unknown>).Bad).toBeUndefined();
     expect(analytics.overviewData.length).toBeGreaterThan(0);
+    expect(trimesterAnalytics.rows.length).toBe(1);
     expect(comps.find((c) => c.key === "cia1")?.color).toMatch(/^#[0-9a-fA-F]{3,8}$/);
   });
 

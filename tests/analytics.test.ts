@@ -3,6 +3,7 @@ import {
   COMPS,
   computeComponentAnalytics,
   computeOverviewAnalytics,
+  computeTrimesterComparison,
   fmt,
   getComponentAnalyticsValue,
   getTrimesterComponents,
@@ -336,5 +337,199 @@ describe("heterogeneous split-up analytics", () => {
       comp_cp_2: 15,
       comp_end: 40,
     });
+  });
+});
+
+describe("computeTrimesterComparison", () => {
+  const MULTI_TRIMESTER_SUBJECTS: Subject[] = [
+    { code: "T1_A", short_name: "AC", full_name: "Accounting", sort_order: 1, trimester: 1 },
+    { code: "T1_B", short_name: "ME", full_name: "Economics", sort_order: 2, trimester: 1 },
+    { code: "T2_A", short_name: "CF", full_name: "Corp Fin", sort_order: 1, trimester: 2 },
+    { code: "T2_B", short_name: "QM", full_name: "Quant", sort_order: 2, trimester: 2 },
+    { code: "T3_A", short_name: "ST", full_name: "Strategy", sort_order: 1, trimester: 3 },
+  ];
+
+  it("compares full trimesters ascending with deltas, best/worst, and trend", () => {
+    const res = computeTrimesterComparison(
+      MULTI_TRIMESTER_SUBJECTS,
+      {
+        T1_A: { cia1: 12, cia2: 18, class_participation: 12, cia3: 10, end_sem: 20 }, // 72/100 (int 52/70, end 20/30)
+        T1_B: { cia1: 12, cia2: 20, class_participation: 10, cia3: 12, end_sem: 24 }, // 78/100 (int 54/70, end 24/30)
+        T2_A: { cia1: 14, cia2: 22, class_participation: 14, cia3: 14, end_sem: 26 }, // 90/100
+        T2_B: { cia1: 12, cia2: 20, class_participation: 12, cia3: 12, end_sem: 24 }, // 80/100
+        T3_A: { cia1: 13, cia2: 21, class_participation: 13, cia3: 12, end_sem: 21 }, // 80/100
+      },
+      "total"
+    );
+
+    expect(res.canCompare).toBe(true);
+    expect(res.hasAnyMarks).toBe(true);
+    expect(res.rows.map((r) => r.shortLabel)).toEqual(["T1", "T2", "T3"]);
+
+    expect(res.rows[0]).toMatchObject({
+      trimester: 1,
+      totalPct: 75,
+      evaluatedPct: 75,
+      activePct: 75,
+      coveragePct: 100,
+      avgRawScore: 75,
+      uniformTotalMax: 100,
+      deltaFromPrev: null,
+      prevTrimester: null,
+    });
+    expect(res.rows[1]).toMatchObject({
+      trimester: 2,
+      totalPct: 85,
+      deltaFromPrev: 10,
+      prevTrimester: 1,
+    });
+    expect(res.rows[2]).toMatchObject({
+      trimester: 3,
+      totalPct: 80,
+      deltaFromPrev: -5,
+      prevTrimester: 2,
+    });
+
+    expect(res.summary).toMatchObject({
+      avgPct: 80,
+      evaluatedTrimesterCount: 3,
+      totalTrimesterCount: 3,
+      trendDelta: 5,
+      trendFromLabel: "T1",
+      trendToLabel: "T3",
+      hasPartialCoverage: false,
+    });
+    expect(res.summary!.best.shortLabel).toBe("T2");
+    expect(res.summary!.worst.shortLabel).toBe("T1");
+  });
+
+  it("distinguishes Total % vs Evaluated % pace when a trimester is partially graded", () => {
+    const subjects = MULTI_TRIMESTER_SUBJECTS.slice(0, 4);
+    const marks: Record<string, Partial<Marks>> = {
+      T1_A: { cia1: 12, cia2: 18, class_participation: 12, cia3: 10, end_sem: 20 }, // 72/100
+      T1_B: { cia1: 12, cia2: 20, class_participation: 10, cia3: 12, end_sem: 24 }, // 78/100
+      T2_A: { cia1: 13.5 }, // 13.5/15 = 90% pace, 13.5% total
+    };
+
+    const totalRes = computeTrimesterComparison(subjects, marks, "total");
+    expect(totalRes.summary!.hasPartialCoverage).toBe(true);
+    expect(totalRes.rows[1]).toMatchObject({
+      evaluatedSubjectCount: 1,
+      subjectCount: 2,
+      coveragePct: 7.5, // 15 / 200
+      totalPct: 13.5,
+      evaluatedPct: 90,
+      activePct: 13.5,
+      activeEndPct: 0,
+    });
+
+    const evalRes = computeTrimesterComparison(subjects, marks, "evaluated");
+    expect(evalRes.rows[1]).toMatchObject({
+      activePct: 90,
+      activeInternalPct: 90,
+      activeEndPct: null,
+      deltaFromPrev: 15,
+    });
+    expect(evalRes.summary!.best.shortLabel).toBe("T2");
+  });
+
+  it("handles partial MCQ class participation accurately in internal evaluated pace", () => {
+    const mcqSubjects: Subject[] = [
+      { code: "MBA134", short_name: "SFB", full_name: "Stats", sort_order: 1, trimester: 1 },
+      { code: "MBA236", short_name: "OM", full_name: "Ops", sort_order: 1, trimester: 2 },
+    ];
+    const res = computeTrimesterComparison(
+      mcqSubjects,
+      {
+        MBA134: { mcq1: 15, mcq2: 15 }, // 6 / 6 evaluated = 100% internal pace
+        MBA236: { mcq1: 12, mcq2: 12 }, // 4.8 / 6 evaluated = 80% internal pace
+      },
+      "evaluated"
+    );
+
+    expect(res.rows[0].activeInternalPct).toBe(100);
+    expect(res.rows[0].activeEndPct).toBeNull();
+    expect(res.rows[0].evaluatedPct).toBe(100);
+    expect(res.rows[1].activeInternalPct).toBe(80);
+    expect(res.rows[1].deltaFromPrev).toBe(-20);
+  });
+
+  it("normalizes mixed totalMax, skips archived subjects, and handles empty middle trimester", () => {
+    const subjects: Subject[] = [
+      {
+        code: "STD",
+        short_name: "STD",
+        full_name: "Standard 100",
+        sort_order: 1,
+        trimester: 1,
+        split_up: [
+          { key: "cia1", label: "CIA 1", shortLabel: "CIA1", group: "internal", maxRaw: 40, weight: 40 },
+          { key: "end_sem", label: "End Sem", shortLabel: "END", group: "end", maxRaw: 60, weight: 60 },
+        ],
+      },
+      {
+        code: "LAB",
+        short_name: "LAB",
+        full_name: "Lab 50",
+        sort_order: 2,
+        trimester: 1,
+        split_up: [
+          { key: "lab", label: "Lab", shortLabel: "LAB", group: "internal", maxRaw: 50, weight: 50 },
+        ],
+      },
+      {
+        code: "ARC",
+        short_name: "ARC",
+        full_name: "Archived",
+        sort_order: 3,
+        trimester: 1,
+        is_archived: true,
+      },
+      { code: "T2_EMPTY", short_name: "E2", full_name: "Empty T2", sort_order: 1, trimester: 2 },
+      { code: "T3_SUBJ", short_name: "S3", full_name: "T3 Course", sort_order: 1, trimester: 3 },
+    ];
+
+    const res = computeTrimesterComparison(
+      subjects,
+      {
+        STD: { cia1: 32, end_sem: 48 }, // 80/100 = 80%
+        LAB: { custom_marks: { lab: 45 } }, // 45/50 = 90%
+        ARC: { cia1: 1, cia2: 1, class_participation: 1, cia3: 1, end_sem: 1 }, // ignored
+        T3_SUBJ: { cia1: 15, cia2: 25, class_participation: 15, cia3: 15, end_sem: 20 }, // 90/100 = 90%
+      },
+      "total"
+    );
+
+    expect(res.rows[0]).toMatchObject({
+      trimester: 1,
+      subjectCount: 2,
+      isUniformTotal: false,
+      avgRawScore: null,
+      totalPct: 85,
+    });
+    expect(res.rows[1]).toMatchObject({
+      trimester: 2,
+      hasMarks: false,
+      deltaFromPrev: null,
+      prevTrimester: null,
+    });
+    expect(res.rows[2]).toMatchObject({
+      trimester: 3,
+      totalPct: 90,
+      prevTrimester: 1,
+      deltaFromPrev: 5,
+    });
+  });
+
+  it("handles zero marks and single-trimester edge cases without NaN", () => {
+    const empty = computeTrimesterComparison(MULTI_TRIMESTER_SUBJECTS, {}, "total");
+    expect(empty.hasAnyMarks).toBe(false);
+    expect(empty.summary).toBeNull();
+    expect(empty.canCompare).toBe(true);
+
+    const single = computeTrimesterComparison(MULTI_TRIMESTER_SUBJECTS.slice(0, 2), {}, "total");
+    expect(single.canCompare).toBe(false);
+    expect(single.trimesterCount).toBe(1);
+    expect(single.summary).toBeNull();
   });
 });

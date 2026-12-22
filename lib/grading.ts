@@ -195,6 +195,8 @@ export interface GradeBreakdown {
   totalMax: number; // sum of all component weights (100 by default)
   internalMax: number; // sum of internal component weights (70 by default)
   endMax: number; // sum of end component weights (30 by default)
+  internalEvaluatedMax?: number; // sum of entered internal component weights
+  endEvaluatedMax?: number; // sum of entered end-sem component weights
 }
 
 /** Clamps an End Sem mark to [0, 30]. */
@@ -312,16 +314,18 @@ export function computeGrade(
         ? Math.min(Number(mcqSum.toFixed(1)), MAX.class_participation)
         : clampLegacy(marks.class_participation, MAX.class_participation);
 
-    let evaluatedMax = 0;
-    if (cia1Val != null) evaluatedMax += MAX.cia1;
-    if (cia2Val != null) evaluatedMax += MAX.cia2;
+    let internalEvaluatedMax = 0;
+    let endEvaluatedMax = 0;
+    if (cia1Val != null) internalEvaluatedMax += MAX.cia1;
+    if (cia2Val != null) internalEvaluatedMax += MAX.cia2;
     if (mcqCount > 0) {
-      evaluatedMax += (mcqCount / 5) * MAX.class_participation;
+      internalEvaluatedMax += (mcqCount / 5) * MAX.class_participation;
     } else if (cpVal != null) {
-      evaluatedMax += MAX.class_participation;
+      internalEvaluatedMax += MAX.class_participation;
     }
-    if (cia3Val != null) evaluatedMax += MAX.cia3;
-    if (endSemVal != null) evaluatedMax += MAX.end_sem_scaled;
+    if (cia3Val != null) internalEvaluatedMax += MAX.cia3;
+    if (endSemVal != null) endEvaluatedMax += MAX.end_sem_scaled;
+    const evaluatedMax = internalEvaluatedMax + endEvaluatedMax;
 
     const internalTotal = (cia1Val ?? 0) + (cia2Val ?? 0) + (cpVal ?? 0) + (cia3Val ?? 0);
     const endSemScaled = scaleEndSem(endSemVal);
@@ -336,12 +340,16 @@ export function computeGrade(
       totalMax: MAX.grand_total,
       internalMax: MAX.internal_total,
       endMax: MAX.end_sem_scaled,
+      internalEvaluatedMax,
+      endEvaluatedMax,
     };
   }
 
   let internalTotal = 0;
   let endSemScaled = 0;
   let evaluatedMax = 0;
+  let internalEvaluatedMax = 0;
+  let endEvaluatedMax = 0;
   let totalMax = 0;
   let internalMax = 0;
   let endMax = 0;
@@ -355,6 +363,8 @@ export function computeGrade(
 
     const { raw, evaluatedWeight } = inspectComponentState(marks, comp);
     evaluatedMax += evaluatedWeight;
+    if (comp.group === "internal") internalEvaluatedMax += evaluatedWeight;
+    else endEvaluatedMax += evaluatedWeight;
 
     if (raw != null && maxRaw > 0) {
       const clamped = Math.max(0, Math.min(raw, maxRaw));
@@ -376,6 +386,8 @@ export function computeGrade(
     totalMax,
     internalMax,
     endMax,
+    internalEvaluatedMax,
+    endEvaluatedMax,
   };
 }
 

@@ -29,6 +29,8 @@ describe("grading calculations", () => {
     expect(res.endSemScaled).toBe(25);
     expect(res.grandTotal).toBe(82);
     expect(res.evaluatedMax).toBe(100);
+    expect(res.internalEvaluatedMax).toBe(70);
+    expect(res.endEvaluatedMax).toBe(30);
   });
 
   it("weights evaluatedMax proportionally for partial MCQ class participation", () => {
@@ -38,6 +40,8 @@ describe("grading calculations", () => {
       mcq2: 15,
     });
     expect(res.evaluatedMax).toBe(6);
+    expect(res.internalEvaluatedMax).toBe(6);
+    expect(res.endEvaluatedMax).toBe(0);
   });
 
   it("clamps numeric inputs within bounds and accepts empty string as null", () => {

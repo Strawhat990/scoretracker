@@ -6,9 +6,11 @@ import { Subject, Marks } from "@/types";
 import {
   BarChartRow,
   SummaryStats,
+  TrimesterMetricMode,
   barTextColor,
   computeComponentAnalytics,
   computeOverviewAnalytics,
+  computeTrimesterComparison,
   fmt,
   getComponentAnalyticsValue,
   getTrimesterComponents,
@@ -38,14 +40,23 @@ const AnalyticsRadarChart = dynamic(() => import("@/components/AnalyticsRadarCha
   loading: ChartLoadingFallback,
 });
 
+const AnalyticsTrimesterChart = dynamic(() => import("@/components/AnalyticsTrimesterChart"), {
+  ssr: false,
+  loading: ChartLoadingFallback,
+});
+
 interface AnalyticsModalProps {
   subjects: Subject[];
   marks: Record<string, Partial<Marks>>;
+  allSubjects?: Subject[];
+  activeTrimester?: number;
   originRect?: OriginRect | null;
   onClose: () => void;
 }
 
+type ScopeKey = "trimester" | "allTrimesters";
 type ViewKey = "table" | "bar" | "radar";
+type TrimesterViewKey = "table" | "bar";
 
 function formatDelta(
   delta: number | null,
@@ -61,9 +72,16 @@ function formatDelta(
 export default function AnalyticsModal({
   subjects,
   marks,
+  allSubjects,
+  activeTrimester,
   originRect = null,
   onClose,
 }: AnalyticsModalProps) {
+  const [scope, setScope] = useState<ScopeKey>("trimester");
+  const [inspectedTrimester, setInspectedTrimester] = useState<number | null>(null);
+  const [trimesterMode, setTrimesterMode] = useState<TrimesterMetricMode>("total");
+  const [trimesterView, setTrimesterView] = useState<TrimesterViewKey>("table");
+  const [showSplitBars, setShowSplitBars] = useState(false);
   const [selected, setSelected] = useState<string[]>([]);
   const [view, setView] = useState<ViewKey>("table");
   const [radarSubjectCode, setRadarSubjectCode] = useState<string>("all");
@@ -73,7 +91,37 @@ export default function AnalyticsModal({
     onClose,
   });
 
-  const trimesterComps = useMemo(() => getTrimesterComponents(subjects), [subjects]);
+  const resolvedAllSubjects = useMemo(
+    () => (allSubjects ?? subjects).filter((s) => !s.is_archived),
+    [allSubjects, subjects]
+  );
+
+  const trimesterComparison = useMemo(
+    () => computeTrimesterComparison(resolvedAllSubjects, marks, trimesterMode),
+    [resolvedAllSubjects, marks, trimesterMode]
+  );
+
+  const canCompareTrimesters = trimesterComparison.canCompare;
+  const effectiveScope: ScopeKey =
+    canCompareTrimesters && scope === "allTrimesters" ? "allTrimesters" : "trimester";
+  const isAllTrimesters = effectiveScope === "allTrimesters";
+
+  const currentTrimesterNumber = useMemo(() => {
+    if (inspectedTrimester != null) return inspectedTrimester;
+    if (typeof activeTrimester === "number" && Number.isInteger(activeTrimester)) {
+      return activeTrimester;
+    }
+    return subjects[0]?.trimester ?? null;
+  }, [inspectedTrimester, activeTrimester, subjects]);
+
+  const scopedSubjects = useMemo(() => {
+    if (inspectedTrimester != null) {
+      return resolvedAllSubjects.filter((s) => s.trimester === inspectedTrimester);
+    }
+    return subjects;
+  }, [inspectedTrimester, resolvedAllSubjects, subjects]);
+
+  const trimesterComps = useMemo(() => getTrimesterComponents(scopedSubjects), [scopedSubjects]);
 
   const validSelected = useMemo(
     () => selected.filter((key) => trimesterComps.some((c) => c.key === key)),
@@ -94,7 +142,11 @@ export default function AnalyticsModal({
   const isSingle = activeComps.length === 1;
   const isMulti = activeComps.length >= 2;
   const singleComp = isSingle ? activeComps[0] : null;
-  const accentColor = isMulti ? "#9B6BFF" : (activeComps[0]?.color ?? "#9B6BFF");
+  const accentColor = isAllTrimesters
+    ? "#9B6BFF"
+    : isMulti
+      ? "#9B6BFF"
+      : (activeComps[0]?.color ?? "#9B6BFF");
 
   const {
     overviewData,
@@ -104,7 +156,7 @@ export default function AnalyticsModal({
     stackComponents,
     isNormalized: isOverviewNormalized,
     uniformTotalMax,
-  } = useMemo(() => computeOverviewAnalytics(subjects, marks), [subjects, marks]);
+  } = useMemo(() => computeOverviewAnalytics(scopedSubjects, marks), [scopedSubjects, marks]);
 
   const {
     multiData,
@@ -115,8 +167,8 @@ export default function AnalyticsModal({
     hasComponentMarks,
     isNormalized: isCompNormalized = false,
   } = useMemo(
-    () => computeComponentAnalytics(subjects, marks, activeComps),
-    [subjects, marks, activeComps]
+    () => computeComponentAnalytics(scopedSubjects, marks, activeComps),
+    [scopedSubjects, marks, activeComps]
   );
 
   const overviewByShortName = useMemo(() => {
@@ -155,8 +207,8 @@ export default function AnalyticsModal({
   // Subject Deep-Dive radar data (when a specific subject is selected inside Radar view)
   const resolvedRadarSubject = useMemo(() => {
     if (radarSubjectCode === "all") return null;
-    return subjects.find((s) => s.code === radarSubjectCode) ?? null;
-  }, [subjects, radarSubjectCode]);
+    return scopedSubjects.find((s) => s.code === radarSubjectCode) ?? null;
+  }, [scopedSubjects, radarSubjectCode]);
 
   const deepDiveData = useMemo(() => {
     if (!resolvedRadarSubject) return null;
@@ -200,17 +252,21 @@ export default function AnalyticsModal({
 
   const overviewDenominator = uniformTotalMax ?? 100;
 
-  const headerSub = isOverview
-    ? isOverviewNormalized
-      ? "Normalized % across mixed mark totals · out of 100%"
-      : `Grand total across all components · out of ${overviewDenominator} marks`
-    : isSingle
-      ? isCompNormalized
-        ? `${singleComp!.label} · normalized % across differing weights`
-        : `${singleComp!.label} · out of ${singleComp!.max} marks`
-      : isCompNormalized
-        ? `${activeComps.map((c) => c.shortLabel).join(" + ")} · normalized % across differing totals`
-        : `${activeComps.map((c) => c.shortLabel).join(" + ")} · out of ${selectedMax} marks`;
+  const headerSub = isAllTrimesters
+    ? trimesterMode === "evaluated"
+      ? "Overall pace across trimesters · evaluated marks only · excludes Mentoring, AIM & SCP"
+      : "Overall comparison across trimesters · subject marks only · excludes Mentoring, AIM & SCP"
+    : isOverview
+      ? isOverviewNormalized
+        ? "Normalized % across mixed mark totals · out of 100%"
+        : `Grand total across all components · out of ${overviewDenominator} marks`
+      : isSingle
+        ? isCompNormalized
+          ? `${singleComp!.label} · normalized % across differing weights`
+          : `${singleComp!.label} · out of ${singleComp!.max} marks`
+        : isCompNormalized
+          ? `${activeComps.map((c) => c.shortLabel).join(" + ")} · normalized % across differing totals`
+          : `${activeComps.map((c) => c.shortLabel).join(" + ")} · out of ${selectedMax} marks`;
 
   const hasAnyChartData = isOverview ? hasOverviewMarks : hasComponentMarks;
   const statsObj: SummaryStats | null = isOverview
@@ -234,7 +290,11 @@ export default function AnalyticsModal({
       ];
 
   const activeView: ViewKey = !isOverview && view === "radar" ? "table" : view;
-  const modalWidthClass = activeComps.length >= 4 ? "max-w-[740px]" : "max-w-2xl";
+  const modalWidthClass = !isAllTrimesters && activeComps.length >= 4 ? "max-w-[740px]" : "max-w-2xl";
+  const trimesterSummary = trimesterComparison.summary;
+  const showTrimesterExtremeBadges =
+    trimesterSummary != null &&
+    trimesterSummary.best.trimester !== trimesterSummary.worst.trimester;
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4">
@@ -281,6 +341,511 @@ export default function AnalyticsModal({
         </div>
 
         <div className="space-y-3.5 overflow-y-auto overscroll-contain px-4 py-3.5 sm:px-5 sm:py-4">
+          {/* ── Optional Scope toggle (only when 2+ trimesters exist) ── */}
+          {canCompareTrimesters && (
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <RubberSegment
+                items={[
+                  {
+                    value: "trimester",
+                    label:
+                      currentTrimesterNumber != null
+                        ? `Trimester ${currentTrimesterNumber}`
+                        : "Current",
+                  },
+                  { value: "allTrimesters", label: "All Trimesters" },
+                ]}
+                value={effectiveScope}
+                onChange={(val) => {
+                  const next = val as ScopeKey;
+                  if (next !== effectiveScope) {
+                    playTick();
+                    setScope(next);
+                    if (next === "allTrimesters") {
+                      setInspectedTrimester(null);
+                      setRadarSubjectCode("all");
+                    }
+                  }
+                }}
+                trackColor="#26252B"
+                thumbColor="#3B48F6"
+                textColor="#ffffff"
+                activeTextColor="#ffffff"
+                size="sm"
+                radius={999}
+                inset={3}
+                stretch={90}
+                squash={3}
+                speed={1}
+                glide={75}
+                draggable
+                disabled={false}
+                className="border border-white/10"
+                aria-label="Analytics scope"
+              />
+              {!isAllTrimesters && inspectedTrimester != null && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    playTick();
+                    setInspectedTrimester(null);
+                    setSelected([]);
+                    setRadarSubjectCode("all");
+                    setScope("allTrimesters");
+                  }}
+                  className="inline-flex h-7 items-center gap-1 rounded-full border border-white/10 bg-white/[0.04] px-2.5 font-mono text-[11px] font-bold text-white/75 transition-colors hover:border-white/25 hover:text-white"
+                >
+                  <span aria-hidden="true">←</span>
+                  <span>All Trimesters</span>
+                </button>
+              )}
+            </div>
+          )}
+
+          {isAllTrimesters ? (
+            <>
+              {/* ── All Trimesters controls: Basis + View ── */}
+              <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+                <div>
+                  <p className="mb-1.5 text-[10px] font-bold uppercase tracking-wider text-white/55">
+                    Basis
+                  </p>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {(
+                      [
+                        { key: "total", label: "Total %" },
+                        { key: "evaluated", label: "Evaluated %" },
+                      ] as const
+                    ).map((opt) => {
+                      const active = trimesterMode === opt.key;
+                      return (
+                        <button
+                          key={opt.key}
+                          type="button"
+                          onClick={() => {
+                            if (trimesterMode !== opt.key) {
+                              playTick();
+                              setTrimesterMode(opt.key);
+                            }
+                          }}
+                          className={`inline-flex h-8 items-center justify-center rounded-full border px-3 font-mono text-xs font-bold leading-none transition-[background-color,border-color,color] ${
+                            active
+                              ? "border-transparent bg-[#3B48F6] text-white"
+                              : "border-white/10 bg-white/[0.03] text-white/70 hover:border-white/20 hover:text-white"
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div>
+                  <p className="mb-1.5 text-[10px] font-bold uppercase tracking-wider text-white/55">
+                    View
+                  </p>
+                  <RubberSegment
+                    items={[
+                      {
+                        value: "table",
+                        label: "Table",
+                        icon: (
+                          <svg aria-hidden="true" className="h-3.5 w-3.5 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.2}>
+                            <path strokeLinecap="round" strokeLinejoin="round" d="M4 6h16M4 12h16M4 18h16" />
+                          </svg>
+                        ),
+                      },
+                      {
+                        value: "bar",
+                        label: "Bar",
+                        icon: (
+                          <svg aria-hidden="true" className="h-3.5 w-3.5 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.2}>
+                            <path strokeLinecap="round" strokeLinejoin="round" d="M7 20V10m5 10V4m5 16v-7" />
+                          </svg>
+                        ),
+                      },
+                    ]}
+                    value={trimesterView}
+                    onChange={(val) => {
+                      const next = val as TrimesterViewKey;
+                      if (next !== trimesterView) {
+                        playTick();
+                        setTrimesterView(next);
+                      }
+                    }}
+                    trackColor="#26252B"
+                    thumbColor="#3B48F6"
+                    textColor="#ffffff"
+                    activeTextColor="#ffffff"
+                    size="md"
+                    radius={999}
+                    inset={4}
+                    equalSlots
+                    stretch={100}
+                    squash={3}
+                    speed={1}
+                    glide={75}
+                    draggable
+                    disabled={false}
+                    className="border border-white/10"
+                    aria-label="Trimester comparison view mode"
+                  />
+                </div>
+              </div>
+
+              {/* ── Partial coverage hint (Total % basis only) ── */}
+              {trimesterMode === "total" && trimesterSummary?.hasPartialCoverage && (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-400/20 bg-amber-400/[0.06] px-3 py-2 text-[11px] text-amber-200/90">
+                  <span>
+                    Some trimesters are still in progress. Switch to{" "}
+                    <strong className="font-bold text-amber-100">Evaluated %</strong> to compare
+                    pace fairly.
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      playTick();
+                      setTrimesterMode("evaluated");
+                    }}
+                    className="rounded-full bg-amber-400/20 px-2.5 py-0.5 font-mono text-[10px] font-bold text-amber-100 transition-colors hover:bg-amber-400/30"
+                  >
+                    Switch
+                  </button>
+                </div>
+              )}
+
+              {/* ── Tier 1 Summary Cards ── */}
+              {trimesterSummary && (
+                <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
+                  <div className="col-span-2 flex min-w-0 flex-col justify-between overflow-hidden rounded-xl border border-white/[0.08] bg-white/[0.035] p-3 sm:col-span-1">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[10px] font-bold uppercase tracking-wider text-[#B794FF]">
+                        Overall Avg
+                      </span>
+                      <span className="rounded-full bg-[#B794FF]/15 px-1.5 py-0.5 font-mono text-[11px] font-bold text-[#B794FF]">
+                        {trimesterSummary.evaluatedTrimesterCount}/{trimesterSummary.totalTrimesterCount}
+                      </span>
+                    </div>
+                    <div className="mt-1 flex items-baseline gap-1">
+                      <span className="font-mono text-xl font-bold tabular-nums text-white sm:text-2xl">
+                        {fmt(trimesterSummary.avgPct)}
+                      </span>
+                      <span className="font-mono text-xs font-bold text-white/55 sm:text-sm">%</span>
+                    </div>
+                    <div className="mt-2 h-1 w-full overflow-hidden rounded-full bg-white/[0.08]">
+                      <div
+                        className="h-full rounded-full"
+                        style={{
+                          width: `${Math.min(trimesterSummary.avgPct, 100)}%`,
+                          backgroundColor: "#B794FF",
+                        }}
+                      />
+                    </div>
+                  </div>
+
+                  <div className="flex min-w-0 flex-col justify-between overflow-hidden rounded-xl border border-emerald-400/15 bg-emerald-400/[0.035] p-3">
+                    <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-400">
+                      Best Trimester
+                    </span>
+                    <div className="mt-0.5 min-w-0">
+                      <span className="block truncate font-mono text-[17px] font-bold text-white sm:text-lg">
+                        {trimesterSummary.best.shortLabel}
+                      </span>
+                      <span className="block truncate text-[10px] font-medium text-white/55">
+                        {trimesterSummary.best.evaluatedSubjectCount}/
+                        {trimesterSummary.best.subjectCount} subj ·{" "}
+                        {fmt(trimesterSummary.best.coveragePct)}% graded
+                      </span>
+                    </div>
+                    <div className="mt-1 font-mono text-xs font-bold tabular-nums text-emerald-300">
+                      {fmt(trimesterSummary.best.pct)}%
+                    </div>
+                  </div>
+
+                  {trimesterSummary.trendDelta != null ? (
+                    <div className="flex min-w-0 flex-col justify-between overflow-hidden rounded-xl border border-white/[0.08] bg-white/[0.035] p-3">
+                      <span className="text-[10px] font-bold uppercase tracking-wider text-white/60">
+                        Trend
+                      </span>
+                      <div className="mt-0.5 min-w-0">
+                        <span className="block truncate font-mono text-[17px] font-bold text-white sm:text-lg">
+                          {trimesterSummary.trendFromLabel} → {trimesterSummary.trendToLabel}
+                        </span>
+                        <span className="block truncate text-[10px] font-medium text-white/55">
+                          Lowest: {trimesterSummary.worst.shortLabel} ({fmt(trimesterSummary.worst.pct)}%)
+                        </span>
+                      </div>
+                      <div
+                        className="mt-1 font-mono text-xs font-bold tabular-nums"
+                        style={{
+                          color:
+                            trimesterSummary.trendDelta > 0
+                              ? "#34D399"
+                              : trimesterSummary.trendDelta < 0
+                                ? "#F87171"
+                                : "rgba(255,255,255,0.65)",
+                        }}
+                      >
+                        {trimesterSummary.trendDelta > 0
+                          ? `+${fmt(trimesterSummary.trendDelta)}%`
+                          : trimesterSummary.trendDelta < 0
+                            ? `${fmt(trimesterSummary.trendDelta)}%`
+                            : "No change"}
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="flex min-w-0 flex-col justify-between overflow-hidden rounded-xl border border-rose-400/15 bg-rose-400/[0.035] p-3">
+                      <span className="text-[10px] font-bold uppercase tracking-wider text-rose-400">
+                        Lowest
+                      </span>
+                      <div className="mt-0.5 min-w-0">
+                        <span className="block truncate font-mono text-[17px] font-bold text-white sm:text-lg">
+                          {trimesterSummary.worst.shortLabel}
+                        </span>
+                        <span className="block truncate text-[10px] font-medium text-white/55">
+                          {trimesterSummary.worst.evaluatedSubjectCount}/
+                          {trimesterSummary.worst.subjectCount} subj
+                        </span>
+                      </div>
+                      <div className="mt-1 font-mono text-xs font-bold tabular-nums text-rose-300">
+                        {fmt(trimesterSummary.worst.pct)}%
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              <div className="ledger-rule" />
+
+              {trimesterView === "table" ? (
+                <div>
+                  <p className="mb-2 text-[11px] font-bold uppercase tracking-wider text-white/65 sm:text-xs">
+                    Overall by Trimester ({trimesterMode === "evaluated" ? "Evaluated Pace" : "Total %"})
+                  </p>
+                  <div className="overflow-hidden overflow-x-auto rounded-xl border border-white/[0.08] bg-white/[0.02]">
+                    <table className="w-full font-mono text-[13px] sm:text-sm">
+                      <thead>
+                        <tr className="border-b border-white/[0.08] bg-white/[0.03]">
+                          <th className="px-3 py-2 text-left text-[11px] font-bold uppercase tracking-wider text-white/65">
+                            Trimester
+                          </th>
+                          <th className="px-2.5 py-2 text-right text-[11px] font-bold uppercase tracking-wider text-[#00C8FF] whitespace-nowrap">
+                            Internal
+                          </th>
+                          <th className="px-2.5 py-2 text-right text-[11px] font-bold uppercase tracking-wider text-white/60 whitespace-nowrap">
+                            End Sem
+                          </th>
+                          <th className="border-l border-white/[0.07] bg-white/[0.025] px-3 py-2 text-right text-[11px] font-bold uppercase tracking-wider text-[#B794FF] whitespace-nowrap">
+                            Overall
+                          </th>
+                          <th className="px-3 py-2 text-right text-[11px] font-bold uppercase tracking-wider text-white/65 whitespace-nowrap">
+                            Δ Prev
+                          </th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {trimesterComparison.rows.map((row) => {
+                          const isBest =
+                            showTrimesterExtremeBadges &&
+                            row.hasMarks &&
+                            row.trimester === trimesterSummary!.best.trimester;
+                          const isWorst =
+                            showTrimesterExtremeBadges &&
+                            row.hasMarks &&
+                            row.trimester === trimesterSummary!.worst.trimester;
+                          const deltaStyle = formatDelta(
+                            row.hasMarks && row.deltaFromPrev != null ? row.deltaFromPrev : null,
+                            "%"
+                          );
+                          return (
+                            <tr
+                              key={row.trimester}
+                              onClick={() => {
+                                playTick();
+                                setInspectedTrimester(row.trimester);
+                                setSelected([]);
+                                setRadarSubjectCode("all");
+                                setScope("trimester");
+                              }}
+                              title={`Inspect ${row.label} subjects`}
+                              className="cursor-pointer border-b border-white/[0.05] transition-colors last:border-0 hover:bg-white/[0.04]"
+                            >
+                              <td className="px-3 py-2">
+                                <div className="flex items-center gap-2">
+                                  <span className="font-bold text-white">{row.shortLabel}</span>
+                                  {isBest && (
+                                    <span className="rounded-full bg-emerald-400/15 px-1.5 py-0.5 text-[9px] font-bold uppercase text-emerald-300">
+                                      top
+                                    </span>
+                                  )}
+                                  {isWorst && (
+                                    <span className="rounded-full bg-rose-400/15 px-1.5 py-0.5 text-[9px] font-bold uppercase text-rose-300">
+                                      low
+                                    </span>
+                                  )}
+                                </div>
+                                <p className="mt-0.5 text-[10px] font-medium text-white/45 whitespace-nowrap">
+                                  {row.evaluatedSubjectCount}/{row.subjectCount} subj ·{" "}
+                                  {fmt(row.coveragePct)}% graded
+                                </p>
+                              </td>
+                              <td className="px-2.5 py-2 text-right font-bold tabular-nums whitespace-nowrap">
+                                {row.activeInternalPct != null ? (
+                                  <span className="text-[#00C8FF]">
+                                    {fmt(row.activeInternalPct)}%
+                                  </span>
+                                ) : (
+                                  <span className="text-white/25">—</span>
+                                )}
+                              </td>
+                              <td className="px-2.5 py-2 text-right font-bold tabular-nums whitespace-nowrap">
+                                {row.activeEndPct != null ? (
+                                  <span className="text-white/75">
+                                    {fmt(row.activeEndPct)}%
+                                  </span>
+                                ) : (
+                                  <span className="text-white/25">—</span>
+                                )}
+                              </td>
+                              <td className="border-l border-white/[0.07] bg-white/[0.025] px-3 py-2 text-right font-bold tabular-nums whitespace-nowrap">
+                                {row.hasMarks ? (
+                                  <span>
+                                    <span style={{ color: "#B794FF" }}>
+                                      {fmt(row.activePct)}%
+                                    </span>
+                                    {trimesterMode === "total" &&
+                                      row.avgRawScore != null &&
+                                      row.uniformTotalMax != null && (
+                                        <span className="ml-1.5 text-[11px] font-medium text-white/40">
+                                          ({fmt(row.avgRawScore)}/{row.uniformTotalMax})
+                                        </span>
+                                      )}
+                                  </span>
+                                ) : (
+                                  <span className="text-white/25">—</span>
+                                )}
+                              </td>
+                              <td
+                                className="px-3 py-2 text-right font-bold tabular-nums whitespace-nowrap"
+                                style={{ color: deltaStyle.color }}
+                              >
+                                {row.deltaFromPrev === 0 && row.hasMarks ? "flat" : deltaStyle.text}
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                      <tfoot>
+                        <tr className="border-t border-white/10 bg-white/[0.04]">
+                          <td className="px-3 py-2 text-[11px] font-bold uppercase tracking-wider text-white/80">
+                            Cumulative
+                          </td>
+                          <td className="px-2.5 py-2 text-right font-bold tabular-nums text-[#00C8FF]">
+                            {trimesterSummary?.avgInternalPct != null
+                              ? `${fmt(trimesterSummary.avgInternalPct)}%`
+                              : "—"}
+                          </td>
+                          <td className="px-2.5 py-2 text-right font-bold tabular-nums text-white/75">
+                            {trimesterSummary?.avgEndPct != null
+                              ? `${fmt(trimesterSummary.avgEndPct)}%`
+                              : "—"}
+                          </td>
+                          <td className="border-l border-white/[0.07] bg-white/[0.03] px-3 py-2 text-right font-bold tabular-nums text-[#B794FF]">
+                            {trimesterSummary ? `${fmt(trimesterSummary.avgPct)}%` : "—"}
+                          </td>
+                          <td className="px-3 py-2 text-right text-xs font-bold text-white/55">
+                            avg
+                          </td>
+                        </tr>
+                      </tfoot>
+                    </table>
+                  </div>
+                  <p className="mt-2 font-mono text-[10px] text-white/35">
+                    Tip: click any trimester row to inspect its subjects. Extra marks (Mentoring, AIM, SCP) are excluded.
+                  </p>
+                </div>
+              ) : (
+                <div>
+                  <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
+                    <p className="text-[11px] font-bold uppercase tracking-wider text-white/65 sm:text-xs">
+                      {showSplitBars
+                        ? "Internal vs End Sem vs Overall (%)"
+                        : `Overall % per Trimester (${trimesterMode === "evaluated" ? "Evaluated Pace" : "Total %"})`}
+                    </p>
+                    <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (showSplitBars) {
+                            playTick();
+                            setShowSplitBars(false);
+                          }
+                        }}
+                        className={`rounded-full border px-2.5 py-0.5 font-mono text-[10px] font-bold transition-[background-color,border-color,color] ${
+                          !showSplitBars
+                            ? "border-transparent bg-[#3B48F6] text-white"
+                            : "border-white/10 bg-white/[0.03] text-white/65 hover:border-white/25 hover:text-white"
+                        }`}
+                      >
+                        Overall
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (!showSplitBars) {
+                            playTick();
+                            setShowSplitBars(true);
+                          }
+                        }}
+                        className={`rounded-full border px-2.5 py-0.5 font-mono text-[10px] font-bold transition-[background-color,border-color,color] ${
+                          showSplitBars
+                            ? "border-transparent bg-[#3B48F6] text-white"
+                            : "border-white/10 bg-white/[0.03] text-white/65 hover:border-white/25 hover:text-white"
+                        }`}
+                      >
+                        Split
+                      </button>
+                    </div>
+                  </div>
+                  {!trimesterComparison.hasAnyMarks ? (
+                    <div className="flex h-48 items-center justify-center rounded-xl border border-dashed border-white/10 text-center text-xs font-semibold text-white/55">
+                      Enter marks on any subject card to compare trimesters.
+                    </div>
+                  ) : (
+                    <>
+                      <AnalyticsTrimesterChart
+                        rows={trimesterComparison.rows}
+                        summary={trimesterSummary}
+                        mode={trimesterMode}
+                        showSplit={showSplitBars}
+                      />
+                      {showSplitBars && (
+                        <div className="mt-2.5 flex flex-wrap justify-center gap-3.5">
+                          {[
+                            { key: "internal", label: "Internal", color: "#00C8FF" },
+                            { key: "end", label: "End Sem", color: "#6E6E76" },
+                            { key: "overall", label: "Overall", color: "#9B6BFF" },
+                          ].map((item) => (
+                            <div key={item.key} className="flex items-center gap-1.5">
+                              <span
+                                className="h-2.5 w-2.5 rounded-sm"
+                                style={{ backgroundColor: item.color }}
+                              />
+                              <span className="font-mono text-[11px] font-bold text-white/75">
+                                {item.label}
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </>
+                  )}
+                </div>
+              )}
+            </>
+          ) : (
+            <>
           {/* ── Controls: Component pills + View switcher ── */}
           <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
             <div>
@@ -970,7 +1535,7 @@ export default function AnalyticsModal({
                     : "Component Breakdown per Subject"
                   : `${isSingle ? singleComp!.label : activeComps.map((c) => c.shortLabel).join(" + ")} per Subject${isCompNormalized ? " (%)" : ""}`}
               </p>
-              {subjects.length === 0 || !hasAnyChartData ? (
+              {scopedSubjects.length === 0 || !hasAnyChartData ? (
                 <div className="flex h-48 items-center justify-center rounded-xl border border-dashed border-white/10 text-center text-xs font-semibold text-white/55">
                   Enter marks on any subject card to visualize bar comparisons.
                 </div>
@@ -1035,7 +1600,7 @@ export default function AnalyticsModal({
                     ? `Subject Deep-Dive — ${deepDiveData.subject.short_name}`
                     : "Radar — Normalized % per Subject"}
                 </p>
-                {subjects.length > 0 && (
+                {scopedSubjects.length > 0 && (
                   <div className="flex flex-wrap items-center gap-1">
                     <button
                       type="button"
@@ -1051,7 +1616,7 @@ export default function AnalyticsModal({
                     >
                       All
                     </button>
-                    {subjects.map((s) => {
+                    {scopedSubjects.map((s) => {
                       const sColor = getSubjectColor(s.code, s.color_hex);
                       const active = deepDiveData?.subject.code === s.code;
                       return (
@@ -1120,7 +1685,7 @@ export default function AnalyticsModal({
                     </div>
                   </div>
                 )
-              ) : subjects.length === 0 || !hasAnyChartData ? (
+              ) : scopedSubjects.length === 0 || !hasAnyChartData ? (
                 <div className="flex h-48 items-center justify-center rounded-xl border border-dashed border-white/10 text-center text-xs font-semibold text-white/55">
                   Enter marks on any subject card to visualize the radar chart.
                 </div>
@@ -1128,6 +1693,8 @@ export default function AnalyticsModal({
                 <AnalyticsRadarChart mode="overview" overviewData={overviewData} />
               )}
             </div>
+          )}
+            </>
           )}
         </div>
         </div>

@@ -2779,6 +2779,8 @@ export default function DashboardClient({
       {analyticsOpen && (
         <AnalyticsModal
           subjects={subjects}
+          allSubjects={allSubjects}
+          activeTrimester={trimester}
           marks={marks}
           originRect={analyticsOrigin}
           onClose={() => setAnalyticsOpen(false)}
