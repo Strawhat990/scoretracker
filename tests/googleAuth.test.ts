@@ -1776,8 +1776,6 @@ describe("Firebase Auth env, JWKS verification, route parity, and config invaria
         sub: "google-sub-race-1",
         email: "race@example.com",
         name: "Race",
-        authTime: Math.floor(Date.now() / 1000),
-        exp: Math.floor(Date.now() / 1000) + 3600,
       },
       ipHash: "iphash",
       requestId: "req-race",
