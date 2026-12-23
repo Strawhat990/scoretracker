@@ -17,6 +17,7 @@ import {
   SupportStatus,
 } from "@/types";
 import StatusMark from "@/components/reactbits/StatusMark";
+import TrimesterSelect from "@/components/TrimesterSelect";
 import { AdminSkeleton } from "@/components/PageSkeletons";
 import { AdminDevice, AdminOverviewData, AdminProfile } from "./types";
 
@@ -1296,7 +1297,7 @@ export default function AdminDashboard({ username }: AdminDashboardProps) {
       </section>
 
       {/* Tabs & Trimester Switcher */}
-      <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
+      <div className="relative z-30 mb-5 flex flex-wrap items-center justify-between gap-3">
         <div className="flex max-w-full flex-wrap gap-1 rounded-xl border border-white/10 bg-white/[0.04] p-1">
           {(
             [
@@ -1333,22 +1334,14 @@ export default function AdminDashboard({ username }: AdminDashboardProps) {
         </div>
 
         {(tab === "students" || tab === "subjects") && (
-          <div className="flex flex-wrap items-center gap-2">
-            {(availableTrimesters.length ? availableTrimesters : [1, 2]).map((t) => (
-              <button
-                type="button"
-                key={t}
-                onClick={() => setTrimester(t)}
-                className={`inline-flex h-8 items-center justify-center rounded-full border px-3 font-mono text-xs font-semibold transition-colors ${
-                  trimester === t
-                    ? "border-[#3B48F6]/65 bg-[#3B48F6] text-white"
-                    : "border-white/10 bg-[#2C2B30] text-[#A8A8B3] hover:text-white"
-                }`}
-              >
-                Trimester {t}
-              </button>
-            ))}
-          </div>
+          <TrimesterSelect
+            trimesters={availableTrimesters.length ? availableTrimesters : [1, 2]}
+            value={trimester}
+            onChange={setTrimester}
+            align="right"
+            size="sm"
+            ariaLabel="Select Trimester"
+          />
         )}
       </div>
 

@@ -68,9 +68,9 @@ export function DashboardSkeleton({
               Track CIA, class participation, and end semester marks with live grade analytics.
             </p>
 
-            {/* Toolbar matching RubberSegment (full-pill md) + Analytics / Sync / Edit / Sound */}
+            {/* Toolbar matching TrimesterSelect dropdown + Analytics / Sync / Edit / Sound */}
             <div className="mt-5 flex flex-wrap items-center justify-between gap-3.5">
-              <SegmentSkeleton slots={2} widthClass="w-60" />
+              <div className="skeleton h-9 w-[138px] rounded-[10px]" />
               <div className="flex flex-wrap items-center gap-2">
                 <div className="skeleton h-9 w-24 rounded-[10px]" />
                 <div className="skeleton h-9 w-28 rounded-[10px]" />
@@ -233,8 +233,7 @@ export function SubjectsSkeleton() {
       <div className="ledger-rule mb-5" />
 
       <div className="mb-7 flex flex-wrap items-center justify-between gap-4">
-        <SegmentSkeleton slots={2} widthClass="w-64" />
-        <div className="skeleton h-9 w-36 rounded-xl" />
+        <div className="skeleton h-9 w-[138px] rounded-[10px]" />
       </div>
 
       <div className="mb-3 flex items-center justify-between">
@@ -388,8 +387,7 @@ export function AdminSkeleton() {
           ))}
         </div>
         <div className="flex items-center gap-2">
-          <div className="skeleton h-8 w-24 rounded-full" />
-          <div className="skeleton h-8 w-24 rounded-full" />
+          <div className="skeleton h-8 w-[122px] rounded-[10px]" />
         </div>
       </div>
 

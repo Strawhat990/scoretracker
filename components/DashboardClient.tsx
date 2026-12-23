@@ -5,7 +5,7 @@ import Link from "next/link";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 const useIsomorphicLayoutEffect = typeof window !== "undefined" ? useLayoutEffect : useEffect;
 import Counter from "@/components/reactbits/Counter";
-import RubberSegment from "@/components/reactbits/RubberSegment";
+import TrimesterSelect from "@/components/TrimesterSelect";
 import StatusMark, { type StatusMarkStatus } from "@/components/reactbits/StatusMark";
 import { useUiSound } from "@/lib/sounds/useUiSound";
 
@@ -250,7 +250,7 @@ export default function DashboardClient({
   const [trimester, setTrimester] = useState<number>(1);
   const [trimesterOpen, setTrimesterOpen] = useState(false);
   const [openSubjects, setOpenSubjects] = useState<string[]>([]);
-  const { playTap, playTick } = useUiSound();
+  const { playTap } = useUiSound();
 
   // Warm modal chunks on browser idle so first click / touch never flashes a loading fallback
   useEffect(() => {
@@ -1565,15 +1565,6 @@ export default function DashboardClient({
     syncFromServer,
   ]);
 
-  useEffect(() => {
-    if (!trimesterOpen) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setTrimesterOpen(false);
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [trimesterOpen]);
-
   const scheduleDraftFlush = useCallback(
     (key: string, flushFn: () => void) => {
       clearTimeout(saveTimers.current[key]);
@@ -1948,122 +1939,15 @@ export default function DashboardClient({
           </div>
 
           {/* Trimester switcher */}
-          {trimestersToShow.length <= 4 ? (
-            <RubberSegment
-              items={trimestersToShow.map((t) => ({
-                value: String(t),
-                label: trimestersToShow.length <= 2 ? `Trimester ${t}` : `T${t}`,
-              }))}
-              value={String(trimester)}
-              onChange={(val) => {
-                const next = Number(val);
-                if (Number.isInteger(next) && next !== trimester) {
-                  playTick();
-                  switchTrimester(next);
-                }
-              }}
-              trackColor="#26252B"
-              thumbColor="#3B48F6"
-              textColor="#ffffff"
-              activeTextColor="#ffffff"
-              size="md"
-              radius={999}
-              inset={4}
-              equalSlots
-              stretch={100}
-              squash={3}
-              speed={1}
-              glide={75}
-              draggable
-              disabled={false}
-              className="border border-white/10"
-              aria-label="Select Trimester"
-            />
-          ) : (
-            <div className="relative h-9 w-[126px] shrink-0">
-              {trimesterOpen && (
-                <div className="fixed inset-0 z-30" aria-hidden="true" onClick={() => setTrimesterOpen(false)} />
-              )}
-              <div
-                className="cm-shell absolute left-0 top-0 z-40 border bg-[#2C2B30]"
-                style={{
-                  width: trimesterOpen ? 192 : 126,
-                  borderRadius: trimesterOpen ? 16 : 10,
-                  borderColor: trimesterOpen ? "rgba(255,255,255,0.14)" : "rgba(255,255,255,0.15)",
-                  boxShadow: trimesterOpen ? "0 18px 40px -10px rgba(0,0,0,0.55)" : "inset 0 1px 0 rgba(255,255,255,0.06)",
-                }}
-              >
-                <button
-                  type="button"
-                  aria-haspopup="listbox"
-                  aria-expanded={trimesterOpen}
-                  onClick={() => {
-                    playTap();
-                    setTrimesterOpen((v) => !v);
-                  }}
-                  className="flex h-9 w-full items-center justify-between gap-1.5 px-3 font-mono text-[11px] font-semibold uppercase tracking-wide text-white/85 transition-colors hover:text-white"
-                >
-                  <span className="truncate">Trimester {trimester}</span>
-                  <svg
-                    aria-hidden="true"
-                    data-open={trimesterOpen}
-                    className="cm-chevron h-3 w-3 shrink-0"
-                    fill="none"
-                    viewBox="0 0 24 24"
-                    stroke="currentColor"
-                    strokeWidth={2.5}
-                  >
-                    <path strokeLinecap="round" strokeLinejoin="round" d="M19 9l-7 7-7-7" />
-                  </svg>
-                </button>
-                <div
-                  className="cm-rows"
-                  data-open={trimesterOpen}
-                  aria-hidden={!trimesterOpen}
-                >
-                  <div>
-                    <div
-                      role="listbox"
-                      aria-label="Select Trimester"
-                      className="w-[190px] border-t border-white/[0.07] p-1"
-                    >
-                      {trimestersToShow.map((t) => (
-                        <button
-                          key={t}
-                          type="button"
-                          role="option"
-                          tabIndex={trimesterOpen ? 0 : -1}
-                          aria-selected={t === trimester}
-                          onClick={() => {
-                            if (t !== trimester) playTick();
-                            switchTrimester(t);
-                          }}
-                          className={`flex w-full items-center gap-2 rounded-[10px] px-2.5 py-2 text-left font-mono text-[12px] transition-colors ${
-                            t === trimester
-                              ? "bg-[#3B48F6]/20 font-bold text-white"
-                              : "text-white/65 hover:bg-white/[0.06] hover:text-white"
-                          }`}
-                        >
-                          <span
-                            className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full border border-white/20 text-[9px] font-bold"
-                            style={
-                              t === trimester
-                                ? { background: "#3B48F6", borderColor: "#3B48F6", color: "#ffffff" }
-                                : undefined
-                            }
-                          >
-                            {t}
-                          </span>
-                          <span>Trimester {t}</span>
-                          {t === trimester && <span className="ml-auto text-[9px] text-white/40">active</span>}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                </div>
-              </div>
-            </div>
-          )}
+          <TrimesterSelect
+            trimesters={trimestersToShow}
+            value={trimester}
+            onChange={switchTrimester}
+            align="right"
+            size="md"
+            ariaLabel="Select Trimester"
+            onOpenChange={setTrimesterOpen}
+          />
 
         </div>
 

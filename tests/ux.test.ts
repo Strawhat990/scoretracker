@@ -706,3 +706,41 @@ describe("profile modal Stepper validation and wiring", () => {
     expect(statusSrc).not.toContain("motion/react");
   });
 });
+
+describe("TrimesterSelect dropdown integration", () => {
+  it("uses reusable TrimesterSelect across all trimester switcher views with listbox semantics", () => {
+    const selectSrc = fs.readFileSync(
+      path.join(process.cwd(), "components", "TrimesterSelect.tsx"),
+      "utf8"
+    );
+    expect(selectSrc).toContain('aria-haspopup="listbox"');
+    expect(selectSrc).toContain('role="listbox"');
+    expect(selectSrc).toContain('role="option"');
+    expect(selectSrc).toContain("Escape");
+    expect(selectSrc).toContain("ArrowDown");
+    expect(selectSrc).toContain("ArrowUp");
+    expect(selectSrc).toContain("Home");
+    expect(selectSrc).toContain("End");
+    expect(selectSrc).toContain("cm-shell");
+    expect(selectSrc).toContain("action");
+
+    const views = [
+      path.join("components", "DashboardClient.tsx"),
+      path.join("components", "SubjectEditorClient.tsx"),
+      path.join("components", "admin", "AdminDashboard.tsx"),
+      path.join("components", "admin", "AdminProfileDrawer.tsx"),
+    ];
+    for (const relPath of views) {
+      const src = fs.readFileSync(path.join(process.cwd(), relPath), "utf8");
+      expect(src).toContain("<TrimesterSelect");
+      expect(src).not.toContain("<RubberSegment");
+    }
+
+    const subjectsSrc = fs.readFileSync(
+      path.join(process.cwd(), "components", "SubjectEditorClient.tsx"),
+      "utf8"
+    );
+    expect(subjectsSrc).toContain("Add Trimester");
+    expect(subjectsSrc).toContain("onSelect: handleAddTrimester");
+  });
+});

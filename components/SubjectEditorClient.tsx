@@ -28,7 +28,7 @@ import {
 } from "@/lib/device";
 import { useUiSound } from "@/lib/sounds/useUiSound";
 import Counter from "@/components/reactbits/Counter";
-import RubberSegment, { type RubberSegmentItem } from "@/components/reactbits/RubberSegment";
+import TrimesterSelect from "@/components/TrimesterSelect";
 import StatusMark, { type StatusMarkStatus } from "@/components/reactbits/StatusMark";
 import Stepper, { Step } from "@/components/reactbits/Stepper";
 import { SubjectCardListSkeleton } from "@/components/PageSkeletons";
@@ -1062,15 +1062,6 @@ export default function SubjectEditorClient({
     return null;
   }, [trimesters]);
 
-  const trimesterItems: RubberSegmentItem[] = useMemo(
-    () =>
-      trimesters.map((t) => ({
-        value: String(t),
-        label: trimesters.length <= 4 ? `Trimester ${t}` : `T${t}`,
-      })),
-    [trimesters]
-  );
-
   const refreshSubjectsList = useCallback(async (providedList?: Subject[]) => {
     if (Array.isArray(providedList)) {
       setSubjects(providedList);
@@ -1684,45 +1675,26 @@ export default function SubjectEditorClient({
       )}
 
       {/* Trimester Switcher Bar */}
-      <div className="mb-7 flex flex-wrap items-center justify-between gap-4">
-        <div className="max-w-full overflow-x-auto pb-1">
-          <RubberSegment
-            items={trimesterItems}
-            value={String(activeTrimester)}
-            onChange={(val) => {
-              const num = Number(val);
-              setActiveTrimester(num);
-              persistTrimester(num);
-              playTick();
-            }}
-            trackColor="#26252B"
-            thumbColor="#3B48F6"
-            textColor="#ffffff"
-            activeTextColor="#ffffff"
-            size="md"
-            radius={999}
-            inset={4}
-            equalSlots
-            stretch={100}
-            squash={3}
-            speed={1}
-            glide={75}
-            draggable
-            disabled={false}
-            className="border border-white/10"
-            aria-label="Select trimester tab"
-          />
-        </div>
-
-        <button
-          type="button"
-          onClick={handleAddTrimester}
-          disabled={nextAvailableTrimester === null}
-          className="btn-press inline-flex h-8 shrink-0 items-center gap-1 rounded-xl border border-white/12 bg-[#36353B] px-3 font-mono text-[11px] font-medium text-[#F4F4F6] transition-colors hover:border-[#9B6BFF]/50 hover:bg-[#3F3E45] hover:text-white disabled:opacity-40"
-        >
-          + Add Trimester
-          {nextAvailableTrimester !== null ? ` (T${nextAvailableTrimester})` : " (Max 12)"}
-        </button>
+      <div className="relative z-30 mb-7 flex flex-wrap items-center justify-between gap-4">
+        <TrimesterSelect
+          trimesters={trimesters}
+          value={activeTrimester}
+          onChange={(num) => {
+            setActiveTrimester(num);
+            persistTrimester(num);
+          }}
+          align="left"
+          size="md"
+          ariaLabel="Select trimester tab"
+          action={{
+            label:
+              nextAvailableTrimester !== null
+                ? `Add Trimester (T${nextAvailableTrimester})`
+                : "Max 12 Trimesters",
+            onSelect: handleAddTrimester,
+            disabled: nextAvailableTrimester === null,
+          }}
+        />
       </div>
 
       {/* Add Subject Wizard (React Bits Stepper) */}

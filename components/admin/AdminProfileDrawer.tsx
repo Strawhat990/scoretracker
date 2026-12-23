@@ -22,6 +22,7 @@ import {
 import { getSubjectColor } from "@/lib/subjectColors";
 import { Marks, Subject, SubjectComponent } from "@/types";
 import MarkInput from "@/components/MarkInput";
+import TrimesterSelect from "@/components/TrimesterSelect";
 import { AdminDevice, AdminExtraMark, AdminProfile } from "./types";
 
 interface AdminProfileDrawerProps {
@@ -936,7 +937,7 @@ export default function AdminProfileDrawer({
 
           {/* 2. Marks Editor */}
           <section className="rounded-2xl border border-white/10 bg-white/[0.03] p-4">
-            <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+            <div className="relative z-20 mb-3 flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <h3 className="font-mono text-xs font-semibold uppercase tracking-wider text-white/70">
                   Subject Marks
@@ -954,20 +955,16 @@ export default function AdminProfileDrawer({
                   </button>
                 )}
               </div>
-              <div className="flex flex-wrap gap-1 rounded-lg bg-white/5 p-1">
-                {trimesters.map((t) => (
-                  <button
-                    key={t}
-                    type="button"
-                    onClick={() => setTrimesterTab(t)}
-                    className={`inline-flex h-7 items-center justify-center rounded-md px-2.5 font-mono text-[11px] font-semibold transition-colors ${
-                      effectiveTrimester === t ? "bg-[#3B48F6] text-white" : "text-white/55 hover:text-white"
-                    }`}
-                  >
-                    Trim {t}
-                  </button>
-                ))}
-              </div>
+              <TrimesterSelect
+                trimesters={trimesters.length > 0 ? trimesters : [effectiveTrimester]}
+                value={effectiveTrimester}
+                onChange={setTrimesterTab}
+                align="right"
+                size="sm"
+                compact
+                disabled={trimesters.length === 0}
+                ariaLabel="Select Trimester"
+              />
             </div>
 
             {visibleSubjects.length === 0 ? (
