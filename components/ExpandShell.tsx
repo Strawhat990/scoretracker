@@ -39,6 +39,7 @@ export interface ExpandShellProps {
   onMouseEnterTrigger?: () => void;
   onFocusTrigger?: () => void;
   className?: string;
+  fullWidthOnMobile?: boolean;
   children: (requestClose: () => void) => ReactNode;
 }
 
@@ -66,6 +67,7 @@ export default function ExpandShell({
   onMouseEnterTrigger,
   onFocusTrigger,
   className = "",
+  fullWidthOnMobile = false,
   children,
 }: ExpandShellProps) {
   const anchorRef = useRef<HTMLDivElement>(null);
@@ -80,11 +82,49 @@ export default function ExpandShell({
   openRef.current = open;
 
   const [closedWidth, setClosedWidth] = useState<number | null>(null);
+  const [anchorWidth, setAnchorWidth] = useState<number | null>(null);
+  const [isMobile, setIsMobile] = useState(false);
   const [contentMounted, setContentMounted] = useState(open);
   const [panelGeometry, setPanelGeometry] = useState<{
     width: number;
     offsetX: number;
   }>({ width: openWidth, offsetX: 0 });
+
+  // Track mobile breakpoint (<640px) only when fullWidthOnMobile is enabled
+  useIsomorphicLayoutEffect(() => {
+    if (!fullWidthOnMobile || typeof window === "undefined" || !window.matchMedia) {
+      setIsMobile(false);
+      return;
+    }
+    const mq = window.matchMedia("(max-width: 639px)");
+    const sync = () => setIsMobile(mq.matches);
+    sync();
+    if (mq.addEventListener) {
+      mq.addEventListener("change", sync);
+      return () => mq.removeEventListener("change", sync);
+    }
+    mq.addListener(sync);
+    return () => mq.removeListener(sync);
+  }, [fullWidthOnMobile]);
+
+  // Measure actual grid-cell anchor width on mobile for smooth pixel-to-pixel expand/shrink
+  useIsomorphicLayoutEffect(() => {
+    if (!fullWidthOnMobile || !isMobile) {
+      setAnchorWidth(null);
+      return;
+    }
+    const el = anchorRef.current;
+    if (!el) return;
+    const measure = () => {
+      const w = Math.ceil(el.getBoundingClientRect().width);
+      if (w > 0) setAnchorWidth(w);
+    };
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [fullWidthOnMobile, isMobile]);
 
   // Measure natural trigger width whenever label changes so surrounding buttons never jump
   useIsomorphicLayoutEffect(() => {
@@ -199,8 +239,18 @@ export default function ExpandShell({
     };
   }, [open, requestClose]);
 
+  const useMobileFullWidth = fullWidthOnMobile && isMobile;
+
   const shellStyle: CSSProperties = {
-    width: open ? `${panelGeometry.width}px` : closedWidth ? `${closedWidth}px` : "auto",
+    width: open
+      ? `${panelGeometry.width}px`
+      : useMobileFullWidth
+        ? anchorWidth
+          ? `${anchorWidth}px`
+          : "100%"
+        : closedWidth
+          ? `${closedWidth}px`
+          : "auto",
     borderRadius: open ? `${openRadius}px` : `${closedRadius}px`,
     backgroundColor: open ? openBg : closedBg,
     borderColor: open ? openBorderColor : closedBorderColor,
@@ -223,8 +273,8 @@ export default function ExpandShell({
 
       <div
         ref={anchorRef}
-        className={`relative h-9 shrink-0 ${open ? "z-50" : "z-10"} ${className}`}
-        style={closedWidth ? { width: `${closedWidth}px` } : undefined}
+        className={`relative h-9 shrink-0 ${useMobileFullWidth ? "w-full sm:w-auto" : ""} ${open ? "z-50" : "z-10"} ${className}`}
+        style={!useMobileFullWidth && closedWidth ? { width: `${closedWidth}px` } : undefined}
       >
         {/* Invisible natural-width sizer so changing labels (e.g. Profile name) keep exact anchor width */}
         <span

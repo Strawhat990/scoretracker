@@ -2061,7 +2061,7 @@ export default function DashboardClient({
         </div>
 
         {/* Row 2: Calm summary + trimester switcher */}
-        <div className={`relative mt-5 flex flex-wrap items-end justify-between gap-3 ${trimesterOpen ? "z-40" : "z-20"}`}>
+        <div className={`relative mt-5 flex flex-wrap items-center justify-between gap-3 sm:items-end ${trimesterOpen ? "z-40" : "z-20"}`}>
           <div className="min-w-0">
             <div className="flex items-baseline gap-1 lg:hidden">
               <span className="font-mono text-2xl font-bold tabular-nums leading-none text-white">
@@ -2087,13 +2087,14 @@ export default function DashboardClient({
 
         </div>
 
-        {/* Row 3: Uniform h-9 action row */}
-        <div className={`relative mt-4 flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.06] pb-5 ${analyticsOpen || syncOpen ? "z-40" : "z-10"}`}>
-          <div className="flex flex-wrap items-center gap-2">
+        {/* Row 3: Uniform h-9 action row (2x2 grid on mobile, original flex row on sm+) */}
+        <div className={`relative mt-4 grid grid-cols-2 gap-2 border-b border-white/[0.06] pb-5 sm:flex sm:flex-wrap sm:items-center sm:justify-between ${analyticsOpen || syncOpen ? "z-40" : "z-10"}`}>
+          <div className="contents sm:flex sm:flex-wrap sm:items-center sm:gap-2">
             <ExpandShell
               open={analyticsOpen}
               onOpenChange={(next) => (next ? openPanel("analytics") : setAnalyticsOpen(false))}
               align="left"
+              fullWidthOnMobile
               openWidth={720}
               closedRadius={10}
               openRadius={18}
@@ -2101,7 +2102,7 @@ export default function DashboardClient({
               closedBorderColor="rgba(59,72,246,0.65)"
               openBg="#2C2B30"
               openBorderColor="rgba(255,255,255,0.14)"
-              triggerClassName="gap-1.5 rounded-[10px] px-3.5 text-xs font-semibold text-white hover:brightness-110"
+              triggerClassName="gap-1.5 rounded-[10px] px-2.5 text-xs font-semibold text-white hover:brightness-110 sm:px-3.5"
               onMouseEnterTrigger={preloadAnalyticsModal}
               onFocusTrigger={preloadAnalyticsModal}
               openTitle="Performance Analytics"
@@ -2131,6 +2132,7 @@ export default function DashboardClient({
               open={syncOpen}
               onOpenChange={(next) => (next ? openPanel("sync") : setSyncOpen(false))}
               align="left"
+              fullWidthOnMobile
               openWidth={384}
               closedRadius={10}
               openRadius={18}
@@ -2138,7 +2140,7 @@ export default function DashboardClient({
               closedBorderColor="rgba(255,255,255,0.1)"
               openBg="#2C2B30"
               openBorderColor="rgba(255,255,255,0.14)"
-              triggerClassName="gap-1.5 rounded-[10px] px-3.5 text-xs font-medium text-[#F4F4F6] hover:text-white"
+              triggerClassName="gap-1.5 rounded-[10px] px-2.5 text-xs font-medium text-[#F4F4F6] hover:text-white sm:px-3.5"
               onMouseEnterTrigger={preloadSyncModal}
               onFocusTrigger={preloadSyncModal}
               openTitle="Sync device"
@@ -2178,7 +2180,9 @@ export default function DashboardClient({
             </ExpandShell>
             <Link
               href="/subjects"
-              className="btn-press inline-flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-[10px] border border-white/[0.1] bg-[#2C2B30] px-3.5 text-xs font-medium text-[#F4F4F6] transition-[background-color,border-color,color,transform] hover:border-white/25 hover:bg-[#36353B]"
+              className={`btn-press inline-flex h-9 w-full shrink-0 items-center justify-center gap-1.5 rounded-[10px] border border-white/[0.1] bg-[#2C2B30] px-2.5 text-xs font-medium text-[#F4F4F6] transition-[background-color,border-color,color,transform] hover:border-white/25 hover:bg-[#36353B] sm:w-auto sm:px-3.5 ${
+                !(googleAuthEnabled || googleLinked) ? "col-span-2 sm:col-span-1" : ""
+              }`}
             >
               <svg aria-hidden="true" className="h-3.5 w-3.5 shrink-0 text-[#B794FF]" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
                 <path strokeLinecap="round" strokeLinejoin="round" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z" />
@@ -2205,14 +2209,14 @@ export default function DashboardClient({
                   ? `Synced with Google${googleEmail ? ` (${googleEmail})` : ""}`
                   : "Optional — keep using this browser locally or back up marks with Google"
               }
-              className={`btn-press inline-flex h-9 shrink-0 items-center justify-center gap-2 rounded-[10px] border px-3.5 text-xs font-medium transition-[background-color,border-color,color,transform] disabled:opacity-50 ${
+              className={`btn-press inline-flex h-9 w-full shrink-0 items-center justify-center gap-1.5 rounded-[10px] border px-2.5 text-[11.5px] font-medium transition-[background-color,border-color,color,transform] disabled:opacity-50 sm:w-auto sm:gap-2 sm:px-3.5 sm:text-xs ${
                 googleLinked
                   ? "border-emerald-400/35 bg-emerald-500/12 text-emerald-200 hover:bg-emerald-500/20"
                   : "border-white/[0.15] bg-white/[0.06] text-white hover:border-white/30 hover:bg-white/[0.12]"
               }`}
             >
               {(!googleRedirecting || googleLinked) && <GoogleIcon className="h-4 w-4 shrink-0" />}
-              <span className="whitespace-nowrap">
+              <span className="truncate whitespace-nowrap">
                 {googleLinked
                   ? "Synced with Google"
                   : googleRedirecting
@@ -2227,13 +2231,13 @@ export default function DashboardClient({
       {(isOffline || saveState === "offline" || saveState === "auth_error" || saveState === "error" || syncNotice) && (
         <div
           role="status"
-          className={`mb-5 flex flex-wrap items-center justify-between gap-3 rounded-2xl border px-4 py-3 ${
+          className={`mb-5 flex flex-col gap-3 rounded-2xl border px-4 py-3 sm:flex-row sm:items-center sm:justify-between ${
             saveState === "auth_error" || (saveState === "error" && syncNotice)
               ? "border-rose-400/30 bg-rose-500/[0.08]"
               : "border-amber-400/25 bg-amber-500/[0.08]"
           }`}
         >
-          <div className="min-w-0 flex-1">
+          <div className="min-w-0 sm:flex-1">
             <p className={`text-xs font-medium ${saveState === "auth_error" || (saveState === "error" && syncNotice) ? "text-rose-100" : "text-amber-100"}`}>
               {saveState === "auth_error"
                 ? "Session expired or revoked"
@@ -2243,7 +2247,7 @@ export default function DashboardClient({
                 ? "Sync issue — retrying automatically"
                 : "Offline — showing cached data"}
             </p>
-            <p className="text-[11px] text-white/60">
+            <p className="mt-0.5 text-[11px] leading-relaxed text-white/60">
               {saveState === "auth_error"
                 ? "Recover your account to resume syncing marks across devices."
                 : syncNotice
@@ -2253,7 +2257,7 @@ export default function DashboardClient({
                 : "Please check the entered value and try again."}
             </p>
           </div>
-          <div className="flex shrink-0 items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2 sm:shrink-0">
             {saveState === "auth_error" ? (
               <>
                 {googleAuthEnabled && !authErrorResetConfirm && (
@@ -2348,14 +2352,14 @@ export default function DashboardClient({
       {authBanner && (
         <div
           role={authBanner.tone === "error" ? "alert" : "status"}
-          className={`mb-5 flex flex-wrap items-center justify-between gap-3 rounded-2xl border px-4 py-3 ${
+          className={`mb-5 flex flex-col gap-2.5 rounded-2xl border px-4 py-3 sm:flex-row sm:items-center sm:justify-between ${
             authBanner.tone === "ok"
               ? "border-emerald-400/35 bg-emerald-500/12 text-emerald-100"
               : "border-rose-400/35 bg-rose-500/12 text-rose-100"
           }`}
         >
-          <p className="text-xs">{authBanner.text}</p>
-          <div className="flex shrink-0 items-center gap-2">
+          <p className="min-w-0 text-xs leading-relaxed sm:flex-1">{authBanner.text}</p>
+          <div className="flex flex-wrap items-center gap-2 sm:shrink-0">
             {authBanner.action === "google_signin" && (
               <button
                 type="button"
@@ -2382,23 +2386,23 @@ export default function DashboardClient({
       )}
 
       {showGoogleNudge && (
-        <div className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#3B48F6]/35 bg-[#3B48F6]/12 px-4 py-3">
-          <div className="min-w-0 flex-1">
+        <div className="mb-5 flex flex-col gap-3 rounded-2xl border border-[#3B48F6]/35 bg-[#3B48F6]/12 px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
+          <div className="min-w-0 sm:flex-1">
             <p className="text-xs font-medium text-white">
               Back up your marks with Google (optional)
             </p>
-            <p className="text-[11px] text-white/65">
+            <p className="mt-0.5 text-[11px] leading-relaxed text-white/65">
               Keep your grades across cleared cookies, browsers, and phones. Your current marks sync automatically.
             </p>
           </div>
-          <div className="flex shrink-0 items-center gap-2">
+          <div className="flex items-center gap-2 sm:shrink-0">
             <button
               type="button"
               disabled={googleRedirecting}
               onClick={() => {
                 void handleDirectGoogleSignIn();
               }}
-              className="btn-press inline-flex h-9 items-center justify-center gap-2 rounded-xl border border-white/20 bg-white/[0.08] px-3.5 text-xs font-semibold text-white transition-colors hover:border-white/35 hover:bg-white/[0.14] disabled:opacity-50"
+              className="btn-press inline-flex h-9 flex-1 items-center justify-center gap-2 rounded-xl border border-white/20 bg-white/[0.08] px-3.5 text-xs font-semibold text-white transition-colors hover:border-white/35 hover:bg-white/[0.14] disabled:opacity-50 sm:flex-initial"
             >
               {!googleRedirecting && <GoogleIcon className="h-3.5 w-3.5 shrink-0" />}
               <span className="whitespace-nowrap">
@@ -2420,16 +2424,16 @@ export default function DashboardClient({
       )}
 
       {showPinNudge && (
-        <div className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#9B6BFF]/35 bg-[#9B6BFF]/12 px-4 py-3">
-          <div className="min-w-0 flex-1">
+        <div className="mb-5 flex flex-col gap-3 rounded-2xl border border-[#9B6BFF]/35 bg-[#9B6BFF]/12 px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
+          <div className="min-w-0 sm:flex-1">
             <p className="text-xs font-medium text-white">
               Protect your marks against browser data clears
             </p>
-            <p className="text-[11px] text-white/65">
+            <p className="mt-0.5 text-[11px] leading-relaxed text-white/65">
               Set a 4–6 digit Recovery PIN so you can restore your grades on any device.
             </p>
           </div>
-          <div className="flex shrink-0 items-center gap-2">
+          <div className="flex items-center gap-2 sm:shrink-0">
             <button
               type="button"
               onMouseEnter={preloadProfileModal}
@@ -2437,7 +2441,7 @@ export default function DashboardClient({
               onClick={() => {
                 openProfileModal(3, undefined, true);
               }}
-              className="inline-flex h-8 items-center justify-center rounded-full border border-[#3B48F6]/60 bg-[#3B48F6] px-3.5 font-mono text-[11px] font-semibold text-white hover:bg-[#303CE0]"
+              className="inline-flex h-8 flex-1 items-center justify-center rounded-full border border-[#3B48F6]/60 bg-[#3B48F6] px-3.5 font-mono text-[11px] font-semibold text-white hover:bg-[#303CE0] sm:flex-initial"
             >
               Set PIN
             </button>

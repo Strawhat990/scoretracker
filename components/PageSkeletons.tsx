@@ -108,7 +108,7 @@ export function DashboardSkeleton({
             </div>
 
             {/* Row 2: Calm summary + trimester dropdown */}
-            <div className="mt-5 flex flex-wrap items-end justify-between gap-3">
+            <div className="mt-5 flex flex-wrap items-center justify-between gap-3 sm:items-end">
               <div className="min-w-0">
                 <div className="skeleton h-7 w-20 rounded-md lg:hidden" />
                 <div className="skeleton hidden h-3.5 w-24 rounded lg:block" />
@@ -116,14 +116,14 @@ export function DashboardSkeleton({
               <div className="skeleton h-9 w-[164px] shrink-0 rounded-[10px]" />
             </div>
 
-            {/* Row 3: Uniform h-9 action row + Google sign-in slot */}
-            <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.06] pb-5">
-              <div className="flex flex-wrap items-center gap-2">
-                <div className="skeleton h-9 w-[98px] rounded-[10px]" />
-                <div className="skeleton h-9 w-[82px] rounded-[10px]" />
-                <div className="skeleton h-9 w-[124px] rounded-[10px]" />
+            {/* Row 3: Uniform h-9 action row + Google sign-in slot (2x2 on mobile, flex row on sm+) */}
+            <div className="mt-4 grid grid-cols-2 gap-2 border-b border-white/[0.06] pb-5 sm:flex sm:flex-wrap sm:items-center sm:justify-between">
+              <div className="contents sm:flex sm:flex-wrap sm:items-center sm:gap-2">
+                <div className="skeleton h-9 w-full rounded-[10px] sm:w-[98px]" />
+                <div className="skeleton h-9 w-full rounded-[10px] sm:w-[82px]" />
+                <div className="skeleton h-9 w-full rounded-[10px] sm:w-[124px]" />
               </div>
-              <div className="skeleton h-9 w-[164px] shrink-0 rounded-[10px]" />
+              <div className="skeleton h-9 w-full shrink-0 rounded-[10px] sm:w-[164px]" />
             </div>
           </header>
 
