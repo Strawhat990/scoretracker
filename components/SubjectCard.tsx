@@ -7,14 +7,20 @@ import {
   MCQ_FIELDS,
   computeGrade,
   computeSubItemsScore,
+  computeTargetScore,
   getComponentRawValue,
   getComponentScaledValue,
   getDefaultSplitUp,
   getSubItemKeys,
 } from "@/lib/grading";
+import { barTextColor } from "@/lib/analytics";
 import { getSubjectColor } from "@/lib/subjectColors";
+import RubberSegment from "@/components/reactbits/RubberSegment";
+import StatusMark from "@/components/reactbits/StatusMark";
 import MarkInput from "./MarkInput";
 import ProgressSeal from "./ProgressSeal";
+
+const TARGET_PRESETS = [60, 70, 75, 80, 90] as const;
 
 interface SubjectCardProps {
   subject: Subject;
@@ -22,6 +28,8 @@ interface SubjectCardProps {
   onChange: (subjectCode: string, field: keyof Marks, value: number | null) => void;
   onBatchChange?: (subjectCode: string, patch: Partial<Marks>) => void;
   onMcqChange?: (subjectCode: string, mcqField: keyof Marks, value: number | null) => void;
+  targetPct?: number;
+  onTargetPctChange?: (pct: number) => void;
   open?: boolean;
   onToggle?: (code?: string) => void;
   defaultOpen?: boolean;
@@ -60,12 +68,20 @@ function SubjectCard({
   onChange,
   onBatchChange,
   onMcqChange,
+  targetPct: controlledTargetPct,
+  onTargetPctChange,
   open: controlledOpen,
   onToggle,
   defaultOpen,
   index = 0,
 }: SubjectCardProps) {
   const [internalOpen, setInternalOpen] = useState(!!defaultOpen);
+  const [internalTargetPct, setInternalTargetPct] = useState<number>(75);
+  const targetPct = controlledTargetPct ?? internalTargetPct;
+  const setTargetPct = (next: number) => {
+    if (onTargetPctChange) onTargetPctChange(next);
+    else setInternalTargetPct(next);
+  };
   const open = controlledOpen !== undefined ? controlledOpen : internalOpen;
   const handleToggle = () => {
     if (onToggle) onToggle(subject.code);
@@ -91,10 +107,15 @@ function SubjectCard({
   const endComps = useMemo(() => splitUp.filter((c) => c.group === "end"), [splitUp]);
 
   const grade = useMemo(() => computeGrade(marks, splitUp), [marks, splitUp]);
+  const target = useMemo(
+    () => computeTargetScore(grade, targetPct),
+    [grade, targetPct]
+  );
   const color = useMemo(
     () => getSubjectColor(subject.code, subject.color_hex),
     [subject.code, subject.color_hex]
   );
+  const targetThumbInk = useMemo(() => barTextColor(color.accent), [color.accent]);
 
   // Stagger delay: first 4 cards get individual delays, rest arrive with card 4
   const cardStyle = STAGGER_CARD_STYLES[Math.min(Math.max(0, index), 3)];
@@ -267,6 +288,48 @@ function SubjectCard({
     );
   };
 
+  const goalStatusNode = (
+    <>
+      <StatusMark
+        status={
+          target.status === "achieved"
+            ? "done"
+            : target.status === "impossible"
+              ? "failed"
+              : "pending"
+        }
+        strike={false}
+        size={15}
+        color={color.accent}
+        doneColor="#2DD4A3"
+        errorColor="#FB7185"
+        className="shrink-0"
+      />
+      {target.status === "achieved" ? (
+        <span className="font-semibold text-[#2DD4A3]">
+          Target reached ({formatNum(target.targetPct)}%)
+        </span>
+      ) : target.status === "impossible" ? (
+        <span className="font-medium text-[#FB7185]">
+          Max possible: {target.maxPossibleTotal.toFixed(1)}/{formatNum(grade.totalMax)} ({target.maxPossiblePct.toFixed(1)}%)
+        </span>
+      ) : (
+        <span className="text-white/80">
+          Need{" "}
+          <span className="font-bold text-white">
+            {target.neededPoints.toFixed(1)}
+          </span>
+          <span className="text-white/45">/{formatNum(target.remainingMax)} left</span>
+          {target.neededPctOfRemaining != null && (
+            <span className="ml-1.5 rounded-full bg-white/[0.07] px-1.5 py-0.5 text-[10px] font-semibold text-white/75">
+              {target.neededPctOfRemaining.toFixed(1)}%
+            </span>
+          )}
+        </span>
+      )}
+    </>
+  );
+
   return (
     <div
       className={`glass-card rounded-card card-enter p-0 ${open ? "is-open" : ""}`}
@@ -403,6 +466,70 @@ function SubjectCard({
                 />
               </div>
             </div>
+
+            {/* Target Goal Calculator (uses site RubberSegment + StatusMark + target tick) */}
+            {grade.totalMax > 0 && grade.evaluatedMax < grade.totalMax && (
+              <div className="mt-4">
+                <div className="ledger-rule mb-3.5" />
+                <div className="flex flex-col gap-2.5">
+                  <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:gap-2.5">
+                    <div className="flex items-center justify-between gap-2 sm:justify-start">
+                      <span className="shrink-0 text-[11px] font-semibold uppercase tracking-wide text-white/65">
+                        Goal
+                      </span>
+                      <div className="flex min-w-0 items-center gap-1.5 font-mono text-[11px] tabular-nums sm:hidden">
+                        {goalStatusNode}
+                      </div>
+                    </div>
+                    <RubberSegment
+                      items={TARGET_PRESETS.map((pct) => ({
+                        value: String(pct),
+                        label: `${pct}%`,
+                      }))}
+                      value={String(TARGET_PRESETS.includes(targetPct as (typeof TARGET_PRESETS)[number]) ? targetPct : 75)}
+                      onChange={(val) => setTargetPct(Number(val))}
+                      trackColor="#26252B"
+                      thumbColor={color.accent}
+                      textColor="#d4d4dc"
+                      activeTextColor={targetThumbInk}
+                      size="sm"
+                      radius={999}
+                      inset={3}
+                      equalSlots
+                      draggable
+                      className="w-full max-w-full border border-white/[0.08] sm:w-auto"
+                      aria-label={`Target percentage goal for ${subject.code}`}
+                    />
+                    <div className="hidden min-w-0 items-center gap-1.5 font-mono text-[11px] tabular-nums sm:ml-auto sm:flex sm:shrink-0">
+                      {goalStatusNode}
+                    </div>
+                  </div>
+                </div>
+
+                {/* Earned vs Target Tick Bar */}
+                <div
+                  className="relative mt-2.5 h-1.5 w-full rounded-full bg-white/[0.07]"
+                  aria-hidden="true"
+                >
+                  <div
+                    className="h-full rounded-full progress-bar"
+                    style={{
+                      transform: `scaleX(${Math.max(0, Math.min(grade.percentage, 100)) / 100})`,
+                      background:
+                        target.status === "achieved"
+                          ? "#2DD4A3"
+                          : target.status === "impossible"
+                            ? "#FB7185"
+                            : color.accent,
+                    }}
+                  />
+                  <span
+                    className="pointer-events-none absolute -top-[3px] h-3 w-[2px] -translate-x-1/2 rounded-full bg-white/90 shadow-[0_0_6px_rgba(255,255,255,0.55)] transition-[left] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none"
+                    style={{ left: `${Math.max(0, Math.min(target.targetPct, 100))}%` }}
+                  />
+                </div>
+              </div>
+            )}
           </div>
         </div>
       </div>{/* end accordion-grid */}

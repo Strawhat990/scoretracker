@@ -4,6 +4,7 @@ import {
   computeGrade,
   computeMcqClassParticipation,
   computeSubItemsScore,
+  computeTargetScore,
   getComponentRawValue,
   getComponentScaledValue,
   getDefaultSplitUp,
@@ -391,5 +392,41 @@ describe("grading calculations", () => {
     });
     expect(mcqOverBounds.internalTotal).toBe(6); // cia1 clamped to 0, mcq1..2 clamped to 15 -> (15+15)/5 = 6
     expect(mcqOverBounds.evaluatedMax).toBe(21); // 15 (cia1) + 6 (2/5 of 15)
+  });
+
+  it("computes target scores for achieved, achievable, impossible, and no_remaining states", () => {
+    const partial = computeGrade({
+      cia1: 12,
+      cia2: 20,
+      class_participation: 12,
+      cia3: 11,
+      end_sem: null,
+    });
+    // 55 / 70 evaluated, 30 remaining
+    const achievable = computeTargetScore(partial, 75);
+    expect(achievable.status).toBe("achievable");
+    expect(achievable.neededPoints).toBe(20);
+    expect(achievable.remainingMax).toBe(30);
+    expect(achievable.neededPctOfRemaining).toBeCloseTo((20 / 30) * 100, 4);
+
+    const impossible = computeTargetScore(partial, 90);
+    expect(impossible.status).toBe("impossible");
+    expect(impossible.maxPossibleTotal).toBe(85);
+    expect(impossible.neededPctOfRemaining).toBeNull();
+
+    const achieved = computeTargetScore(partial, 55);
+    expect(achieved.status).toBe("achieved");
+    expect(achieved.neededPoints).toBe(0);
+
+    const complete = computeGrade({
+      cia1: 12,
+      cia2: 20,
+      class_participation: 12,
+      cia3: 11,
+      end_sem: 20,
+    });
+    const noRemaining = computeTargetScore(complete, 80);
+    expect(noRemaining.status).toBe("no_remaining");
+    expect(noRemaining.neededPoints).toBe(5);
   });
 });

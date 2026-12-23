@@ -463,6 +463,82 @@ export interface ParsedMarkDraft {
   clampedHigh: boolean;
 }
 
+export interface TargetScoreResult {
+  targetPct: number;
+  targetPoints: number;
+  remainingMax: number;
+  neededPoints: number;
+  neededPctOfRemaining: number | null;
+  maxPossibleTotal: number;
+  maxPossiblePct: number;
+  status: "achieved" | "achievable" | "impossible" | "no_remaining";
+}
+
+/**
+ * Computes how many marks are needed across un-evaluated weight to hit targetPct.
+ */
+export function computeTargetScore(
+  grade: GradeBreakdown,
+  targetPct: number
+): TargetScoreResult {
+  const safePct = Number.isFinite(targetPct) ? Math.max(0, Math.min(targetPct, 100)) : 75;
+  const totalMax = grade.totalMax > 0 ? grade.totalMax : 0;
+  const evaluatedMax = Math.max(0, Math.min(grade.evaluatedMax, totalMax));
+  const remainingMax = Math.max(0, totalMax - evaluatedMax);
+  const grandTotal = Math.max(0, grade.grandTotal);
+  const targetPoints = (safePct / 100) * totalMax;
+  const neededPoints = Math.max(0, targetPoints - grandTotal);
+  const maxPossibleTotal = Math.min(totalMax, grandTotal + remainingMax);
+  const maxPossiblePct = totalMax > 0 ? (maxPossibleTotal / totalMax) * 100 : 0;
+
+  if (totalMax > 0 && grandTotal >= targetPoints - 1e-6) {
+    return {
+      targetPct: safePct,
+      targetPoints,
+      remainingMax,
+      neededPoints: 0,
+      neededPctOfRemaining: 0,
+      maxPossibleTotal,
+      maxPossiblePct,
+      status: "achieved",
+    };
+  }
+  if (remainingMax <= 1e-6) {
+    return {
+      targetPct: safePct,
+      targetPoints,
+      remainingMax: 0,
+      neededPoints,
+      neededPctOfRemaining: null,
+      maxPossibleTotal,
+      maxPossiblePct,
+      status: "no_remaining",
+    };
+  }
+  if (neededPoints > remainingMax + 1e-6) {
+    return {
+      targetPct: safePct,
+      targetPoints,
+      remainingMax,
+      neededPoints,
+      neededPctOfRemaining: null,
+      maxPossibleTotal,
+      maxPossiblePct,
+      status: "impossible",
+    };
+  }
+  return {
+    targetPct: safePct,
+    targetPoints,
+    remainingMax,
+    neededPoints,
+    neededPctOfRemaining: (neededPoints / remainingMax) * 100,
+    maxPossibleTotal,
+    maxPossiblePct,
+    status: "achievable",
+  };
+}
+
 /**
  * Parses an in-progress decimal input string without destroying intermediate
  * typing states like "." or "12.", while returning the clamped numeric value.

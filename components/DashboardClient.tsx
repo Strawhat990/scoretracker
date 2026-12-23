@@ -100,8 +100,10 @@ import {
 import {
   computeGrade,
   computeMcqClassParticipation,
+  getDefaultSplitUp,
   hasEnteredMarks,
 } from "@/lib/grading";
+import { buildStudentMarksCsv, downloadCsvFile } from "@/lib/csv";
 import { getSubjectColor } from "@/lib/subjectColors";
 import type { ProfileModalMode, ProfileStep } from "@/components/ProfileModal";
 import SubjectCard from "@/components/SubjectCard";
@@ -109,6 +111,7 @@ import ExtraMarkCard from "@/components/ExtraMarkCard";
 import GoogleIcon from "@/components/GoogleIcon";
 import { DashboardSkeleton } from "@/components/PageSkeletons";
 import ExpandShell from "@/components/ExpandShell";
+import UndoToast from "@/components/UndoToast";
 import {
   consumeFirebaseRedirectResult,
   hasPendingFirebaseRedirect,
@@ -133,6 +136,69 @@ type ExtraMarksMap = Record<string, number | null>;
 type MarksMap = Record<string, Partial<Marks>>;
 type PendingMarksDrafts = Record<string, Partial<Marks>>;
 type PendingExtraDrafts = Partial<Record<ExtraKey, number | null>>;
+
+const TARGET_PCT_KEY = "mba-tracker:target-pct";
+const ALLOWED_TARGET_PCTS = new Set([60, 70, 75, 80, 90]);
+
+interface UndoEntry {
+  id: number;
+  targetKey: string;
+  label: string;
+  detail: string;
+  kind: "subject" | "extra";
+  subjectCode?: string;
+  extraKey?: ExtraKey;
+  prevPatch?: Partial<Marks>;
+  prevExtraValue?: number | null;
+}
+
+function formatUndoNum(val: number | null | undefined): string {
+  if (val == null || !Number.isFinite(val)) return "—";
+  return Number.isInteger(val) ? String(val) : Number(val.toFixed(1)).toString();
+}
+
+function extractPrevPatch(prev: Partial<Marks> | undefined, patch: Partial<Marks>): Partial<Marks> {
+  const out: Partial<Marks> = {};
+  for (const key of Object.keys(patch) as (keyof Marks)[]) {
+    if (key === "custom_marks" && patch.custom_marks) {
+      const customPrev: Record<string, number | null> = {};
+      for (const ck of Object.keys(patch.custom_marks)) {
+        const val = prev?.custom_marks?.[ck];
+        customPrev[ck] = typeof val === "number" && Number.isFinite(val) ? val : null;
+      }
+      out.custom_marks = customPrev;
+    } else {
+      const val = prev?.[key];
+      (out as Record<string, unknown>)[key] =
+        typeof val === "number" && Number.isFinite(val) ? val : null;
+    }
+  }
+  return out;
+}
+
+function findPrimaryChangedField(patch: Partial<Marks>): { key: string; val: number | null } | null {
+  for (const key of Object.keys(patch) as (keyof Marks)[]) {
+    if (key === "custom_marks" && patch.custom_marks) {
+      for (const [ck, cv] of Object.entries(patch.custom_marks)) {
+        return { key: ck, val: typeof cv === "number" && Number.isFinite(cv) ? cv : null };
+      }
+    } else if (key !== "class_participation" || Object.keys(patch).length === 1) {
+      const val = patch[key];
+      return { key, val: typeof val === "number" && Number.isFinite(val) ? val : null };
+    }
+  }
+  return null;
+}
+
+function readPatchFieldVal(patch: Partial<Marks> | undefined, fieldKey: string): number | null {
+  if (!patch) return null;
+  if (fieldKey in patch) {
+    const v = (patch as Record<string, unknown>)[fieldKey];
+    return typeof v === "number" && Number.isFinite(v) ? v : null;
+  }
+  const cv = patch.custom_marks?.[fieldKey];
+  return typeof cv === "number" && Number.isFinite(cv) ? cv : null;
+}
 type SaveState = "idle" | "saving" | "saved" | "offline" | "error" | "auth_error";
 
 function readJsonStorage<T>(key: string, fallback: T): T {
@@ -301,6 +367,40 @@ export default function DashboardClient({
   const [trimester, setTrimester] = useState<number>(() => warmInit?.trimester ?? 1);
   const [trimesterOpen, setTrimesterOpen] = useState(false);
   const [openSubjects, setOpenSubjects] = useState<string[]>(() => warmInit?.openSubjects ?? []);
+  const [targetPct, setTargetPct] = useState<number>(75);
+  const [sidebarExported, setSidebarExported] = useState(false);
+  const sidebarExportTimerRef = useRef<number | null>(null);
+  const [undoEntry, setUndoEntry] = useState<UndoEntry | null>(null);
+  const undoSeqRef = useRef(0);
+  const allSubjectsRef = useRef<Subject[]>(allSubjects);
+  allSubjectsRef.current = allSubjects;
+
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem(TARGET_PCT_KEY);
+      const parsed = raw ? Number(raw) : NaN;
+      if (ALLOWED_TARGET_PCTS.has(parsed)) {
+        setTargetPct(parsed);
+      }
+    } catch {
+      /* ignore storage errors */
+    }
+    return () => {
+      if (sidebarExportTimerRef.current != null) {
+        window.clearTimeout(sidebarExportTimerRef.current);
+      }
+    };
+  }, []);
+
+  const handleTargetPctChange = useCallback((pct: number) => {
+    if (!ALLOWED_TARGET_PCTS.has(pct)) return;
+    setTargetPct(pct);
+    try {
+      localStorage.setItem(TARGET_PCT_KEY, String(pct));
+    } catch {
+      /* ignore storage errors */
+    }
+  }, []);
 
   useEffect(() => {
     dashboardMountedOnce = true;
@@ -372,6 +472,7 @@ export default function DashboardClient({
     pendingExtraRef.current = {};
     failedKeysRef.current = {};
     retryCounts.current = {};
+    setUndoEntry(null);
     queuedFlushRef.current.clear();
     inFlightKeepaliveRef.current.clear();
   }, []);
@@ -1656,7 +1757,7 @@ export default function DashboardClient({
   );
 
   const handleBatchChange = useCallback(
-    (subjectCode: string, patch: Partial<Marks>) => {
+    (subjectCode: string, patch: Partial<Marks>, skipUndo = false) => {
       if (!isSafeRecordKey(subjectCode)) return;
       const effectiveProfileId =
         profileId ?? (typeof window !== "undefined" ? localStorage.getItem(PROFILE_ID_KEY) : null);
@@ -1674,10 +1775,51 @@ export default function DashboardClient({
         setSyncNotice(null);
       }
 
+      const prevSubjectMarks = marksRef.current[subjectCode];
+      const primary = findPrimaryChangedField(patch);
+      if (!skipUndo && primary) {
+        const prevVal = readPatchFieldVal(prevSubjectMarks, primary.key);
+        if (prevVal !== primary.val) {
+          const subjectObj = allSubjectsRef.current.find((subj) => subj.code === subjectCode);
+          const splitUp =
+            Array.isArray(subjectObj?.split_up) && subjectObj.split_up.length > 0
+              ? subjectObj.split_up
+              : getDefaultSplitUp(subjectCode);
+          const comp = splitUp.find((c) => c.key === primary.key);
+          const compLabel = comp?.shortLabel || comp?.label || primary.key.toUpperCase();
+          const targetKey = `subject:${subjectCode}:${primary.key}`;
+          const capturedPrevPatch = extractPrevPatch(prevSubjectMarks, patch);
+          const nextId = ++undoSeqRef.current;
+          setUndoEntry((current) => {
+            const reusePrevPatch =
+              current && current.kind === "subject" && current.targetKey === targetKey && current.prevPatch
+                ? current.prevPatch
+                : capturedPrevPatch;
+            const displayPrev = readPatchFieldVal(reusePrevPatch, primary.key);
+            if (displayPrev === primary.val) return null;
+            const detail =
+              primary.val == null
+                ? `Cleared (was ${formatUndoNum(displayPrev)})`
+                : displayPrev == null
+                  ? `Set to ${formatUndoNum(primary.val)}`
+                  : `${formatUndoNum(displayPrev)} → ${formatUndoNum(primary.val)}`;
+            return {
+              id: nextId,
+              targetKey,
+              kind: "subject",
+              subjectCode,
+              label: `${compLabel} · ${subjectCode}`,
+              detail,
+              prevPatch: reusePrevPatch,
+            };
+          });
+        }
+      }
+
       mutationEpochRef.current += 1;
       const nextMarksMap: MarksMap = {
         ...marksRef.current,
-        [subjectCode]: mergeMarksPatch(marksRef.current[subjectCode], patch),
+        [subjectCode]: mergeMarksPatch(prevSubjectMarks, patch),
       };
       marksRef.current = nextMarksMap;
       setMarks(nextMarksMap);
@@ -1721,7 +1863,7 @@ export default function DashboardClient({
   );
 
   const handleExtraChange = useCallback(
-    (val: number | null, key?: string) => {
+    (val: number | null, key?: string, skipUndo = false) => {
       if (!key) return;
       const effectiveProfileId =
         profileId ??
@@ -1740,6 +1882,35 @@ export default function DashboardClient({
       if (!Object.values(failedKeysRef.current).includes("rejected")) {
         setSyncNotice(null);
       }
+      const prevExtraVal = extraMarksRef.current[extraKey] ?? null;
+      if (!skipUndo && prevExtraVal !== val) {
+        const itemLabel = extraItems.find((it) => it.key === extraKey)?.shortLabel || extraKey.toUpperCase();
+        const targetKey = `extra:${extraKey}`;
+        const nextId = ++undoSeqRef.current;
+        setUndoEntry((current) => {
+          const basePrev =
+            current && current.kind === "extra" && current.targetKey === targetKey
+              ? (current.prevExtraValue ?? null)
+              : prevExtraVal;
+          if (basePrev === val) return null;
+          const detail =
+            val == null
+              ? `Cleared (was ${formatUndoNum(basePrev)})`
+              : basePrev == null
+                ? `Set to ${formatUndoNum(val)}`
+                : `${formatUndoNum(basePrev)} → ${formatUndoNum(val)}`;
+          return {
+            id: nextId,
+            targetKey,
+            kind: "extra",
+            extraKey,
+            label: `Extra · ${itemLabel}`,
+            detail,
+            prevExtraValue: basePrev,
+          };
+        });
+      }
+
       mutationEpochRef.current += 1;
       setExtraMarks((prev) => {
         const next = { ...prev, [extraKey]: val };
@@ -1761,8 +1932,54 @@ export default function DashboardClient({
         void flushExtra(extraKey);
       });
     },
-    [profileId, loadError, flushExtra, recomputeSaveState, scheduleDraftFlush]
+    [extraItems, profileId, loadError, flushExtra, recomputeSaveState, scheduleDraftFlush]
   );
+
+  const handleUndo = useCallback(() => {
+    setUndoEntry((entry) => {
+      if (!entry) return null;
+      if (entry.kind === "subject" && entry.subjectCode && entry.prevPatch) {
+        handleBatchChange(entry.subjectCode, entry.prevPatch, true);
+      } else if (entry.kind === "extra" && entry.extraKey) {
+        handleExtraChange(entry.prevExtraValue ?? null, entry.extraKey, true);
+      }
+      return null;
+    });
+  }, [handleBatchChange, handleExtraChange]);
+
+  const handleSidebarExportCsv = useCallback(() => {
+    const csv = buildStudentMarksCsv({
+      subjects,
+      marks,
+      extraMarks,
+      profileName,
+      profileRegNo,
+      scope: "trimester",
+      activeTrimester: trimester,
+    });
+    const stamp = new Date().toISOString().slice(0, 10);
+    downloadCsvFile(`scoretracker-trimester-${trimester}-${stamp}.csv`, csv);
+    setSidebarExported(true);
+    if (sidebarExportTimerRef.current != null) window.clearTimeout(sidebarExportTimerRef.current);
+    sidebarExportTimerRef.current = window.setTimeout(() => setSidebarExported(false), 1800);
+  }, [subjects, marks, extraMarks, profileName, profileRegNo, trimester]);
+
+  useEffect(() => {
+    if (!undoEntry) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "z") {
+        const active = document.activeElement as HTMLElement | null;
+        const tag = active?.tagName?.toLowerCase();
+        if (tag === "input" || tag === "textarea" || tag === "select" || active?.isContentEditable) {
+          return;
+        }
+        e.preventDefault();
+        handleUndo();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [undoEntry, handleUndo]);
 
   const availableTrimesters = useMemo(
     () => [...new Set(allSubjects.map((s) => s.trimester))].sort((a, b) => a - b),
@@ -2124,6 +2341,9 @@ export default function DashboardClient({
                   allSubjects={allSubjects}
                   activeTrimester={trimester}
                   marks={marks}
+                  extraMarks={extraMarks}
+                  profileName={profileName}
+                  profileRegNo={profileRegNo}
                   onClose={requestClose}
                 />
               )}
@@ -2471,6 +2691,8 @@ export default function DashboardClient({
               onChange={handleChange}
               onBatchChange={handleBatchChange}
               onMcqChange={handleMcqChange}
+              targetPct={targetPct}
+              onTargetPctChange={handleTargetPctChange}
               open={openSubjects.includes(s.code)}
               onToggle={toggleSubjectOpen}
               index={i}
@@ -2659,6 +2881,22 @@ export default function DashboardClient({
                   </svg>
                   <span className="text-xs font-medium text-white">Edit Profile</span>
                 </button>
+                <button
+                  type="button"
+                  onClick={handleSidebarExportCsv}
+                  className="btn-press flex h-10 w-full items-center gap-2.5 rounded-xl border border-emerald-400/20 bg-emerald-500/[0.08] px-3 text-left transition-colors hover:border-emerald-400/40 hover:bg-emerald-500/[0.14]"
+                >
+                  {sidebarExported ? (
+                    <StatusMark status="done" strike={false} size={16} doneColor="#2DD4A3" className="shrink-0" />
+                  ) : (
+                    <svg aria-hidden="true" className="h-4 w-4 shrink-0 text-[#2DD4A3]" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                      <path strokeLinecap="round" strokeLinejoin="round" d="M4 16v2a2 2 0 002 2h12a2 2 0 002-2v-2M7 10l5 5 5-5M12 15V3" />
+                    </svg>
+                  )}
+                  <span className="text-xs font-medium text-emerald-100">
+                    {sidebarExported ? "Exported CSV" : "Export CSV"}
+                  </span>
+                </button>
               </div>
             </div>
 
@@ -2741,6 +2979,16 @@ export default function DashboardClient({
               void syncFromServer();
             }
           }}
+        />
+      )}
+
+      {undoEntry && (
+        <UndoToast
+          id={undoEntry.id}
+          label={undoEntry.label}
+          detail={undoEntry.detail}
+          onUndo={handleUndo}
+          onDismiss={() => setUndoEntry(null)}
         />
       )}
 

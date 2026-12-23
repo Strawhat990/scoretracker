@@ -834,4 +834,58 @@ describe("Site-wide skeleton parity and warm SPA hydration", () => {
     expect(dashboardSrc).toContain("embedded");
     expect(dashboardSrc).not.toContain("captureOriginRect");
   });
+
+  it("integrates Target Score RubberSegment, shared CSV export, and UndoToast above BottomPillNav", async () => {
+    const { buildStudentMarksCsv, sanitizeCsvCell } = await import("@/lib/csv");
+    expect(sanitizeCsvCell("=SUM(A1:A2)")).toBe(`"'=SUM(A1:A2)"`);
+
+    const csv = buildStudentMarksCsv({
+      subjects: [
+        {
+          code: "MBA131",
+          short_name: "FIN",
+          full_name: "Financial Accounting",
+          sort_order: 1,
+          trimester: 1,
+        },
+      ],
+      marks: { MBA131: { cia1: 12, cia2: 20, class_participation: 13, cia3: 11, end_sem: 24 } },
+      extraMarks: { mentoring: 44 },
+      profileName: "=BadName",
+      profileRegNo: "2410001",
+      scope: "trimester",
+      activeTrimester: 1,
+    });
+    expect(csv).toContain(`"Student: =BadName · 2410001"`);
+    expect(csv).toContain(`"MBA131"`);
+    expect(csv).toContain(`"80.0"`);
+    expect(csv).toContain(`"80.0%"`);
+    expect(csv).toContain(`"Mentoring"`);
+    expect(csv).toContain(`"SUMMARY"`);
+
+    const cardSrc = fs.readFileSync(
+      path.join(process.cwd(), "components", "SubjectCard.tsx"),
+      "utf8"
+    );
+    expect(cardSrc).toContain("RubberSegment");
+    expect(cardSrc).toContain("computeTargetScore");
+    expect(cardSrc).toContain("StatusMark");
+    expect(cardSrc).toContain("w-full max-w-full");
+    expect(cardSrc).toContain("sm:w-auto");
+
+    const analyticsSrc = fs.readFileSync(
+      path.join(process.cwd(), "components", "AnalyticsModal.tsx"),
+      "utf8"
+    );
+    expect(analyticsSrc).toContain("sm:h-8 sm:w-auto");
+
+    const toastSrc = fs.readFileSync(
+      path.join(process.cwd(), "components", "UndoToast.tsx"),
+      "utf8"
+    );
+    expect(toastSrc).toContain("undo-toast-bar");
+    expect(toastSrc).toContain("animationPlayState");
+    expect(toastSrc).toContain("64px");
+    expect(toastSrc).toContain("calc(100%-1.5rem)");
+  });
 });

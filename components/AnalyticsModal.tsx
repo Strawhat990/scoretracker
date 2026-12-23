@@ -1,8 +1,11 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import dynamic from "next/dynamic";
 import { Subject, Marks } from "@/types";
+import type { ExtraKey } from "@/lib/extraMarks";
+import { buildStudentMarksCsv, downloadCsvFile } from "@/lib/csv";
+import StatusMark from "@/components/reactbits/StatusMark";
 import {
   BarChartRow,
   SummaryStats,
@@ -49,6 +52,9 @@ interface AnalyticsModalProps {
   marks: Record<string, Partial<Marks>>;
   allSubjects?: Subject[];
   activeTrimester?: number;
+  extraMarks?: Partial<Record<ExtraKey, number | null>>;
+  profileName?: string | null;
+  profileRegNo?: string | null;
   originRect?: OriginRect | null;
   embedded?: boolean;
   onClose: () => void;
@@ -74,11 +80,22 @@ export default function AnalyticsModal({
   marks,
   allSubjects,
   activeTrimester,
+  extraMarks,
+  profileName,
+  profileRegNo,
   originRect = null,
   embedded = false,
   onClose,
 }: AnalyticsModalProps) {
   const [scope, setScope] = useState<ScopeKey>("trimester");
+  const [exported, setExported] = useState(false);
+  const exportTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (exportTimerRef.current != null) window.clearTimeout(exportTimerRef.current);
+    };
+  }, []);
   const [inspectedTrimester, setInspectedTrimester] = useState<number | null>(null);
   const [trimesterMode, setTrimesterMode] = useState<TrimesterMetricMode>("total");
   const [trimesterView, setTrimesterView] = useState<TrimesterViewKey>("table");
@@ -299,9 +316,47 @@ export default function AnalyticsModal({
 
   const bodyContent = (
         <div className={embedded ? "space-y-3.5" : "space-y-3.5 overflow-y-auto overscroll-contain px-4 py-3.5 sm:px-5 sm:py-4"}>
-          {embedded && (
-            <p className="text-[11px] font-semibold text-white/55 sm:text-xs">{headerSub}</p>
-          )}
+          <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
+            <p className="min-w-0 text-[11px] font-semibold leading-relaxed text-white/55 sm:truncate sm:text-xs">
+              {embedded ? headerSub : ""}
+            </p>
+            <button
+              type="button"
+              onClick={() => {
+                const exportScope = effectiveScope;
+                const exportSubjects =
+                  exportScope === "allTrimesters" ? resolvedAllSubjects : scopedSubjects;
+                const csv = buildStudentMarksCsv({
+                  subjects: exportSubjects,
+                  marks,
+                  extraMarks,
+                  profileName,
+                  profileRegNo,
+                  scope: exportScope,
+                  activeTrimester: inspectedTrimester ?? activeTrimester,
+                });
+                const stamp = new Date().toISOString().slice(0, 10);
+                const slug =
+                  exportScope === "allTrimesters"
+                    ? "all-trimesters"
+                    : `trimester-${inspectedTrimester ?? activeTrimester ?? 1}`;
+                downloadCsvFile(`scoretracker-${slug}-${stamp}.csv`, csv);
+                setExported(true);
+                if (exportTimerRef.current != null) window.clearTimeout(exportTimerRef.current);
+                exportTimerRef.current = window.setTimeout(() => setExported(false), 1800);
+              }}
+              className="btn-press inline-flex h-9 w-full shrink-0 items-center justify-center gap-1.5 rounded-[10px] border border-emerald-400/25 bg-emerald-500/10 px-3 font-mono text-[11px] font-semibold text-emerald-200 transition-colors hover:border-emerald-400/40 hover:bg-emerald-500/20 sm:h-8 sm:w-auto"
+            >
+              {exported ? (
+                <StatusMark status="done" strike={false} size={14} doneColor="#2DD4A3" className="shrink-0" />
+              ) : (
+                <svg aria-hidden="true" className="h-3.5 w-3.5 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M4 16v2a2 2 0 002 2h12a2 2 0 002-2v-2M7 10l5 5 5-5M12 15V3" />
+                </svg>
+              )}
+              <span>{exported ? "Exported" : "Export CSV"}</span>
+            </button>
+          </div>
           {/* ── Optional Scope toggle (only when 2+ trimesters exist) ── */}
           {canCompareTrimesters && (
             <div className="flex flex-wrap items-center justify-between gap-2">

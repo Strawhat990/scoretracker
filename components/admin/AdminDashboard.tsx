@@ -107,13 +107,8 @@ function getEffectiveSplitUp(subject: Subject): SubjectComponent[] {
     : getDefaultSplitUp(subject.code);
 }
 
-export function sanitizeCsvCell(raw: string): string {
-  const normalized = String(raw ?? "").replace(/[\r\n]+/g, " ");
-  const safe = /^[\s\u00A0\u200B-\u200D\uFEFF]*[=+\-@]|^[\t\r\n]/.test(normalized)
-    ? `'${normalized}`
-    : normalized;
-  return `"${safe.replace(/"/g, '""')}"`;
-}
+import { sanitizeCsvCell } from "@/lib/csv";
+export { sanitizeCsvCell };
 
 interface SupportQueryCardProps {
   query: SupportQueryRecord;

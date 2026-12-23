@@ -321,6 +321,37 @@
     50% { opacity: 0.45; }
   }
 
+  /* Undo toast entrance + GPU-composited countdown bar */
+  @keyframes toast-enter {
+    from {
+      opacity: 0;
+      transform: translate3d(-50%, 10px, 0) scale(0.97);
+    }
+    to {
+      opacity: 1;
+      transform: translate3d(-50%, 0, 0) scale(1);
+    }
+  }
+  @keyframes undo-countdown {
+    from {
+      transform: scaleX(1);
+    }
+    to {
+      transform: scaleX(0);
+    }
+  }
+  .undo-toast {
+    animation: toast-enter 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+  .undo-toast-bar {
+    transform-origin: left center;
+    animation: undo-countdown 5000ms linear forwards;
+  }
+  .undo-toast:hover .undo-toast-bar,
+  .undo-toast:focus-within .undo-toast-bar {
+    animation-play-state: paused;
+  }
+
   @media (prefers-reduced-motion: reduce) {
     .btn-press,
     .btn-press-subtle {
@@ -362,6 +393,11 @@
     .skeleton {
       animation: none;
       opacity: 0.7;
+    }
+    .undo-toast {
+      animation: none;
+      opacity: 1;
+      transform: translate3d(-50%, 0, 0);
     }
   }
 }

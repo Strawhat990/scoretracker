@@ -199,10 +199,11 @@ export function DashboardSkeleton({
               </div>
             </div>
 
-            {/* Quick Actions Card (4 actions matching DashboardClient) */}
+            {/* Quick Actions Card (5 actions matching DashboardClient) */}
             <div className="glass-card--static rounded-2xl p-4">
               <div className="skeleton mb-3 h-2.5 w-24 rounded" />
               <div className="space-y-2">
+                <div className="skeleton h-10 w-full rounded-xl" />
                 <div className="skeleton h-10 w-full rounded-xl" />
                 <div className="skeleton h-10 w-full rounded-xl" />
                 <div className="skeleton h-10 w-full rounded-xl" />
