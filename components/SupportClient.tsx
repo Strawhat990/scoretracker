@@ -10,7 +10,6 @@ import {
   readDashboardCache,
   submitSupportQuery,
 } from "@/lib/device";
-import { useUiSound } from "@/lib/sounds/useUiSound";
 import { DEV_PREVIEW_DASHBOARD, IS_DEV_UI_PREVIEW } from "@/lib/previewData";
 import RotatingBrandHeader from "@/components/RotatingBrandHeader";
 import RubberSegment, { type RubberSegmentItem } from "@/components/reactbits/RubberSegment";
@@ -68,7 +67,6 @@ function validateSupportForm(fields: {
 }
 
 export default function SupportClient() {
-  const { enabled: soundEnabled, toggle: toggleSound, playTap, playTick } = useUiSound();
 
   const [category, setCategory] = useState<SupportCategory>("bug");
   const [senderName, setSenderName] = useState("");
@@ -187,7 +185,6 @@ export default function SupportClient() {
     }
 
     if (IS_DEV_UI_PREVIEW) {
-      playTap();
       setSubmitStatus("done");
       setSubmittedTicket({ id: "preview-ticket", emailSent: true });
       setSubject("");
@@ -209,7 +206,6 @@ export default function SupportClient() {
         subject: subject.trim(),
         message: message.trim(),
       });
-      playTap();
       setSubmitStatus("done");
       setSubmittedTicket({ id: res.id, emailSent: res.emailSent });
       setSubject("");
@@ -230,7 +226,6 @@ export default function SupportClient() {
     if (!email) return;
     try {
       await navigator.clipboard.writeText(email);
-      playTap();
       setCopiedEmail("copied");
       setTimeout(() => setCopiedEmail("idle"), 2200);
     } catch {
@@ -273,24 +268,8 @@ export default function SupportClient() {
             </Link>
           </div>
 
-          <button
-            type="button"
-            onClick={() => {
-              toggleSound();
-            }}
-            aria-pressed={soundEnabled}
-            className="btn-press inline-flex h-8 items-center gap-1.5 rounded-full border border-white/15 bg-white/[0.05] px-3 font-mono text-[11px] text-white/65 transition-colors hover:border-white/25 hover:bg-white/10 hover:text-white"
-          >
-            <span
-              className={`h-1.5 w-1.5 rounded-full ${soundEnabled ? "bg-emerald-400" : "bg-white/30"}`}
-            />
-            Sound {soundEnabled ? "On" : "Off"}
-          </button>
         </div>
 
-        <p className="mb-1.5 font-mono text-xs uppercase tracking-widest text-white/40">
-          MBA · Help &amp; Queries
-        </p>
         <h1 className="font-display text-[26px] font-extrabold leading-none tracking-[-0.025em] text-white sm:text-3xl">
           Support
         </h1>
@@ -389,7 +368,6 @@ export default function SupportClient() {
                 value={category}
                 onChange={(val) => {
                   setCategory(val as SupportCategory);
-                  playTick();
                 }}
                 trackColor="#26252B"
                 thumbColor="#3B48F6"

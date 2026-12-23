@@ -24,7 +24,6 @@ import {
 import { getSubjectColor, isValidHexColor } from "@/lib/subjectColors";
 import RubberSegment from "@/components/reactbits/RubberSegment";
 import { OriginRect, useOriginTransition } from "@/components/useOriginTransition";
-import { useUiSound } from "@/lib/sounds/useUiSound";
 
 const ChartLoadingFallback = () => (
   <div className="h-56 w-full animate-pulse rounded-xl border border-white/[0.06] bg-white/[0.025] sm:h-60" />
@@ -85,7 +84,6 @@ export default function AnalyticsModal({
   const [selected, setSelected] = useState<string[]>([]);
   const [view, setView] = useState<ViewKey>("table");
   const [radarSubjectCode, setRadarSubjectCode] = useState<string>("all");
-  const { playTap, playTick } = useUiSound();
   const { panelRef, contentRef, backdropRef, requestClose } = useOriginTransition({
     originRect,
     onClose,
@@ -129,7 +127,6 @@ export default function AnalyticsModal({
   );
 
   const toggleComp = (key: string) => {
-    playTick();
     setSelected((prev) => (prev.includes(key) ? prev.filter((k) => k !== key) : [...prev, key]));
   };
 
@@ -329,7 +326,6 @@ export default function AnalyticsModal({
             type="button"
             aria-label="Close"
             onClick={() => {
-              playTap();
               requestClose();
             }}
             className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-white/60 transition-colors hover:bg-white/10 hover:text-white"
@@ -359,7 +355,6 @@ export default function AnalyticsModal({
                 onChange={(val) => {
                   const next = val as ScopeKey;
                   if (next !== effectiveScope) {
-                    playTick();
                     setScope(next);
                     if (next === "allTrimesters") {
                       setInspectedTrimester(null);
@@ -387,7 +382,6 @@ export default function AnalyticsModal({
                 <button
                   type="button"
                   onClick={() => {
-                    playTick();
                     setInspectedTrimester(null);
                     setSelected([]);
                     setRadarSubjectCode("all");
@@ -424,7 +418,6 @@ export default function AnalyticsModal({
                           type="button"
                           onClick={() => {
                             if (trimesterMode !== opt.key) {
-                              playTick();
                               setTrimesterMode(opt.key);
                             }
                           }}
@@ -470,7 +463,6 @@ export default function AnalyticsModal({
                     onChange={(val) => {
                       const next = val as TrimesterViewKey;
                       if (next !== trimesterView) {
-                        playTick();
                         setTrimesterView(next);
                       }
                     }}
@@ -505,7 +497,6 @@ export default function AnalyticsModal({
                   <button
                     type="button"
                     onClick={() => {
-                      playTick();
                       setTrimesterMode("evaluated");
                     }}
                     className="rounded-full bg-amber-400/20 px-2.5 py-0.5 font-mono text-[10px] font-bold text-amber-100 transition-colors hover:bg-amber-400/30"
@@ -662,7 +653,6 @@ export default function AnalyticsModal({
                             <tr
                               key={row.trimester}
                               onClick={() => {
-                                playTick();
                                 setInspectedTrimester(row.trimester);
                                 setSelected([]);
                                 setRadarSubjectCode("all");
@@ -778,7 +768,6 @@ export default function AnalyticsModal({
                         type="button"
                         onClick={() => {
                           if (showSplitBars) {
-                            playTick();
                             setShowSplitBars(false);
                           }
                         }}
@@ -794,7 +783,6 @@ export default function AnalyticsModal({
                         type="button"
                         onClick={() => {
                           if (!showSplitBars) {
-                            playTick();
                             setShowSplitBars(true);
                           }
                         }}
@@ -856,7 +844,6 @@ export default function AnalyticsModal({
                 <button
                   type="button"
                   onClick={() => {
-                    playTick();
                     setSelected([]);
                   }}
                   className={`inline-flex h-8 items-center justify-center rounded-full border px-3 font-mono text-xs font-bold leading-none transition-[background-color,border-color,color] ${
@@ -901,7 +888,6 @@ export default function AnalyticsModal({
                   <button
                     type="button"
                     onClick={() => {
-                      playTick();
                       setSelected([]);
                     }}
                     className="inline-flex h-8 items-center justify-center rounded-full px-2 font-mono text-[11px] font-bold text-white/55 transition-colors hover:bg-white/10 hover:text-white"
@@ -940,7 +926,6 @@ export default function AnalyticsModal({
                 onChange={(val) => {
                   const next = val as ViewKey;
                   if (next !== activeView) {
-                    playTick();
                     setView(next);
                   }
                 }}
@@ -1197,7 +1182,6 @@ export default function AnalyticsModal({
                               key={d.code ?? d.subject}
                               onClick={() => {
                                 if (d.code) {
-                                  playTick();
                                   setRadarSubjectCode(d.code);
                                   setView("radar");
                                 }
@@ -1605,7 +1589,6 @@ export default function AnalyticsModal({
                     <button
                       type="button"
                       onClick={() => {
-                        playTick();
                         setRadarSubjectCode("all");
                       }}
                       className={`rounded-full border px-2.5 py-0.5 font-mono text-[10px] font-bold transition-[background-color,border-color,color] ${
@@ -1624,7 +1607,6 @@ export default function AnalyticsModal({
                           key={s.code}
                           type="button"
                           onClick={() => {
-                            playTick();
                             setRadarSubjectCode(s.code);
                           }}
                           className={`rounded-full border px-2.5 py-0.5 font-mono text-[10px] font-bold transition-[background-color,border-color,color] ${

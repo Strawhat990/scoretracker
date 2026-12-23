@@ -26,7 +26,6 @@ import {
   updateCachedSubjectsAndPending,
   updateSubject,
 } from "@/lib/device";
-import { useUiSound } from "@/lib/sounds/useUiSound";
 import Counter from "@/components/reactbits/Counter";
 import RotatingBrandHeader from "@/components/RotatingBrandHeader";
 import TrimesterSelect from "@/components/TrimesterSelect";
@@ -314,11 +313,9 @@ function summarizeRowWeights(rows: SplitUpRowDraft[]): {
 function ColorPresetPicker({
   value,
   onChange,
-  onPick,
 }: {
   value: string;
   onChange: (hex: string) => void;
-  onPick?: () => void;
 }) {
   const normalized = value.trim().toUpperCase();
   return (
@@ -334,7 +331,6 @@ function ColorPresetPicker({
             aria-pressed={selected}
             onClick={() => {
               onChange(preset.hex);
-              onPick?.();
             }}
             className={`relative flex h-8 w-8 items-center justify-center rounded-full border transition-transform hover:scale-105 ${
               selected ? "border-white ring-2 ring-white/40 scale-105" : "border-white/20"
@@ -360,13 +356,11 @@ function SplitUpBuilder({
   rows,
   onChange,
   showPresets = false,
-  onSoundTick,
   error,
 }: {
   rows: SplitUpRowDraft[];
   onChange: (next: SplitUpRowDraft[]) => void;
   showPresets?: boolean;
-  onSoundTick?: () => void;
   error?: string | null;
 }) {
   const { totalWeight, internalWeight, endWeight } = useMemo(() => summarizeRowWeights(rows), [rows]);
@@ -379,7 +373,6 @@ function SplitUpBuilder({
   const removeRow = (id: string) => {
     if (rows.length <= 1) return;
     onChange(rows.filter((r) => r.id !== id));
-    onSoundTick?.();
   };
 
   const moveRow = (index: number, delta: -1 | 1) => {
@@ -389,7 +382,6 @@ function SplitUpBuilder({
     const [item] = copy.splice(index, 1);
     copy.splice(target, 0, item);
     onChange(copy);
-    onSoundTick?.();
   };
 
   const addRow = () => {
@@ -415,7 +407,6 @@ function SplitUpBuilder({
         subLabelPrefix: "Q",
       },
     ]);
-    onSoundTick?.();
   };
 
   return (
@@ -432,7 +423,6 @@ function SplitUpBuilder({
                 type="button"
                 onClick={() => {
                   onChange(toDraftRows(preset.components));
-                  onSoundTick?.();
                 }}
                 className="btn-press flex h-full w-full flex-col items-start rounded-xl border border-white/10 bg-[#36353B] px-3.5 py-2.5 text-left transition-colors hover:border-[#9B6BFF]/50 hover:bg-[#3F3E45]"
               >
@@ -615,7 +605,6 @@ function SplitUpBuilder({
                   checked={row.hasSubItems}
                   onChange={(e) => {
                     updateRow(row.id, { hasSubItems: e.target.checked });
-                    onSoundTick?.();
                   }}
                   className="h-3.5 w-3.5 rounded border-white/25 bg-white/10 accent-[#3B48F6] text-[#3B48F6]"
                 />
@@ -834,17 +823,45 @@ const SubjectCardRow = memo(function SubjectCardRow({
   );
 });
 
+let subjectsMountedOnce = false;
+
+function readWarmSubjectsState() {
+  if (!subjectsMountedOnce || typeof window === "undefined") return null;
+  try {
+    const savedTrimesterRaw = localStorage.getItem(TRIMESTER_KEY);
+    const parsedTrimester = savedTrimesterRaw ? Number(savedTrimesterRaw) : 1;
+    const activeTrimester =
+      Number.isInteger(parsedTrimester) && parsedTrimester >= 1 && parsedTrimester <= 12
+        ? parsedTrimester
+        : 1;
+    const subjects = IS_DEV_UI_PREVIEW
+      ? DEV_PREVIEW_SUBJECTS
+      : readDashboardCache()?.data.subjects ?? null;
+    if (!subjects) return null;
+    return { subjects, activeTrimester };
+  } catch {
+    return null;
+  }
+}
+
 export default function SubjectEditorClient({
   initialSubjects = [],
 }: {
   initialSubjects?: Subject[];
 }) {
-  const { enabled: soundEnabled, toggle: toggleSound, playTap, playTick } = useUiSound();
-
-  const [subjects, setSubjects] = useState<Subject[]>(initialSubjects);
+  const [warmInit] = useState(readWarmSubjectsState);
+  const [subjects, setSubjects] = useState<Subject[]>(
+    () => warmInit?.subjects ?? initialSubjects
+  );
   const [extraTrimesters, setExtraTrimesters] = useState<number[]>([]);
-  const [activeTrimester, setActiveTrimester] = useState<number>(1);
-  const [hydrating, setHydrating] = useState<boolean>(true);
+  const [activeTrimester, setActiveTrimester] = useState<number>(
+    () => warmInit?.activeTrimester ?? 1
+  );
+  const [hydrating, setHydrating] = useState<boolean>(() => !warmInit);
+
+  useEffect(() => {
+    subjectsMountedOnce = true;
+  }, []);
   const [hasSession, setHasSession] = useState<boolean>(true);
   const [isOffline, setIsOffline] = useState<boolean>(false);
   const [authError, setAuthError] = useState<string | null>(null);
@@ -1090,7 +1107,6 @@ export default function SubjectEditorClient({
     setActiveTrimester(nextAvailableTrimester);
     setNewTrimester(nextAvailableTrimester);
     persistTrimester(nextAvailableTrimester);
-    playTick();
   };
 
   const resetWizardForm = useCallback(
@@ -1115,7 +1131,6 @@ export default function SubjectEditorClient({
   const openWizard = (targetTrimester = activeTrimester) => {
     resetWizardForm(targetTrimester);
     setWizardOpen(true);
-    playTick();
   };
 
   const validateStep1 = (): string | null => {
@@ -1192,7 +1207,6 @@ export default function SubjectEditorClient({
       const finalCode = res.subject?.code ?? code;
       setCreatedCode(finalCode);
       setCreateStatus("done");
-      playTap();
       setBannerStatus({ status: "done", text: `Added ${finalCode} to Trimester ${newTrimester}` });
       setWizardStep(4);
     } catch (err: unknown) {
@@ -1223,7 +1237,6 @@ export default function SubjectEditorClient({
     setEditStatus("pending");
     setEditError(null);
     setConfirmPurgeInModal(false);
-    playTick();
   };
 
   const editSafetyChange = useMemo(() => {
@@ -1328,7 +1341,6 @@ export default function SubjectEditorClient({
       setActiveTrimester(editTrimester);
       persistTrimester(editTrimester);
       setEditStatus("done");
-      playTap();
       setBannerStatus({
         status: "done",
         text: `Saved changes to ${res.subject?.code ?? trimmedCode}`,
@@ -1362,7 +1374,6 @@ export default function SubjectEditorClient({
         updateCachedSubjectsAndPending(res.subjects);
       }
       await refreshSubjectsList(Array.isArray(res.subjects) ? res.subjects : undefined);
-      playTap();
       setBannerStatus({
         status: "done",
         text: `Archived ${subject.code} (marks kept safely — restore anytime)`,
@@ -1404,7 +1415,6 @@ export default function SubjectEditorClient({
       await refreshSubjectsList(Array.isArray(res.subjects) ? res.subjects : undefined);
       setActiveTrimester(subject.trimester);
       persistTrimester(subject.trimester);
-      playTap();
       setBannerStatus({ status: "done", text: `Restored ${subject.code} to Trimester ${subject.trimester}` });
     } catch (err: unknown) {
       if (
@@ -1437,7 +1447,6 @@ export default function SubjectEditorClient({
         updateCachedSubjectsAndPending(res.subjects, undefined, undefined, subject.code);
       }
       await refreshSubjectsList(Array.isArray(res.subjects) ? res.subjects : undefined);
-      playTap();
       setBannerStatus({ status: "done", text: `Permanently deleted ${subject.code}` });
       setPurgeTarget(null);
       if (editingSubject?.code === subject.code) {
@@ -1484,7 +1493,6 @@ export default function SubjectEditorClient({
       setActiveTrimester(1);
       persistTrimester(1);
       setResetStatus("done");
-      playTap();
       setBannerStatus({ status: "done", text: "Restored default MBA curriculum" });
       setResetModalOpen(false);
     } catch (err: unknown) {
@@ -1541,18 +1549,6 @@ export default function SubjectEditorClient({
           <div className="flex items-center gap-2">
             <button
               type="button"
-              onClick={toggleSound}
-              aria-pressed={soundEnabled}
-              className="btn-press inline-flex h-8 items-center gap-1.5 rounded-full border border-white/15 bg-white/[0.05] px-3 font-mono text-[11px] text-white/65 transition-colors hover:border-white/25 hover:bg-white/10 hover:text-white"
-            >
-              <span
-                className={`h-1.5 w-1.5 rounded-full ${soundEnabled ? "bg-emerald-400" : "bg-white/30"}`}
-              />
-              Sound {soundEnabled ? "On" : "Off"}
-            </button>
-
-            <button
-              type="button"
               onClick={(e) => {
                 setResetOrigin(captureOriginRect(e.currentTarget));
                 setResetStatus("pending");
@@ -1566,9 +1562,6 @@ export default function SubjectEditorClient({
           </div>
         </div>
 
-        <p className="mb-1.5 font-mono text-xs uppercase tracking-widest text-white/40">
-          MBA · Curriculum &amp; Split-up Editor
-        </p>
         <div className="flex flex-wrap items-end justify-between gap-3">
           <div>
             <h1 className="font-display text-[26px] font-extrabold leading-none tracking-[-0.025em] text-white sm:text-3xl">
@@ -1759,7 +1752,6 @@ export default function SubjectEditorClient({
                 setStep2Error(null);
               }
               setWizardStep(next);
-              playTick();
             }}
             backButtonText="Back"
             nextButtonText="Continue"
@@ -1914,7 +1906,6 @@ export default function SubjectEditorClient({
                   <ColorPresetPicker
                     value={newColorHex}
                     onChange={setNewColorHex}
-                    onPick={playTick}
                   />
                 </div>
 
@@ -1938,7 +1929,6 @@ export default function SubjectEditorClient({
                   setStep2Error(null);
                 }}
                 showPresets={true}
-                onSoundTick={playTick}
                 error={step2Error}
               />
             </Step>
@@ -2272,7 +2262,6 @@ export default function SubjectEditorClient({
                 <ColorPresetPicker
                   value={editColorHex}
                   onChange={setEditColorHex}
-                  onPick={playTick}
                 />
               </div>
 
@@ -2302,7 +2291,6 @@ export default function SubjectEditorClient({
                   setEditError(null);
                 }}
                 showPresets={false}
-                onSoundTick={playTick}
                 error={editError}
               />
 

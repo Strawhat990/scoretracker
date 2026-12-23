@@ -769,3 +769,31 @@ describe("RotatingBrandHeader integration", () => {
     }
   });
 });
+
+describe("Site-wide skeleton parity and warm SPA hydration", () => {
+  it("keeps all route skeletons aligned with live layouts without stale labels or motion/react", () => {
+    const skeletonsSrc = fs.readFileSync(
+      path.join(process.cwd(), "components", "PageSkeletons.tsx"),
+      "utf8"
+    );
+    expect(skeletonsSrc).not.toContain("Developed by");
+    expect(skeletonsSrc).not.toContain("Track CIA, class participation");
+    expect(skeletonsSrc).not.toContain("MBA · Grade Tracker");
+    expect(skeletonsSrc).not.toContain("motion/react");
+    expect(skeletonsSrc).toContain("w-[164px]");
+    expect(skeletonsSrc).toContain("pb-36");
+    expect(skeletonsSrc).toContain("max-w-2xl");
+    expect(skeletonsSrc).toContain("StaticBrandMark");
+
+    const dashboardSrc = fs.readFileSync(
+      path.join(process.cwd(), "components", "DashboardClient.tsx"),
+      "utf8"
+    );
+    const subjectsSrc = fs.readFileSync(
+      path.join(process.cwd(), "components", "SubjectEditorClient.tsx"),
+      "utf8"
+    );
+    expect(dashboardSrc).toContain("dashboardMountedOnce");
+    expect(subjectsSrc).toContain("subjectsMountedOnce");
+  });
+});

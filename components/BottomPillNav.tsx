@@ -4,7 +4,6 @@ import dynamic from 'next/dynamic';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import type { PillNavItem } from '@/components/reactbits/PillNav';
-import { useUiSound } from '@/lib/sounds/useUiSound';
 
 const PillNav = dynamic(() => import('@/components/reactbits/PillNav'), {
   ssr: false,
@@ -43,7 +42,6 @@ export function normalizeNavHref(pathname: string | null): string | undefined {
 
 export default function BottomPillNav() {
   const pathname = usePathname();
-  const { playTap } = useUiSound();
 
   if (pathname?.startsWith('/admin')) {
     return null;
@@ -60,7 +58,6 @@ export default function BottomPillNav() {
         items={NAV_ITEMS}
         activeHref={activeHref ?? ''}
         defaultActiveIndex={-1}
-        onItemClick={() => playTap()}
         linkComponent={Link}
         theme="dark"
         layout="split"

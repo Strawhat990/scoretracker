@@ -19,6 +19,72 @@ function SegmentSkeleton({
   );
 }
 
+function StaticBrandMark({
+  size = "md",
+  showSubtitle = false,
+  centered = false,
+  className = "",
+}: {
+  size?: "md" | "sm";
+  showSubtitle?: boolean;
+  centered?: boolean;
+  className?: string;
+}) {
+  const isSm = size === "sm";
+
+  return (
+    <div
+      className={`flex min-w-0 items-center ${isSm ? "gap-2.5" : "gap-3"} ${
+        centered ? "justify-center" : ""
+      } ${className}`}
+    >
+      <span
+        aria-hidden="true"
+        className={`inline-flex shrink-0 items-center justify-center border border-white/[0.1] bg-[#2C2B30] shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] ${
+          isSm ? "h-8 w-8 rounded-lg" : "h-10 w-10 rounded-xl"
+        }`}
+      >
+        <svg
+          viewBox="0 0 256 256"
+          className={isSm ? "h-[18px] w-[18px]" : "h-[22px] w-[22px]"}
+          fill="#9B6BFF"
+          aria-hidden="true"
+        >
+          <path d="M128 24 A104 104 0 1 1 24 128 H58 A70 70 0 1 0 128 58 Z" />
+          <path d="M30.27 92.43 A104 104 0 0 1 92.43 30.27 L100.64 52.82 A80 80 0 0 0 52.82 100.64 Z" />
+          <path d="M80 152 L88 144 L112 168 L104 176 Z" />
+          <path d="M98 134 L134 98 L166.78 89.22 L158 122 L122 158 Z" />
+        </svg>
+      </span>
+
+      <div
+        className={`flex min-w-0 flex-col justify-center ${
+          showSubtitle ? "gap-1" : ""
+        } ${centered ? "items-start" : ""}`}
+      >
+        <div
+          className={`flex flex-nowrap items-center font-display font-extrabold leading-none tracking-[-0.025em] text-white ${
+            isSm
+              ? "gap-1.5 text-[16px] sm:text-[18px]"
+              : "gap-1.5 text-[19px] sm:gap-2 sm:text-[23px]"
+          }`}
+        >
+          <span className="shrink-0">Track</span>
+          <span className="inline-flex shrink-0 items-center justify-center whitespace-nowrap rounded-[0.3em] bg-[#9B6BFF] px-[0.34em] py-[0.1em] font-display font-extrabold leading-none tracking-[-0.02em] text-white">
+            Grades
+          </span>
+        </div>
+
+        {showSubtitle && (
+          <p className="truncate font-mono text-[10px] leading-none tracking-wide text-white/45">
+            by <span className="text-white/75">Philip Samuel Rajan A Y</span> · MBAJ · MBAL4
+          </p>
+        )}
+      </div>
+    </div>
+  );
+}
+
 export function DashboardSkeleton({
   initialSubjects = [],
 }: {
@@ -30,60 +96,36 @@ export function DashboardSkeleton({
     <main
       aria-busy="true"
       aria-label="Loading dashboard"
-      className="mx-auto min-h-screen max-w-2xl px-4 pb-28 pt-6 sm:px-6 lg:max-w-6xl lg:px-8"
+      className="mx-auto min-h-screen max-w-2xl px-4 pb-36 pt-6 sm:px-6 lg:max-w-6xl lg:px-8"
     >
-      {/* Top Author Badge */}
-      <div className="mb-6 flex justify-center lg:justify-start">
-        <div className="inline-flex max-w-full flex-wrap items-center justify-center gap-x-2 gap-y-1 rounded-2xl border border-white/15 bg-white/[0.05] px-3.5 py-1.5 shadow-lg backdrop-blur-md sm:rounded-full sm:px-4">
-          <span className="inline-flex items-center gap-2">
-            <span className="relative flex h-2 w-2 shrink-0">
-              <span className="relative inline-flex h-2 w-2 rounded-full bg-emerald-400" />
-            </span>
-            <span className="text-[11px] font-medium uppercase tracking-wider text-white/50">
-              Developed by
-            </span>
-            <span className="font-mono text-xs font-bold tracking-tight text-white">
-              Philip Samuel Rajan A Y
-            </span>
-          </span>
-          <span className="rounded-full border border-[#9B6BFF]/45 bg-[#9B6BFF]/20 px-2 py-0.5 font-mono text-[10px] font-semibold text-[#F4F4F6]">
-            MBAJ · MBAL4
-          </span>
-        </div>
-      </div>
-
       <div className="lg:grid lg:grid-cols-[1fr_300px] lg:gap-8 xl:grid-cols-[1fr_320px]">
         <div className="min-w-0">
-          <header className="mb-6">
-            <p className="mb-1.5 font-mono text-xs uppercase tracking-widest text-white/40">
-              MBA · Trimester 1
-            </p>
-            <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-              <h1 className="flex items-center gap-2 whitespace-nowrap font-display text-[19px] font-extrabold leading-none tracking-[-0.025em] text-white sm:text-[23px]">
-                <span>Track</span>
-                <span className="inline-flex items-center justify-center rounded-[0.3em] bg-[#9B6BFF] px-[0.34em] py-[0.1em] text-white">
-                  Grades
-                </span>
-              </h1>
-              <div className="skeleton h-7 w-28 rounded-full" />
+          <header className="relative z-30 mb-6">
+            {/* Row 1: Brand header + profile chip */}
+            <div className="flex items-center justify-between gap-3 border-b border-white/[0.07] pb-4">
+              <StaticBrandMark size="md" showSubtitle />
+              <div className="skeleton h-9 w-[124px] shrink-0 rounded-full sm:w-[152px]" />
             </div>
-            <p className="mt-2.5 text-sm text-white/50">
-              Track CIA, class participation, and end semester marks with live grade analytics.
-            </p>
 
-            {/* Toolbar matching TrimesterSelect dropdown + Analytics / Sync / Edit / Sound */}
-            <div className="mt-5 flex flex-wrap items-center justify-between gap-3.5">
-              <div className="skeleton h-9 w-[138px] rounded-[10px]" />
-              <div className="flex flex-wrap items-center gap-2">
-                <div className="skeleton h-9 w-24 rounded-[10px]" />
-                <div className="skeleton h-9 w-28 rounded-[10px]" />
-                <div className="skeleton h-9 w-24 rounded-[10px]" />
-                <div className="skeleton h-9 w-20 rounded-full" />
+            {/* Row 2: Calm summary + trimester dropdown */}
+            <div className="mt-5 flex flex-wrap items-end justify-between gap-3">
+              <div className="min-w-0">
+                <div className="skeleton h-7 w-20 rounded-md lg:hidden" />
+                <div className="skeleton hidden h-3.5 w-24 rounded lg:block" />
               </div>
+              <div className="skeleton h-9 w-[164px] shrink-0 rounded-[10px]" />
+            </div>
+
+            {/* Row 3: Uniform h-9 action row + Google sign-in slot */}
+            <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.06] pb-5">
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="skeleton h-9 w-[98px] rounded-[10px]" />
+                <div className="skeleton h-9 w-[82px] rounded-[10px]" />
+                <div className="skeleton h-9 w-[124px] rounded-[10px]" />
+              </div>
+              <div className="skeleton h-9 w-[164px] shrink-0 rounded-[10px]" />
             </div>
           </header>
-
-          <div className="ledger-rule mb-6" />
 
           {/* Subject Card Skeletons */}
           <div className="space-y-3">
@@ -130,9 +172,8 @@ export function DashboardSkeleton({
         {/* Right Sidebar Skeleton */}
         <aside className="hidden lg:block">
           <div className="space-y-4">
-            {/* BorderGlow Overall Card */}
-            <div className="glass-card--static rounded-[20px] border-white/10 p-5">
-              <div className="skeleton mb-2 h-2.5 w-28 rounded" />
+            {/* Overall Card */}
+            <div className="glass-card--static rounded-[20px] bg-[#2C2B30] p-5">
               <div className="skeleton mb-3 h-4 w-32 rounded" />
               <div className="mb-3 flex items-end gap-2">
                 <div className="skeleton h-10 w-24 rounded-xl" />
@@ -158,10 +199,11 @@ export function DashboardSkeleton({
               </div>
             </div>
 
-            {/* Quick Actions Card */}
+            {/* Quick Actions Card (4 actions matching DashboardClient) */}
             <div className="glass-card--static rounded-2xl p-4">
               <div className="skeleton mb-3 h-2.5 w-24 rounded" />
               <div className="space-y-2">
+                <div className="skeleton h-10 w-full rounded-xl" />
                 <div className="skeleton h-10 w-full rounded-xl" />
                 <div className="skeleton h-10 w-full rounded-xl" />
                 <div className="skeleton h-10 w-full rounded-xl" />
@@ -212,19 +254,19 @@ export function SubjectsSkeleton() {
       className="mx-auto min-h-screen max-w-4xl px-4 pb-28 pt-6 sm:px-6"
     >
       <header className="mb-6">
-        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-          <div className="skeleton h-8 w-32 rounded-full" />
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-2.5">
+          <div className="flex min-w-0 items-center gap-2.5">
+            <StaticBrandMark size="sm" />
+            <span className="hidden h-4 w-px bg-white/10 sm:inline-block" aria-hidden="true" />
+            <div className="skeleton h-8 w-20 shrink-0 rounded-full" />
+          </div>
           <div className="flex items-center gap-2">
-            <div className="skeleton h-8 w-24 rounded-full" />
             <div className="skeleton h-8 w-44 rounded-full" />
           </div>
         </div>
-        <p className="mb-1.5 font-mono text-xs uppercase tracking-widest text-white/40">
-          MBA · Curriculum &amp; Split-up Editor
-        </p>
         <div className="flex flex-wrap items-end justify-between gap-3">
           <div>
-            <h1 className="font-display text-2xl font-extrabold leading-none tracking-[-0.025em] text-white sm:text-3xl">
+            <h1 className="font-display text-[26px] font-extrabold leading-none tracking-[-0.025em] text-white sm:text-3xl">
               Subjects &amp; Split-ups
             </h1>
             <div className="skeleton mt-2.5 h-4 w-72 max-w-full rounded" />
@@ -236,7 +278,7 @@ export function SubjectsSkeleton() {
       <div className="ledger-rule mb-5" />
 
       <div className="mb-7 flex flex-wrap items-center justify-between gap-4">
-        <div className="skeleton h-9 w-[138px] rounded-[10px]" />
+        <div className="skeleton h-9 w-[164px] rounded-[10px]" />
       </div>
 
       <div className="mb-3 flex items-center justify-between">
@@ -257,13 +299,13 @@ export function SupportSkeleton() {
       className="mx-auto min-h-screen max-w-3xl px-4 pb-28 pt-6 sm:px-6"
     >
       <header className="mb-6">
-        <div className="mb-3 flex items-center justify-between gap-2">
-          <div className="skeleton h-8 w-32 rounded-full" />
-          <div className="skeleton h-8 w-24 rounded-full" />
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-2.5">
+          <div className="flex min-w-0 items-center gap-2.5">
+            <StaticBrandMark size="sm" />
+            <span className="hidden h-4 w-px bg-white/10 sm:inline-block" aria-hidden="true" />
+            <div className="skeleton h-8 w-20 shrink-0 rounded-full" />
+          </div>
         </div>
-        <p className="mb-1.5 font-mono text-xs uppercase tracking-widest text-white/40">
-          MBA · Help &amp; Queries
-        </p>
         <h1 className="font-display text-[26px] font-extrabold leading-none tracking-[-0.025em] text-white sm:text-3xl">
           Support
         </h1>
@@ -337,10 +379,10 @@ export function RecoverSkeleton() {
       className="mx-auto flex min-h-screen max-w-lg flex-col items-center justify-center px-4 pb-28"
     >
       <div className="mb-8 text-center">
-        <p className="mb-2 font-mono text-xs uppercase tracking-widest text-white/40">
-          MBA · Grade Tracker
-        </p>
-        <h1 className="font-display text-2xl font-extrabold tracking-[-0.025em] text-white sm:text-[26px]">Recover Your Data</h1>
+        <StaticBrandMark size="sm" centered className="mb-3" />
+        <h1 className="font-display text-2xl font-extrabold tracking-[-0.025em] text-white sm:text-[26px]">
+          Recover Your Data
+        </h1>
         <p className="mx-auto mt-2 max-w-sm text-sm text-white/50">
           Verify ownership with your Registration No. + Recovery PIN or your Backup Recovery Key.
         </p>
@@ -358,7 +400,8 @@ export function AdminSkeleton() {
       className="mx-auto min-h-screen max-w-6xl px-4 pb-16 pt-6 sm:px-6 lg:px-8"
     >
       <header className="mb-6 flex flex-wrap items-center justify-between gap-4">
-        <div className="space-y-2">
+        <div className="space-y-1.5">
+          <StaticBrandMark size="sm" />
           <div className="skeleton h-3 w-48 rounded" />
           <div className="skeleton h-8 w-72 max-w-full rounded-lg" />
         </div>
@@ -426,40 +469,45 @@ export function AnalyticsModalSkeleton() {
     <div
       role="status"
       aria-label="Loading analytics"
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-3 backdrop-blur-md sm:p-6"
+      className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4"
     >
-      <div className="glass-panel w-full max-w-5xl rounded-3xl p-5 shadow-2xl sm:p-6">
-        <div className="mb-5 flex items-center justify-between gap-4">
-          <div className="space-y-1.5">
-            <div className="skeleton h-3 w-28 rounded" />
-            <div className="skeleton h-6 w-48 rounded-md" />
+      <div className="absolute inset-0 bg-black/70" />
+      <div className="glass-card--static relative flex max-h-[92dvh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-white/10 bg-[#2C2B30]/98 shadow-2xl">
+        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-white/[0.07] px-4 py-3 sm:px-5">
+          <div className="min-w-0 space-y-1">
+            <h2 className="font-serif text-lg font-bold tracking-tight text-white">
+              Performance Analytics
+            </h2>
+            <div className="skeleton h-3 w-52 max-w-full rounded" />
           </div>
-          <div className="skeleton h-9 w-9 rounded-full" />
+          <div className="skeleton h-8 w-8 shrink-0 rounded-full" />
         </div>
 
-        <div className="mb-5 flex flex-wrap items-end justify-between gap-4">
-          <div className="flex flex-wrap gap-1.5">
-            {[1, 2, 3, 4, 5].map((i) => (
-              <div key={i} className="skeleton h-8 w-16 rounded-full" />
+        <div className="space-y-3.5 px-4 py-3.5 sm:px-5 sm:py-4">
+          <div className="flex flex-wrap items-end justify-between gap-3">
+            <div className="flex flex-wrap gap-1.5">
+              {[1, 2, 3, 4, 5].map((i) => (
+                <div key={i} className="skeleton h-8 w-14 rounded-full" />
+              ))}
+            </div>
+            <SegmentSkeleton slots={3} widthClass="w-56" />
+          </div>
+
+          <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
+            {[1, 2, 3].map((i) => (
+              <div
+                key={i}
+                className={`glass-card--static rounded-xl p-3 ${i === 3 ? "col-span-2 sm:col-span-1" : ""}`}
+              >
+                <div className="skeleton h-3 w-20 rounded" />
+                <div className="skeleton mt-2 h-6 w-14 rounded" />
+                <div className="skeleton mt-1.5 h-2.5 w-24 rounded" />
+              </div>
             ))}
           </div>
-          <SegmentSkeleton slots={3} widthClass="w-64" />
-        </div>
 
-        <div className="mb-5 grid grid-cols-2 gap-2.5 sm:grid-cols-3">
-          {[1, 2, 3].map((i) => (
-            <div
-              key={i}
-              className={`glass-card--static rounded-xl p-3.5 ${i === 3 ? "col-span-2 sm:col-span-1" : ""}`}
-            >
-              <div className="skeleton h-3 w-20 rounded" />
-              <div className="skeleton mt-2 h-7 w-16 rounded" />
-              <div className="skeleton mt-1.5 h-3 w-28 rounded" />
-            </div>
-          ))}
+          <div className="skeleton h-56 w-full rounded-xl sm:h-60" />
         </div>
-
-        <div className="skeleton h-64 w-full rounded-2xl" />
       </div>
     </div>
   );

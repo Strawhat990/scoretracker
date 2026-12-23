@@ -1,7 +1,6 @@
 "use client";
 
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
-import { useUiSound } from "@/lib/sounds/useUiSound";
 
 export interface TrimesterSelectAction {
   label: string;
@@ -66,7 +65,6 @@ export default function TrimesterSelect({
   const actionRef = useRef<HTMLButtonElement | null>(null);
   const pendingFocusRef = useRef<"selected" | "first" | "last" | null>(null);
   const listboxId = useId();
-  const { playTap, playTick } = useUiSound();
 
   const sortedTrimesters = useMemo(() => {
     const unique = [...new Set(trimesters)].sort((a, b) => a - b);
@@ -156,7 +154,6 @@ export default function TrimesterSelect({
     if (e.key === "ArrowDown") {
       e.preventDefault();
       if (!open) {
-        playTap();
         pendingFocusRef.current = "selected";
         setOpenState(true);
       } else {
@@ -165,7 +162,6 @@ export default function TrimesterSelect({
     } else if (e.key === "ArrowUp") {
       e.preventDefault();
       if (!open) {
-        playTap();
         pendingFocusRef.current = "last";
         setOpenState(true);
       } else {
@@ -202,7 +198,6 @@ export default function TrimesterSelect({
 
   const handleSelectTrimester = (t: number) => {
     if (t !== value) {
-      playTick();
       onChange(t);
     }
     setOpenState(false, true);
@@ -210,7 +205,6 @@ export default function TrimesterSelect({
 
   const handleActionClick = () => {
     if (!action || action.disabled) return;
-    playTick();
     setOpenState(false, true);
     action.onSelect();
   };
@@ -249,7 +243,6 @@ export default function TrimesterSelect({
           aria-label={`${ariaLabel}: ${triggerLabel}`}
           onClick={() => {
             if (disabled) return;
-            playTap();
             setOpenState(!open);
           }}
           onKeyDown={handleTriggerKeyDown}

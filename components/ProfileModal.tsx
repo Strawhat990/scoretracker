@@ -16,7 +16,6 @@ import {
   unlinkGoogleAccount,
   updateProfileDetails,
 } from "@/lib/device";
-import { useUiSound } from "@/lib/sounds/useUiSound";
 import { signOutFirebaseSilently } from "@/lib/firebaseClient";
 import { IS_DEV_UI_PREVIEW } from "@/lib/previewData";
 import GoogleIcon from "@/components/GoogleIcon";
@@ -192,8 +191,6 @@ export default function ProfileModal({
   const [confirmUnlink, setConfirmUnlink] = useState(false);
   const [confirmSignOut, setConfirmSignOut] = useState(false);
 
-  const { playTap, playTick } = useUiSound();
-
   const closeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const savedPayloadRef = useRef<{
     name: string;
@@ -227,7 +224,6 @@ export default function ProfileModal({
       requestClose({ force: true, afterClose: commitSavedIfPending });
       return;
     }
-    playTap();
     requestClose();
   }
 
@@ -271,7 +267,6 @@ export default function ProfileModal({
   }
 
   function discardDraft() {
-    playTap();
     setName(defaultName);
     setRegNo(defaultRegNo);
     setDraftRestored(false);
@@ -303,7 +298,6 @@ export default function ProfileModal({
     if (!validateStepAt(current)) return;
     setErrorMsg("");
     if (status === "error") setStatus("idle");
-    playTick();
     setActiveStep(current + 1);
   }
 
@@ -334,7 +328,6 @@ export default function ProfileModal({
       return;
     }
 
-    playTap();
     setStatus("loading");
     setErrorMsg("");
 
@@ -547,7 +540,6 @@ export default function ProfileModal({
             onClick: () => {
               setErrorMsg("");
               if (status === "error") setStatus("idle");
-              playTick();
             },
           }}
           nextButtonProps={{
@@ -575,7 +567,6 @@ export default function ProfileModal({
             setErrorMsg("");
             if (status === "error") setStatus("idle");
             setActiveStep(next);
-            playTick();
           }}
           onFinalStepCompleted={() => {
             void handleSave();
@@ -722,7 +713,6 @@ export default function ProfileModal({
                 <button
                   type="button"
                   onClick={() => {
-                    playTick();
                     setActiveStep(2);
                   }}
                   className="shrink-0 font-mono text-[10px] underline hover:text-white"

@@ -8,14 +8,11 @@ import Counter from "@/components/reactbits/Counter";
 import RotatingBrandHeader from "@/components/RotatingBrandHeader";
 import TrimesterSelect from "@/components/TrimesterSelect";
 import StatusMark, { type StatusMarkStatus } from "@/components/reactbits/StatusMark";
-import { useUiSound } from "@/lib/sounds/useUiSound";
 
 const SidebarOverallCard = memo(function SidebarOverallCard({
-  trimester,
   overall,
   subjectCount,
 }: {
-  trimester: number;
   overall: number;
   subjectCount: number;
 }) {
@@ -24,9 +21,6 @@ const SidebarOverallCard = memo(function SidebarOverallCard({
       className="glass-card--static rounded-[20px] bg-[#2C2B30] p-5 sidebar-enter"
       style={{ ["--delay" as string]: "80ms" }}
     >
-      <p className="mb-1 font-mono text-[10px] uppercase tracking-widest text-white/45">
-        MBA · Trimester {trimester}
-      </p>
       <p className="font-serif text-[13px] font-semibold text-white/65 mb-3">Overall Average</p>
       <div className="flex items-end gap-1.5 mb-3">
         <Counter
@@ -199,6 +193,61 @@ function mergeMarksPatch(
   };
 }
 
+let dashboardMountedOnce = false;
+
+function readWarmDashboardState() {
+  if (!dashboardMountedOnce || typeof window === "undefined") return null;
+  try {
+    const search = window.location.search || "";
+    if (/(?:^|[?&])auth=/.test(search) || /(?:^|[?&])startGoogle=1/.test(search)) {
+      return null;
+    }
+    if (hasPendingFirebaseRedirect()) return null;
+
+    const savedTrimesterRaw = localStorage.getItem(TRIMESTER_KEY);
+    const parsedTrimester = savedTrimesterRaw ? Number(savedTrimesterRaw) : 1;
+    const savedTrimester =
+      Number.isInteger(parsedTrimester) && parsedTrimester >= 1 ? parsedTrimester : 1;
+
+    const savedOpen = readJsonStorage<unknown>(OPEN_SUBJECTS_KEY, []);
+    const openSubjects = Array.isArray(savedOpen)
+      ? savedOpen.filter((x): x is string => typeof x === "string")
+      : [];
+
+    const snapshot = IS_DEV_UI_PREVIEW
+      ? DEV_PREVIEW_DASHBOARD
+      : readDashboardCache()?.data ?? null;
+    if (!snapshot) return null;
+
+    const owner = localStorage.getItem(PENDING_OWNER_KEY);
+    const draftsMatch = !owner || owner === snapshot.profileId;
+    const pendingMarks = draftsMatch
+      ? readPlainObjectStorage<PendingMarksDrafts>(PENDING_MARKS_KEY, {})
+      : {};
+    const pendingExtra = draftsMatch
+      ? readPlainObjectStorage<PendingExtraDrafts>(PENDING_EXTRA_KEY, {})
+      : {};
+    const reconciled = reconcileDashboardData(snapshot, pendingMarks, pendingExtra);
+
+    const available = [...new Set(reconciled.subjects.map((s) => s.trimester))].sort(
+      (a, b) => a - b
+    );
+    const trimester =
+      available.length === 0 || available.includes(savedTrimester)
+        ? savedTrimester
+        : available[0];
+
+    return {
+      snapshot,
+      reconciled,
+      trimester,
+      openSubjects,
+    };
+  } catch {
+    return null;
+  }
+}
+
 export default function DashboardClient({
   initialSubjects = [],
   initialGoogleAuthEnabled = false,
@@ -208,7 +257,8 @@ export default function DashboardClient({
   initialGoogleAuthEnabled?: boolean;
   initialGoogleAuthProvider?: "firebase" | "oauth" | "disabled";
 }) {
-  const [loading, setLoading] = useState(true);
+  const [warmInit] = useState(readWarmDashboardState);
+  const [loading, setLoading] = useState(() => !warmInit);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [loadErrorIsNetwork, setLoadErrorIsNetwork] = useState(false);
   const [resetConfirm, setResetConfirm] = useState(false);
@@ -216,10 +266,10 @@ export default function DashboardClient({
   const [serverSyncedOnce, setServerSyncedOnce] = useState(false);
   const [isOffline, setIsOffline] = useState(false);
   const [syncNotice, setSyncNotice] = useState<string | null>(null);
-  const [profileId, setProfileId] = useState<string | null>(null);
-  const [allSubjects, setAllSubjects] = useState<Subject[]>(initialSubjects);
-  const [marks, setMarks] = useState<MarksMap>({});
-  const [extraMarks, setExtraMarks] = useState<ExtraMarksMap>(() => createEmptyExtraMarksMap());
+  const [profileId, setProfileId] = useState<string | null>(() => warmInit?.snapshot.profileId ?? null);
+  const [allSubjects, setAllSubjects] = useState<Subject[]>(() => warmInit?.reconciled.subjects ?? initialSubjects);
+  const [marks, setMarks] = useState<MarksMap>(() => warmInit?.reconciled.marksMap ?? {});
+  const [extraMarks, setExtraMarks] = useState<ExtraMarksMap>(() => warmInit?.reconciled.extraMap ?? createEmptyExtraMarksMap());
   const [syncOpen, setSyncOpen] = useState(false);
   const [syncOrigin, setSyncOrigin] = useState<OriginRect | null>(null);
   const [profileModalOpen, setProfileModalOpen] = useState(false);
@@ -230,14 +280,14 @@ export default function DashboardClient({
   }>({ mode: "onboarding", initialStep: 1 });
   const [analyticsOpen, setAnalyticsOpen] = useState(false);
   const [analyticsOrigin, setAnalyticsOrigin] = useState<OriginRect | null>(null);
-  const [profileName, setProfileName] = useState<string | null>(null);
-  const [profileRegNo, setProfileRegNo] = useState<string | null>(null);
-  const [hasRecoveryPin, setHasRecoveryPin] = useState(false);
-  const [hasRecoveryKey, setHasRecoveryKey] = useState(false);
+  const [profileName, setProfileName] = useState<string | null>(() => warmInit?.snapshot.profile.name ?? null);
+  const [profileRegNo, setProfileRegNo] = useState<string | null>(() => warmInit?.snapshot.profile.reg_no ?? null);
+  const [hasRecoveryPin, setHasRecoveryPin] = useState(() => Boolean(warmInit?.snapshot.profile.hasRecoveryPin));
+  const [hasRecoveryKey, setHasRecoveryKey] = useState(() => Boolean(warmInit?.snapshot.profile.hasRecoveryKey));
   const [googleAuthEnabled, setGoogleAuthEnabled] = useState(initialGoogleAuthEnabled);
   const [googleAuthProvider, setGoogleAuthProvider] = useState<"firebase" | "oauth" | "disabled">(initialGoogleAuthProvider);
-  const [googleLinked, setGoogleLinked] = useState(false);
-  const [googleEmail, setGoogleEmail] = useState<string | null>(null);
+  const [googleLinked, setGoogleLinked] = useState(() => Boolean(warmInit?.snapshot.profile.googleLinked));
+  const [googleEmail, setGoogleEmail] = useState<string | null>(() => warmInit?.snapshot.profile.googleEmail ?? null);
   const [googleConflictOpen, setGoogleConflictOpen] = useState(false);
   const [googleRedirecting, setGoogleRedirecting] = useState(false);
   const [googleNudgeDismissed, setGoogleNudgeDismissed] = useState(false);
@@ -248,10 +298,13 @@ export default function DashboardClient({
   } | null>(null);
   const [pinNudgeDismissed, setPinNudgeDismissed] = useState<boolean>(false);
   const [saveState, setSaveState] = useState<SaveState>("idle");
-  const [trimester, setTrimester] = useState<number>(1);
+  const [trimester, setTrimester] = useState<number>(() => warmInit?.trimester ?? 1);
   const [trimesterOpen, setTrimesterOpen] = useState(false);
-  const [openSubjects, setOpenSubjects] = useState<string[]>([]);
-  const { playTap } = useUiSound();
+  const [openSubjects, setOpenSubjects] = useState<string[]>(() => warmInit?.openSubjects ?? []);
+
+  useEffect(() => {
+    dashboardMountedOnce = true;
+  }, []);
 
   // Warm modal chunks on browser idle so first click / touch never flashes a loading fallback
   useEffect(() => {
@@ -1860,7 +1913,6 @@ export default function DashboardClient({
             onMouseEnter={preloadProfileModal}
             onFocus={preloadProfileModal}
             onClick={(e) => {
-              playTap();
               openProfileModal(1, undefined, captureOriginRect(e.currentTarget));
             }}
             title={
@@ -1910,12 +1962,8 @@ export default function DashboardClient({
               </span>
               <span className="font-mono text-xs text-white/40">/100</span>
             </div>
-            <p className="mt-1 font-mono text-[11px] uppercase tracking-wider text-white/45 lg:mt-0">
-              MBA · Trimester {trimester} · {subjects.length}{" "}
-              {subjects.length === 1 ? "subject" : "subjects"}
-              <span className="hidden text-white/55 lg:inline">
-                {" "}· Avg <span className="font-semibold tabular-nums text-white/85">{overall.toFixed(1)}</span>/100
-              </span>
+            <p className="mt-1 hidden font-mono text-[11px] uppercase tracking-wider text-white/55 lg:mt-0 lg:block">
+              Avg <span className="font-semibold tabular-nums text-white/85">{overall.toFixed(1)}</span>/100
             </p>
           </div>
 
@@ -1940,7 +1988,6 @@ export default function DashboardClient({
               onMouseEnter={preloadAnalyticsModal}
               onFocus={preloadAnalyticsModal}
               onClick={(e) => {
-                playTap();
                 setAnalyticsOrigin(captureOriginRect(e.currentTarget));
                 setAnalyticsOpen(true);
               }}
@@ -1956,7 +2003,6 @@ export default function DashboardClient({
               onMouseEnter={preloadSyncModal}
               onFocus={preloadSyncModal}
               onClick={(e) => {
-                playTap();
                 setSyncOrigin(captureOriginRect(e.currentTarget));
                 setSyncOpen(true);
               }}
@@ -1973,7 +2019,6 @@ export default function DashboardClient({
             </button>
             <Link
               href="/subjects"
-              onClick={() => playTap()}
               className="btn-press inline-flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-[10px] border border-white/[0.1] bg-[#2C2B30] px-3.5 text-xs font-medium text-[#F4F4F6] transition-[background-color,border-color,color,transform] hover:border-white/25 hover:bg-[#36353B]"
             >
               <svg aria-hidden="true" className="h-3.5 w-3.5 shrink-0 text-[#B794FF]" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
@@ -1990,7 +2035,6 @@ export default function DashboardClient({
               onMouseEnter={googleLinked ? preloadProfileModal : undefined}
               onFocus={googleLinked ? preloadProfileModal : undefined}
               onClick={(e) => {
-                playTap();
                 if (googleLinked) {
                   openProfileModal(1, "edit", captureOriginRect(e.currentTarget));
                 } else {
@@ -2193,7 +2237,6 @@ export default function DashboardClient({
               type="button"
               disabled={googleRedirecting}
               onClick={() => {
-                playTap();
                 void handleDirectGoogleSignIn();
               }}
               className="btn-press inline-flex h-9 items-center justify-center gap-2 rounded-xl border border-white/20 bg-white/[0.08] px-3.5 text-xs font-semibold text-white transition-colors hover:border-white/35 hover:bg-white/[0.14] disabled:opacity-50"
@@ -2233,7 +2276,6 @@ export default function DashboardClient({
               onMouseEnter={preloadProfileModal}
               onFocus={preloadProfileModal}
               onClick={(e) => {
-                playTap();
                 openProfileModal(3, undefined, captureOriginRect(e.currentTarget));
               }}
               className="inline-flex h-8 items-center justify-center rounded-full border border-[#3B48F6]/60 bg-[#3B48F6] px-3.5 font-mono text-[11px] font-semibold text-white hover:bg-[#303CE0]"
@@ -2284,7 +2326,6 @@ export default function DashboardClient({
           </p>
           <Link
             href="/subjects"
-            onClick={() => playTap()}
             className="btn-press mt-4 inline-flex h-9 items-center justify-center rounded-full border border-[#3B48F6]/60 bg-[#3B48F6] px-4 font-mono text-xs font-medium text-white transition-colors hover:bg-[#303CE0]"
           >
             Edit Subjects
@@ -2359,7 +2400,6 @@ export default function DashboardClient({
 
             {/* Overall score card */}
             <SidebarOverallCard
-              trimester={trimester}
               overall={overall}
               subjectCount={subjects.length}
             />
@@ -2416,7 +2456,6 @@ export default function DashboardClient({
                   onMouseEnter={preloadAnalyticsModal}
                   onFocus={preloadAnalyticsModal}
                   onClick={(e) => {
-                    playTap();
                     setAnalyticsOrigin(captureOriginRect(e.currentTarget));
                     setAnalyticsOpen(true);
                   }}
@@ -2432,7 +2471,6 @@ export default function DashboardClient({
                   onMouseEnter={preloadSyncModal}
                   onFocus={preloadSyncModal}
                   onClick={(e) => {
-                    playTap();
                     setSyncOrigin(captureOriginRect(e.currentTarget));
                     setSyncOpen(true);
                   }}
@@ -2445,7 +2483,6 @@ export default function DashboardClient({
                 </button>
                 <Link
                   href="/subjects"
-                  onClick={() => playTap()}
                   className="btn-press flex h-10 w-full items-center gap-2.5 rounded-xl border border-white/10 bg-[#36353B]/80 px-3 text-left transition-colors hover:border-[#9B6BFF]/45 hover:bg-[#3F3E45]"
                 >
                   <svg aria-hidden="true" className="h-4 w-4 shrink-0 text-[#B794FF]" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
@@ -2458,7 +2495,6 @@ export default function DashboardClient({
                   onMouseEnter={preloadProfileModal}
                   onFocus={preloadProfileModal}
                   onClick={(e) => {
-                    playTap();
                     openProfileModal(1, undefined, captureOriginRect(e.currentTarget));
                   }}
                   className="btn-press flex h-10 w-full items-center gap-2.5 rounded-xl border border-white/10 bg-[#36353B]/80 px-3 text-left transition-colors hover:border-[#9B6BFF]/45 hover:bg-[#3F3E45]"
