@@ -314,6 +314,20 @@ BEGIN
      OR has_function_privilege('anon', 'public.rename_profile_subject(uuid,text,text,text,text,integer,text,jsonb,integer,boolean)', 'EXECUTE') THEN
     RAISE EXCEPTION 'FAIL: anon/authenticated privilege leak detected';
   END IF;
+  IF to_regprocedure('public._fold_identifier(text)') IS NOT NULL THEN
+    IF public._fold_identifier(U&' \0130' || U&'\200B' || '2410506 ') <> 'i2410506' THEN
+      RAISE EXCEPTION 'FAIL: _fold_identifier did not match canonicalFoldLower';
+    END IF;
+    IF has_function_privilege('anon', 'public._fold_identifier(text)', 'EXECUTE')
+       OR has_function_privilege('authenticated', 'public._fold_identifier(text)', 'EXECUTE')
+       OR has_function_privilege('anon', 'public.create_profile_subject(uuid,text,text,text,integer,integer,text,jsonb,integer,timestamptz)', 'EXECUTE')
+       OR has_function_privilege('authenticated', 'public.create_profile_subject(uuid,text,text,text,integer,integer,text,jsonb,integer,timestamptz)', 'EXECUTE')
+       OR has_function_privilege('anon', 'public.prune_empty_orphan_profiles(integer,integer)', 'EXECUTE')
+       OR has_function_privilege('authenticated', 'public.prune_empty_orphan_profiles(integer,integer)', 'EXECUTE') THEN
+      RAISE EXCEPTION 'FAIL: v2 hardening RPC privilege leak detected';
+    END IF;
+    RAISE NOTICE 'PASS: security_hardening_v2 RPC folding & zero-anon grants verified';
+  END IF;
   RAISE NOTICE 'PASS: zero-anon RLS and RPC privilege lockdown verified';
 END $$;
 

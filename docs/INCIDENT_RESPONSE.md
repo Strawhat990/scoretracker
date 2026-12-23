@@ -64,11 +64,11 @@ Automated daily backups run via [supabase-backup.yml](../.github/workflows/supab
 Both `SUPABASE_DB_URL` and `BACKUP_PASSPHRASE` are mandatory when backups are enabled; runs **fail closed** if `BACKUP_PASSPHRASE` is missing (no unencrypted dumps are ever retained or uploaded), and credentials are passed via libpq environment variables inside a locked temp directory instead of CLI arguments.
 Configure GitHub Repository Secrets:
 - `SUPABASE_DB_URL`: Direct PostgreSQL connection string (`postgres://...`)
-- `BACKUP_PASSPHRASE`: Strong passphrase for `AES-256-CBC` (`PBKDF2`, 200,000 iterations)
+- `BACKUP_PASSPHRASE`: Strong passphrase for `AES-256-CBC` (`PBKDF2-SHA256`, `600,000` iterations; older backups used `200,000`)
 
-Decrypt and inspect/restore a downloaded backup artifact:
+Decrypt and inspect/restore a downloaded backup artifact (use `-iter 200000` for archives created prior to Dec 24, 2026):
 ```bash
-openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 \
+openssl enc -d -aes-256-cbc -pbkdf2 -md sha256 -iter 600000 \
   -in backup-YYYYMMDD-HHMMSSZ.dump.enc \
   -out restored.dump
 pg_restore --list restored.dump
@@ -105,3 +105,14 @@ vercel firewall diff
 ## 9. CSP Violation Triage
 
 - **CSP Reports (`/api/csp-report`)**: Violations emit structured JSON logs with event `csp_violation` (`violatedDirective`, `effectiveDirective`, `blockedUri`). Check Vercel runtime logs for repeated third-party script or frame injection attempts (`statusCode`, `ipTag`).
+
+## 10. Professional Platform Security Checklist
+
+- **Vercel Env Vars**: Configure separate 64-char random secrets for `SESSION_SIGNING_SECRET`, `RECOVERY_KEY_PEPPER`, and `PIN_HASH_PEPPER`. Enable `ADMIN_TOTP_SECRET` + `REQUIRE_ADMIN_TOTP=1`. Pin `NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN=scoretracker-lyart.vercel.app` so production stays on same-origin redirect + strict `COOP: same-origin` + branded consent screen.
+- **Post-migration flags**: Once `/admin` shows 0 unclaimed legacy devices, set `ALLOW_LEGACY_CLAIM=false`. Once active cookies have refreshed `sv` claims, set `REQUIRE_COOKIE_SV=1`.
+- **Database Migration**: Run `supabase/migrations/20261224_security_hardening_v2.sql` in Supabase SQL Editor and schedule `SELECT public.prune_empty_orphan_profiles(30, 500);` (wired automatically in `supabase-backup.yml`).
+- **Vercel WAF / Firewall**: Enable managed bot protection; rate limit `/api/admin/login`, `/api/recover`, `/api/sync/redeem`, `/api/session/init`, `/api/auth/google/*`, `/api/support`; block scanner paths (`/.env`, `/.git`, `/wp-admin`, `/phpmyadmin`).
+- **Firebase / Google Cloud Console**: Restrict Web API key by HTTP referrer (`https://scoretracker-lyart.vercel.app/*`). Keep localhost/dev on a separate Firebase project and prune unused Authorized Domains in production.
+- **Email Anti-Spoofing (if custom domain used for Resend)**: Publish SPF, DKIM, and DMARC (`p=quarantine` -> `p=reject`).
+- **GitHub Repository Controls**: Protect `main` branch (require CI + `secret-scan`), enable Dependabot alerts, Secret Scanning + Push Protection, and CodeQL scanning.
+- **Supabase Backups**: Enable Pro PITR/daily backups and verify a test restore quarterly.

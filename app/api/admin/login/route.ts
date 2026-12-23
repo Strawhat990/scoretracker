@@ -5,7 +5,7 @@ import { getClientIpHash } from "@/lib/server/crypto";
 import { getAdminEnv } from "@/lib/server/env";
 import { getRequestId, logEvent } from "@/lib/server/logger";
 import { verifyJsonContentType, verifySameOriginStrict } from "@/lib/server/origin";
-import { checkMemoryRateLimit, checkRateLimit } from "@/lib/server/rateLimit";
+import { checkMemoryRateLimit, checkRateLimit, isRateLimited } from "@/lib/server/rateLimit";
 import { verifyTotpCodeAsync } from "@/lib/server/totp";
 import { adminLoginSchema, readJsonBody } from "@/lib/server/validation";
 
@@ -72,13 +72,18 @@ export async function POST(req: Request) {
       );
     }
 
-    const [ipRl, globalRl] = await Promise.all([
+    const [ipRl, globalFailRl, globalBurstRl] = await Promise.all([
       checkRateLimit(`admin_login_ip:${ipHash}`, 5, 900, true),
-      checkRateLimit("admin_login_global", 25, 900, true),
+      isRateLimited("admin_login_fail_global", 100, 900, false),
+      checkRateLimit("admin_login_global", 250, 900, true),
     ]);
 
-    if (!ipRl.allowed || !globalRl.allowed) {
-      const retryAfter = Math.max(ipRl.retryAfterSeconds, globalRl.retryAfterSeconds);
+    if (!ipRl.allowed || !globalFailRl.allowed || !globalBurstRl.allowed) {
+      const retryAfter = Math.max(
+        ipRl.retryAfterSeconds,
+        globalFailRl.retryAfterSeconds,
+        globalBurstRl.retryAfterSeconds
+      );
       await logSecurityEventBackground({
         eventType: "admin_login_blocked",
         ipHash,
@@ -116,6 +121,7 @@ export async function POST(req: Request) {
       : true;
 
     if (!credentialsOk || !totpOk) {
+      await checkRateLimit("admin_login_fail_global", 100, 900, false);
       await logSecurityEventBackground({
         eventType: "admin_login_failed",
         ipHash,

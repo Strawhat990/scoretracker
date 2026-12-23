@@ -51,7 +51,7 @@ export async function POST(req: Request) {
       checkRateLimit(`sync_redeem:${ipHash}`, 5, 900, true),
       checkRateLimit(`sync_redeem_ip_hr:${ipHash}`, 12, 3600, true),
       checkRateLimit(`sync_redeem_dev:${auth.deviceId}`, 5, 900, true),
-      checkRateLimit("sync_redeem_global", 40, 900, true),
+      checkRateLimit("sync_redeem_global", 300, 900, true),
     ]);
     if (!ipRl.allowed || !ipHourRl.allowed || !devRl.allowed || !globalRl.allowed) {
       const retryAfter = Math.max(

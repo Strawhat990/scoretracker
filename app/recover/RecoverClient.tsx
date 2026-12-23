@@ -346,6 +346,9 @@ export default function RecoverClient({ googleAuthEnabled = false }: RecoverClie
         <p className="text-[11px] text-white/35 font-mono">
           No Recovery PIN or Key set? Contact Philip Samuel Rajan A Y
         </p>
+        <p className="text-[10px] text-white/30">
+          Never share your PIN or Recovery Key over email or chat. Check you are on the official app URL before entering credentials.
+        </p>
       </div>
     </main>
   );

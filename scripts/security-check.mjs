@@ -79,6 +79,11 @@ async function main() {
     "Expected Cross-Origin-Resource-Policy: same-origin on /"
   );
   assert(!rootRes.headers.get("x-powered-by"), "x-powered-by header must be disabled");
+  const rootHtml = await rootRes.text();
+  assert(
+    !rootHtml.includes("x-device-secret"),
+    "Initial / HTML prefetch script must not send x-device-secret header"
+  );
 
   // 1b. Sensitive routes must never be publicly cached or indexed
   for (const sensitivePath of ["/admin", "/recover"]) {
@@ -207,6 +212,7 @@ async function main() {
     "/api/auth/google/preview",
     "/api/auth/google/resolve",
     "/api/auth/google/unlink",
+    "/api/devices/revoke-others",
   ]) {
     const res = await fetch(`${baseUrl}${gPost}`, {
       method: "POST",
@@ -218,6 +224,31 @@ async function main() {
     });
     assert(res.status === 403, `Expected 403 on cross-origin POST ${gPost}, got ${res.status}`);
   }
+  const gStartSameSite = await fetch(`${baseUrl}/api/auth/google/start`, {
+    redirect: "manual",
+    headers: { "Sec-Fetch-Site": "same-site" },
+  });
+  assert(
+    [302, 403, 503].includes(gStartSameSite.status),
+    `Expected 302/403/503 on same-site GET /api/auth/google/start, got ${gStartSameSite.status}`
+  );
+  const devicesRes = await fetch(`${baseUrl}/api/devices`);
+  assert(
+    devicesRes.status === 401,
+    `Expected 401 on unauthenticated GET /api/devices, got ${devicesRes.status}`
+  );
+  const completeNoCookieRes = await fetch(`${baseUrl}/api/auth/google/complete`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Origin: baseUrl,
+    },
+    body: "{}",
+  });
+  assert(
+    [400, 401, 503].includes(completeNoCookieRes.status),
+    `Expected 400/401/503 on /api/auth/google/complete without mba_oauth_done cookie, got ${completeNoCookieRes.status}`
+  );
 
   // 6. security.txt present
   const secTxtRes = await fetch(`${baseUrl}/.well-known/security.txt`);

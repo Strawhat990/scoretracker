@@ -107,7 +107,7 @@ export async function POST(req: Request) {
 
     const [rl, globalRl] = await Promise.all([
       checkRateLimit(`init:${ipHash}`, 25, 900, true),
-      checkRateLimit("init_global", 120, 900, true),
+      checkRateLimit("init_global", 1000, 900, true),
     ]);
     if (!rl.allowed || !globalRl.allowed) {
       const retryAfter = Math.max(rl.retryAfterSeconds, globalRl.retryAfterSeconds);

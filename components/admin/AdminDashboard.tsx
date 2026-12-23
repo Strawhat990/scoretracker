@@ -473,6 +473,14 @@ const StudentRow = memo(function StudentRow({
               PIN
             </span>
           )}
+          {item.profile.hasPinLocked && (
+            <span
+              className="rounded-full bg-rose-500/20 px-2 py-0.5 font-mono text-[10px] text-rose-200"
+              title="PIN recovery locked after 25 failed attempts"
+            >
+              PIN Locked
+            </span>
+          )}
           {item.profile.hasRecoveryKey && (
             <span className="rounded-full bg-[#3B48F6]/25 px-2 py-0.5 font-mono text-[10px] text-white">
               Key

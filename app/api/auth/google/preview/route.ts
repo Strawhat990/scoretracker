@@ -10,7 +10,7 @@ import {
 } from "@/lib/server/googleAuth";
 import { getRequestId, logEvent } from "@/lib/server/logger";
 import { verifyJsonContentType, verifySameOrigin } from "@/lib/server/origin";
-import { checkMemoryRateLimit } from "@/lib/server/rateLimit";
+import { checkMemoryRateLimit, checkRateLimit } from "@/lib/server/rateLimit";
 import { getSupabaseAdmin } from "@/lib/server/supabaseAdmin";
 
 export const dynamic = "force-dynamic";
@@ -47,6 +47,14 @@ export async function POST(req: Request) {
     const auth = await authenticateDeviceCookieOnly(req);
     if (!auth) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401, headers: NO_STORE_HEADERS });
+    }
+
+    const dbRl = await checkRateLimit(`google_preview:${auth.deviceId}`, 20, 900, true);
+    if (!dbRl.allowed) {
+      return NextResponse.json(
+        { error: "Too many requests. Please wait briefly." },
+        { status: 429, headers: { "Retry-After": String(dbRl.retryAfterSeconds), ...NO_STORE_HEADERS } }
+      );
     }
 
     const pending = verifyPendingLinkToken(readSignedCookie(req, GOOGLE_PENDING_COOKIE_NAME));

@@ -21,8 +21,10 @@ import { normalizeDisplayText } from "./normalize";
 
 export const OAUTH_STATE_COOKIE_NAME = "mba_oauth_state";
 export const GOOGLE_PENDING_COOKIE_NAME = "mba_google_pending";
+export const OAUTH_DONE_COOKIE_NAME = "mba_oauth_done";
 export const OAUTH_COOKIE_PATH = "/api/auth/google";
 export const OAUTH_TTL_SECONDS = 600; // 10 minutes
+export const OAUTH_DONE_TTL_SECONDS = 120; // 2 minutes
 
 const GOOGLE_AUTH_ENDPOINT = "https://accounts.google.com/o/oauth2/v2/auth";
 const GOOGLE_TOKEN_ENDPOINT = "https://oauth2.googleapis.com/token";
@@ -112,6 +114,14 @@ export interface GooglePendingLinkPayload {
   exp: number;
 }
 
+export interface OAuthDonePayload {
+  jti: string;
+  did: string;
+  pid: string;
+  outcome: "linked" | "signed_in";
+  exp: number;
+}
+
 export function generateRandomBase64Url(bytes = 32): string {
   return crypto.randomBytes(bytes).toString("base64url");
 }
@@ -139,7 +149,7 @@ export function buildGoogleAuthorizeUrl(
 
 function signDomainPayload<T extends { exp: number }>(
   payload: T,
-  domain: "google_oauth_state" | "google_pending_link",
+  domain: "google_oauth_state" | "google_pending_link" | "google_oauth_done",
   secret?: string
 ): string {
   const encoded = Buffer.from(JSON.stringify(payload), "utf8").toString("base64url");
@@ -149,7 +159,7 @@ function signDomainPayload<T extends { exp: number }>(
 
 function verifyDomainPayload<T extends { exp: number }>(
   token: string | undefined,
-  domain: "google_oauth_state" | "google_pending_link",
+  domain: "google_oauth_state" | "google_pending_link" | "google_oauth_done",
   secretsOverride?: string[]
 ): T | null {
   if (!token || token.length > 3500) return null;
@@ -258,17 +268,49 @@ export function verifyPendingLinkToken(
   return parsed;
 }
 
+export function signOAuthDoneToken(payload: OAuthDonePayload, secret?: string): string {
+  return signDomainPayload(payload, "google_oauth_done", secret);
+}
+
+export function verifyOAuthDoneToken(
+  token: string | undefined,
+  secretsOverride?: string[]
+): OAuthDonePayload | null {
+  const parsed = verifyDomainPayload<OAuthDonePayload>(
+    token,
+    "google_oauth_done",
+    secretsOverride
+  );
+  if (
+    !parsed ||
+    typeof parsed.jti !== "string" ||
+    parsed.jti.length < 16 ||
+    parsed.jti.length > 128 ||
+    typeof parsed.did !== "string" ||
+    typeof parsed.pid !== "string" ||
+    (parsed.outcome !== "linked" && parsed.outcome !== "signed_in")
+  ) {
+    return null;
+  }
+  return parsed;
+}
+
 export function readSignedCookie(req: Request, name: string): string | undefined {
   return parseCookieValues(req.headers.get("cookie"), name)[0];
 }
 
-export function attachOAuthCookie(res: NextResponse, name: string, value: string): void {
+export function attachOAuthCookie(
+  res: NextResponse,
+  name: string,
+  value: string,
+  maxAge = OAUTH_TTL_SECONDS
+): void {
   res.cookies.set(name, value, {
     httpOnly: true,
     secure: process.env.NODE_ENV === "production",
     sameSite: "lax",
     path: OAUTH_COOKIE_PATH,
-    maxAge: OAUTH_TTL_SECONDS,
+    maxAge,
   });
 }
 
@@ -280,6 +322,12 @@ export function clearOAuthCookie(res: NextResponse, name: string): void {
     path: OAUTH_COOKIE_PATH,
     maxAge: 0,
   });
+}
+
+export function clearAllOAuthCookies(res: NextResponse): void {
+  clearOAuthCookie(res, OAUTH_STATE_COOKIE_NAME);
+  clearOAuthCookie(res, GOOGLE_PENDING_COOKIE_NAME);
+  clearOAuthCookie(res, OAUTH_DONE_COOKIE_NAME);
 }
 
 export function timingSafeEqualString(a: string, b: string): boolean {
@@ -645,6 +693,16 @@ export async function reconcileGoogleIdentityForDevice(params: {
     }
 
     const outcome = linkRow.reason === "signed_in" ? "signed_in" : "linked";
+    // Verified Google ownership unlocks any prior PIN-guessing lockout DoS on this profile
+    if (typeof supabase?.rpc === "function") {
+      try {
+        await supabase.rpc("reset_recovery_pin_failures", {
+          p_profile_id: auth.profileId,
+        });
+      } catch {
+        /* non-fatal if migration RPC absent or mocked */
+      }
+    }
     await logSecurityEventBackground({
       eventType: outcome === "signed_in" ? "google_signin" : "google_link",
       profileId: auth.profileId,
@@ -721,6 +779,16 @@ export async function reconcileGoogleIdentityForDevice(params: {
           route,
           error: idUpdErr.message,
         });
+      }
+
+      if (typeof supabase?.rpc === "function") {
+        try {
+          await supabase.rpc("reset_recovery_pin_failures", {
+            p_profile_id: ownerProfileId,
+          });
+        } catch {
+          /* non-fatal if migration RPC absent or mocked */
+        }
       }
 
       await logSecurityEventBackground({

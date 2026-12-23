@@ -92,7 +92,7 @@ export async function POST(req: Request) {
 
     const [ipRl, globalRl] = await Promise.all([
       checkRateLimit(`google_fb:${ipHash}`, 15, 900, true),
-      checkRateLimit("google_fb_global", 80, 900, true),
+      checkRateLimit("google_fb_global", 400, 900, true),
     ]);
     if (!ipRl.allowed || !globalRl.allowed) {
       const retryAfter = Math.max(ipRl.retryAfterSeconds, globalRl.retryAfterSeconds);

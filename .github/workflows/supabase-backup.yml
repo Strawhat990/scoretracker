@@ -80,13 +80,13 @@ jobs:
 
           pg_restore --list "$RAW_DUMP" > /dev/null
 
-          openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -salt \
+          openssl enc -aes-256-cbc -pbkdf2 -md sha256 -iter 600000 -salt \
             -in "$RAW_DUMP" \
             -out "$ENC_TEMP" \
             -pass env:BACKUP_PASSPHRASE
           shred -u "$RAW_DUMP" 2>/dev/null || rm -f "$RAW_DUMP"
 
-          openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 \
+          openssl enc -d -aes-256-cbc -pbkdf2 -md sha256 -iter 600000 \
             -in "$ENC_TEMP" \
             -pass env:BACKUP_PASSPHRASE | pg_restore --list > /dev/null
 
@@ -155,5 +155,8 @@ jobs:
           ')"
           if ! psql --no-psqlrc -v ON_ERROR_STOP=1 -c "SELECT * FROM public.prune_operational_tables(90);"; then
             echo "::warning::prune_operational_tables(90) failed or RPC not yet applied; skipping post-backup log retention prune."
+          fi
+          if ! psql --no-psqlrc -v ON_ERROR_STOP=1 -c "SELECT public.prune_empty_orphan_profiles(30, 500);"; then
+            echo "::warning::prune_empty_orphan_profiles(30, 500) failed or RPC not yet applied; skipping orphan profile prune."
           fi
           unset PGPASSWORD

@@ -69,7 +69,7 @@ export async function POST(req: Request) {
 
     const [ipRl, globalRl] = await Promise.all([
       checkRateLimit(`google_resolve:${ipHash}`, 10, 900, true),
-      checkRateLimit("google_resolve_global", 40, 900, true),
+      checkRateLimit("google_resolve_global", 300, 900, true),
     ]);
     if (!ipRl.allowed || !globalRl.allowed) {
       const retryAfter = Math.max(ipRl.retryAfterSeconds, globalRl.retryAfterSeconds);

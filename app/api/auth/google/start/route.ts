@@ -31,14 +31,30 @@ export async function GET(req: Request) {
       );
     }
 
-    // Block cross-site GET Login CSRF (e.g. embedded img/iframe pointing at /start)
+    // Block cross-site / same-site GET Login CSRF (e.g. embedded img/iframe or malicious subdomain)
     const secFetchSite = req.headers.get("sec-fetch-site")?.toLowerCase();
-    if (secFetchSite === "cross-site") {
+    if (secFetchSite === "cross-site" || secFetchSite === "same-site") {
       logEvent("warn", "google_oauth_start_cross_site_blocked", {
         requestId,
         route: "/api/auth/google/start",
       });
       return safeAuthRedirect(googleEnv.redirectOrigin, "error", "invalid_state");
+    }
+    const referer = req.headers.get("referer")?.trim();
+    if (referer) {
+      let refererOrigin = "";
+      try {
+        refererOrigin = new URL(referer).origin;
+      } catch {
+        refererOrigin = "";
+      }
+      if (refererOrigin !== googleEnv.redirectOrigin) {
+        logEvent("warn", "google_oauth_start_referer_blocked", {
+          requestId,
+          route: "/api/auth/google/start",
+        });
+        return safeAuthRedirect(googleEnv.redirectOrigin, "error", "invalid_state");
+      }
     }
 
     const ipHash = getClientIpHash(req);
@@ -49,7 +65,7 @@ export async function GET(req: Request) {
 
     const [ipRl, globalRl] = await Promise.all([
       checkRateLimit(`google_start:${ipHash}`, 15, 900, true),
-      checkRateLimit("google_start_global", 80, 900, true),
+      checkRateLimit("google_start_global", 400, 900, true),
     ]);
     if (!ipRl.allowed || !globalRl.allowed) {
       return safeAuthRedirect(googleEnv.redirectOrigin, "error", "rate_limited");

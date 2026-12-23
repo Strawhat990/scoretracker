@@ -14,7 +14,11 @@ const STATIC_ALLOWED_ORIGINS = new Set(
     .filter(Boolean)
     .map((url) => {
       try {
-        return new URL(String(url).trim()).origin;
+        const parsed = new URL(String(url).trim());
+        if (process.env.NODE_ENV === "production" && parsed.protocol !== "https:") {
+          return "";
+        }
+        return parsed.origin;
       } catch {
         return "";
       }
@@ -31,7 +35,12 @@ function isAllowedOrigin(origin: string, req: Request): boolean {
   if (extraOriginsRaw) {
     for (const candidate of extraOriginsRaw.split(",")) {
       try {
-        if (candidate.trim() && new URL(candidate.trim()).origin === origin) {
+        if (!candidate.trim()) continue;
+        const parsedCandidate = new URL(candidate.trim());
+        if (process.env.NODE_ENV === "production" && parsedCandidate.protocol !== "https:") {
+          continue;
+        }
+        if (parsedCandidate.origin === origin) {
           return true;
         }
       } catch {

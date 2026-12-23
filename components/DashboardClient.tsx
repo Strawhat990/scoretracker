@@ -67,6 +67,7 @@ import {
   clearPendingDrafts,
   clearRevokedDeviceSession,
   completeGoogleAuth,
+  previewGoogleMerge,
   ensureSession,
   exchangeFirebaseGoogleToken,
   formatGoogleAuthError,
@@ -1352,22 +1353,17 @@ export default function DashboardClient({
       });
       return;
     }
-    // Popup auth needs a direct user click gesture (otherwise browsers block it)
-    if (googleAuthProvider === "firebase" && shouldUsePopupAuth()) {
-      setAuthBanner({
-        tone: "ok",
-        text: "Tap Continue with Google to open sign-in.",
-        action: "google_signin",
-      });
-      return;
-    }
-    void handleDirectGoogleSignIn();
+    // Always require an explicit user click gesture for ?startGoogle=1 (blocks Login CSRF auto-bounce)
+    setAuthBanner({
+      tone: "ok",
+      text: "Tap Continue with Google to open sign-in.",
+      action: "google_signin",
+    });
   }, [
     googleAuthEnabled,
     googleAuthProvider,
     googleEmail,
     googleLinked,
-    handleDirectGoogleSignIn,
     loading,
     serverSyncedOnce,
   ]);
@@ -1570,6 +1566,13 @@ export default function DashboardClient({
             } catch {
               /* ignore storage quota errors */
             }
+            if (res.dashboard.profile.googleLinked !== true) {
+              setAuthBanner({
+                tone: "error",
+                text: "Sign-in verification expired or was not completed. Your local marks are unchanged.",
+              });
+              return;
+            }
             const linkedEmail = res.dashboard.profile.googleEmail ?? null;
             setAuthBanner({
               tone: "ok",
@@ -1593,8 +1596,17 @@ export default function DashboardClient({
           }
         })();
       } else if (authOutcome === "conflict") {
-        setGoogleConflictOpen(true);
-        void syncFromServer();
+        // Verify pending HttpOnly conflict cookie server-side before opening modal (blocks spoofed ?auth=conflict links)
+        void (async () => {
+          try {
+            await previewGoogleMerge();
+            setGoogleConflictOpen(true);
+          } catch {
+            /* ignore spoofed or expired conflict query param */
+          } finally {
+            void syncFromServer();
+          }
+        })();
       } else {
         setAuthBanner({
           tone: "error",

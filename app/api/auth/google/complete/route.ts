@@ -3,9 +3,16 @@ import { attachSessionCookie, authenticateDeviceCookieOnly } from "@/lib/server/
 import { generateDeviceSecret, getClientIpHash, sha256Hex } from "@/lib/server/crypto";
 import { loadDashboardForAuth } from "@/lib/server/dashboardLoader";
 import { getGoogleAuthEnv } from "@/lib/server/env";
+import {
+  OAUTH_DONE_COOKIE_NAME,
+  clearOAuthCookie,
+  consumeOAuthNonce,
+  readSignedCookie,
+  verifyOAuthDoneToken,
+} from "@/lib/server/googleAuth";
 import { getRequestId, logEvent } from "@/lib/server/logger";
 import { verifyJsonContentType, verifySameOrigin } from "@/lib/server/origin";
-import { checkMemoryRateLimit } from "@/lib/server/rateLimit";
+import { checkMemoryRateLimit, checkRateLimit } from "@/lib/server/rateLimit";
 import { getSupabaseAdmin } from "@/lib/server/supabaseAdmin";
 
 export const dynamic = "force-dynamic";
@@ -14,10 +21,25 @@ const NO_STORE_HEADERS = {
   "Cache-Control": "private, no-store, no-cache, must-revalidate",
 };
 
+function jsonClearingDone(
+  body: Record<string, unknown>,
+  status: number,
+  extraHeaders?: Record<string, string>
+) {
+  const res = NextResponse.json(body, {
+    status,
+    headers: { ...NO_STORE_HEADERS, ...(extraHeaders ?? {}) },
+  });
+  clearOAuthCookie(res, OAUTH_DONE_COOKIE_NAME);
+  return res;
+}
+
 /**
- * Cookie-only post-redirect handoff that rotates the device backup secret and
- * returns fresh `{ deviceId, profileId, deviceSecret, dashboard }` so localStorage
- * never keeps stale credentials or leaks secrets through redirect query params.
+ * Cookie-only post-redirect handoff that verifies and consumes the single-use
+ * `mba_oauth_done` cookie minted by `/callback`, rotates the device backup secret,
+ * and returns fresh `{ deviceId, profileId, deviceSecret, dashboard }`.
+ * Prevents spoofed `/?auth=linked` phishing links from rotating secrets or
+ * showing false backup confirmation banners.
  */
 export async function POST(req: Request) {
   const requestId = getRequestId(req);
@@ -29,9 +51,9 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: "Unsupported content type" }, { status: 415 });
     }
     if (!getGoogleAuthEnv()) {
-      return NextResponse.json(
+      return jsonClearingDone(
         { error: "Google sign-in is not enabled on this deployment" },
-        { status: 503, headers: NO_STORE_HEADERS }
+        503
       );
     }
 
@@ -47,10 +69,34 @@ export async function POST(req: Request) {
     // Strictly ignore x-device-id / x-device-secret headers so stale localStorage cannot override cookie
     const auth = await authenticateDeviceCookieOnly(req);
     if (!auth) {
-      return NextResponse.json({ error: "Unauthorized" }, { status: 401, headers: NO_STORE_HEADERS });
+      return jsonClearingDone({ error: "Unauthorized" }, 401);
+    }
+
+    const dbRl = await checkRateLimit(`google_complete:${ipHash}`, 20, 900, true);
+    if (!dbRl.allowed) {
+      return NextResponse.json(
+        { error: "Too many requests. Please wait briefly." },
+        { status: 429, headers: { "Retry-After": String(dbRl.retryAfterSeconds), ...NO_STORE_HEADERS } }
+      );
+    }
+
+    const donePayload = verifyOAuthDoneToken(readSignedCookie(req, OAUTH_DONE_COOKIE_NAME));
+    if (!donePayload || donePayload.did !== auth.deviceId || donePayload.pid !== auth.profileId) {
+      return jsonClearingDone(
+        { error: "Sign-in verification expired or was not completed. Your marks are unchanged." },
+        400
+      );
     }
 
     const supabase = getSupabaseAdmin();
+    const consumed = await consumeOAuthNonce(supabase, donePayload.jti, donePayload.exp);
+    if (!consumed) {
+      return jsonClearingDone(
+        { error: "Sign-in verification was already completed." },
+        409
+      );
+    }
+
     const newSecret = generateDeviceSecret();
     const newSecretHash = sha256Hex(newSecret);
     const now = new Date().toISOString();
@@ -72,9 +118,9 @@ export async function POST(req: Request) {
         requestId,
         error: updErr?.message ?? "device_missing_or_revoked",
       });
-      return NextResponse.json(
+      return jsonClearingDone(
         { error: "Could not finalize sign-in" },
-        { status: updErr ? 500 : 401, headers: NO_STORE_HEADERS }
+        updErr ? 500 : 401
       );
     }
 
@@ -90,21 +136,22 @@ export async function POST(req: Request) {
         requestId,
         error: loaded.error,
       });
-      return NextResponse.json(
+      return jsonClearingDone(
         { error: "Signed in, but failed to load dashboard. Please reload." },
-        { status: 500, headers: NO_STORE_HEADERS }
+        500
       );
     }
 
-    const res = NextResponse.json(
+    const res = jsonClearingDone(
       {
         ok: true,
+        outcome: donePayload.outcome,
         deviceId: auth.deviceId,
         profileId: updated.profile_id,
         deviceSecret: newSecret,
         dashboard: loaded.data,
       },
-      { headers: NO_STORE_HEADERS }
+      200
     );
     attachSessionCookie(res, auth.deviceId, newSecretHash);
     return res;
@@ -114,6 +161,6 @@ export async function POST(req: Request) {
       route: "/api/auth/google/complete",
       err,
     });
-    return NextResponse.json({ error: "Internal server error" }, { status: 500, headers: NO_STORE_HEADERS });
+    return jsonClearingDone({ error: "Internal server error" }, 500);
   }
 }

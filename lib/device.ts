@@ -9,6 +9,7 @@ import {
 import { createEmptyExtraMarksMap, ExtraKey, isExtraKey } from "@/lib/extraMarks";
 
 const FORBIDDEN_RECORD_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+const SAFE_HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
 
 export function isSafeRecordKey(key: string): boolean {
   return Boolean(key) && !FORBIDDEN_RECORD_KEYS.has(key);
@@ -139,6 +140,10 @@ export function readDashboardCache(): CachedDashboardSnapshot | null {
       )
       .map((s) => ({
         ...s,
+        color_hex:
+          typeof s.color_hex === "string" && SAFE_HEX_COLOR_RE.test(s.color_hex)
+            ? s.color_hex
+            : undefined,
         split_up: Array.isArray(s.split_up) ? s.split_up : undefined,
       }));
     const safeMarks = Array.isArray(parsed.data.marks)
@@ -851,6 +856,33 @@ export async function unlinkGoogleAccount(): Promise<void> {
   await cookieOnlyPost<{ ok: true }>(
     "/api/auth/google/unlink",
     "Failed to unlink Google account",
+    {}
+  );
+}
+
+export interface ActiveDeviceSummary {
+  idTag: string;
+  firstSeenAt: string | null;
+  lastSeenAt: string | null;
+  isCurrent: boolean;
+}
+
+export async function listActiveDevices(): Promise<{
+  activeCount: number;
+  otherCount: number;
+  devices: ActiveDeviceSummary[];
+}> {
+  return requestJsonOrThrow<{
+    activeCount: number;
+    otherCount: number;
+    devices: ActiveDeviceSummary[];
+  }>("/api/devices", "Failed to load active devices", undefined, "GET", getExpectedProfileHeaders());
+}
+
+export async function revokeOtherDevices(): Promise<{ ok: true; revokedCount: number }> {
+  return cookieOnlyPost<{ ok: true; revokedCount: number }>(
+    "/api/devices/revoke-others",
+    "Failed to sign out other devices",
     {}
   );
 }

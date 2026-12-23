@@ -5,15 +5,19 @@ import { getClientIpHash } from "@/lib/server/crypto";
 import { getGoogleAuthEnv } from "@/lib/server/env";
 import {
   GOOGLE_PENDING_COOKIE_NAME,
+  OAUTH_DONE_COOKIE_NAME,
+  OAUTH_DONE_TTL_SECONDS,
   OAUTH_STATE_COOKIE_NAME,
   attachOAuthCookie,
   clearOAuthCookie,
   consumeOAuthNonce,
   exchangeGoogleCode,
+  generateRandomBase64Url,
   readSignedCookie,
   reconcileGoogleIdentityForDevice,
   resolveSafeAuthOrigin,
   safeAuthRedirect,
+  signOAuthDoneToken,
   timingSafeEqualString,
   verifyGoogleIdToken,
   verifyOAuthStateToken,
@@ -68,7 +72,7 @@ export async function GET(req: Request) {
 
     const [ipRl, globalRl] = await Promise.all([
       checkRateLimit(`google_cb:${ipHash}`, 15, 900, true),
-      checkRateLimit("google_cb_global", 80, 900, true),
+      checkRateLimit("google_cb_global", 400, 900, true),
     ]);
     if (!ipRl.allowed || !globalRl.allowed) {
       return redirectClearingState(origin, "error", "rate_limited");
@@ -177,6 +181,14 @@ export async function GET(req: Request) {
     }
 
     const res = redirectClearingState(origin, result.kind);
+    const doneToken = signOAuthDoneToken({
+      jti: generateRandomBase64Url(24),
+      did: auth.deviceId,
+      pid: result.profileId,
+      outcome: result.kind,
+      exp: Math.floor(Date.now() / 1000) + OAUTH_DONE_TTL_SECONDS,
+    });
+    attachOAuthCookie(res, OAUTH_DONE_COOKIE_NAME, doneToken, OAUTH_DONE_TTL_SECONDS);
     attachSessionCookie(res, auth.deviceId, result.secretHash);
     return res;
   } catch (err) {

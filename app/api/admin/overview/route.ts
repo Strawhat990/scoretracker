@@ -325,6 +325,38 @@ async function loadProfileSubjectsSafe(
   }
 }
 
+async function loadAllProfilesSafe(
+  supabase: ReturnType<typeof getSupabaseAdmin>,
+  onTruncated?: () => void
+) {
+  try {
+    return await fetchAllPaginated<any>(
+      (from, to) =>
+        supabase
+          .from("profiles")
+          .select(
+            "id, created_date, created_time, name, reg_no, recovery_pin_hash, recovery_key_hash, recovery_pin_locked_at, recovery_pin_failed_attempts, updated_at"
+          )
+          .order("updated_at", { ascending: false })
+          .range(from, to),
+      onTruncated
+    );
+  } catch (err) {
+    if (!isMissingRelationError(err)) {
+      throw err;
+    }
+    return fetchAllPaginated<any>(
+      (from, to) =>
+        supabase
+          .from("profiles")
+          .select("id, created_date, created_time, name, reg_no, recovery_pin_hash, recovery_key_hash, updated_at")
+          .order("updated_at", { ascending: false })
+          .range(from, to),
+      onTruncated
+    );
+  }
+}
+
 export async function GET(req: Request) {
   const startedAt = Date.now();
   const requestId = getRequestId(req);
@@ -371,15 +403,7 @@ export async function GET(req: Request) {
       googleLinks,
     ] = await Promise.all([
       getCachedSubjects(),
-      fetchAllPaginated<any>(
-        (from, to) =>
-          supabase
-            .from("profiles")
-            .select("id, created_date, created_time, name, reg_no, recovery_pin_hash, recovery_key_hash, updated_at")
-            .order("updated_at", { ascending: false })
-            .range(from, to),
-        () => truncatedCollections.push("profiles")
-      ),
+      loadAllProfilesSafe(supabase, () => truncatedCollections.push("profiles")),
       loadAllMarksSafe(supabase, () => truncatedCollections.push("marks")),
       fetchAllPaginated<any>(
         (from, to) =>
@@ -431,6 +455,11 @@ export async function GET(req: Request) {
         updated_at: p.updated_at,
         hasRecoveryPin: Boolean(p.recovery_pin_hash),
         hasRecoveryKey: Boolean(p.recovery_key_hash),
+        hasPinLocked: Boolean(
+          p.recovery_pin_locked_at ||
+            (typeof p.recovery_pin_failed_attempts === "number" &&
+              p.recovery_pin_failed_attempts >= 25)
+        ),
         hasGoogleLink: Boolean(gLink),
         googleEmail: gLink?.email ?? null,
       };
@@ -521,6 +550,7 @@ export async function GET(req: Request) {
         supportQueries: supportOverview.supportQueries,
         openSupportCount: supportOverview.openSupportCount,
         supportStats: supportOverview.supportStats,
+        pinLockedCount: sanitizedProfiles.filter((p) => p.hasPinLocked).length,
         profileSubjects,
         truncated: truncatedCollections.length > 0,
         truncatedCollections,

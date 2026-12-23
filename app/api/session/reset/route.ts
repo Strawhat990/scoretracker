@@ -2,9 +2,10 @@ import { NextResponse } from "next/server";
 import { SESSION_COOKIE_NAME, authenticateDevice } from "@/lib/server/auth";
 import { logSecurityEventBackground } from "@/lib/server/audit";
 import { getClientIpHash } from "@/lib/server/crypto";
+import { clearAllOAuthCookies } from "@/lib/server/googleAuth";
 import { getRequestId, logEvent } from "@/lib/server/logger";
 import { verifyJsonContentType, verifySameOrigin } from "@/lib/server/origin";
-import { checkMemoryRateLimit } from "@/lib/server/rateLimit";
+import { checkMemoryRateLimit, checkRateLimit } from "@/lib/server/rateLimit";
 import { getSupabaseAdmin } from "@/lib/server/supabaseAdmin";
 
 export const dynamic = "force-dynamic";
@@ -47,6 +48,20 @@ export async function POST(req: Request) {
   try {
     const auth = await authenticateDevice(req).catch(() => null);
     if (auth) {
+      const dbRl = await checkRateLimit(`session_reset:${auth.deviceId}`, 10, 900, false);
+      if (!dbRl.allowed) {
+        return NextResponse.json(
+          { error: "Too many reset requests. Please pause briefly." },
+          {
+            status: 429,
+            headers: {
+              "Retry-After": String(dbRl.retryAfterSeconds),
+              "Cache-Control": "private, no-store, no-cache, must-revalidate",
+              "x-request-id": requestId,
+            },
+          }
+        );
+      }
       const supabase = getSupabaseAdmin();
       const devTable = supabase.from("devices") as unknown as {
         update?: (patch: Record<string, unknown>) => {
@@ -91,5 +106,6 @@ export async function POST(req: Request) {
     path: "/",
     maxAge: 0,
   });
+  clearAllOAuthCookies(res);
   return res;
 }

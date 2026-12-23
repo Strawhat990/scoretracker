@@ -18,7 +18,7 @@ import {
 } from "@/lib/server/crypto";
 import { isMissingRelationError } from "@/lib/server/marksHelpers";
 import { canonicalFoldLower, escapeLikeExact } from "@/lib/server/normalize";
-import { checkMemoryRateLimit, checkRateLimit } from "@/lib/server/rateLimit";
+import { checkMemoryRateLimit, checkRateLimit, isRateLimited } from "@/lib/server/rateLimit";
 import { getSupabaseAdmin } from "@/lib/server/supabaseAdmin";
 import { readJsonBody, recoverSchema } from "@/lib/server/validation";
 
@@ -134,12 +134,17 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: "Invalid recovery input" }, { status: 400 });
     }
 
-    const [rl, globalRl] = await Promise.all([
+    const [rl, globalFailRl, globalRl] = await Promise.all([
       checkRateLimit(`recover:${ipHash}`, 5, 900, true),
-      checkRateLimit("recover_global", 30, 900, true),
+      isRateLimited("recover_fail_global", 200, 900, false),
+      checkRateLimit("recover_global", 400, 900, true),
     ]);
-    if (!rl.allowed || !globalRl.allowed) {
-      const retryAfter = Math.max(rl.retryAfterSeconds, globalRl.retryAfterSeconds);
+    if (!rl.allowed || !globalFailRl.allowed || !globalRl.allowed) {
+      const retryAfter = Math.max(
+        rl.retryAfterSeconds,
+        globalFailRl.retryAfterSeconds,
+        globalRl.retryAfterSeconds
+      );
       return NextResponse.json(
         { error: "Too many recovery attempts. Please wait 15 minutes." },
         { status: 429, headers: { "Retry-After": String(retryAfter) } }
@@ -247,12 +252,13 @@ export async function POST(req: Request) {
       );
 
       if (exactRows.length > MAX_PIN_CANDIDATES_PER_REQUEST) {
+        await checkRateLimit("recover_fail_global", 200, 900, false);
         await logSecurityEvent({
           eventType: "recovery_ambiguous_reg_no",
           ipHash,
         });
         return NextResponse.json(
-          { error: "Multiple profiles matched. Use your Backup Recovery Key or contact admin." },
+          { error: "Unable to restore with PIN. Use your Backup Recovery Key or contact admin." },
           { status: 409 }
         );
       }
@@ -291,12 +297,13 @@ export async function POST(req: Request) {
           }
         }
         if (pinMatched.length > 1) {
+          await checkRateLimit("recover_fail_global", 200, 900, false);
           await logSecurityEvent({
             eventType: "recovery_ambiguous_reg_no",
             ipHash,
           });
           return NextResponse.json(
-            { error: "Multiple profiles matched. Use your Backup Recovery Key or contact admin." },
+            { error: "Unable to restore with PIN. Use your Backup Recovery Key or contact admin." },
             { status: 409 }
           );
         }
@@ -326,6 +333,7 @@ export async function POST(req: Request) {
     }
 
     if (!matchedProfileId) {
+      await checkRateLimit("recover_fail_global", 200, 900, false);
       await logSecurityEventBackground({
         eventType: "recovery_failed",
         ipHash,

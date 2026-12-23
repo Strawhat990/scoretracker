@@ -9,6 +9,57 @@ export interface RateLimitResult {
 }
 
 /**
+ * Read-only check against PostgreSQL `rate_limits` for failed-attempt-only global
+ * counters (so legitimate successful logins never consume the failure budget).
+ */
+export async function isRateLimited(
+  key: string,
+  max: number,
+  windowSeconds: number,
+  failClosed = true
+): Promise<RateLimitResult> {
+  try {
+    const supabase = getSupabaseAdmin();
+    const { data, error } = await supabase
+      .from("rate_limits")
+      .select("count, window_start")
+      .eq("key", key)
+      .maybeSingle();
+
+    if (error) {
+      logEvent("error", "rate_limit_read_failed", { error: error.message, failClosed });
+      return failClosed
+        ? { allowed: false, remaining: 0, retryAfterSeconds: 60 }
+        : { allowed: true, remaining: max, retryAfterSeconds: 0 };
+    }
+    if (!data) {
+      return { allowed: true, remaining: max, retryAfterSeconds: 0 };
+    }
+    const windowStartMs = Date.parse(String(data.window_start ?? ""));
+    const elapsedSec = Number.isFinite(windowStartMs)
+      ? Math.max(0, Math.floor((Date.now() - windowStartMs) / 1000))
+      : windowSeconds;
+    if (elapsedSec >= windowSeconds) {
+      return { allowed: true, remaining: max, retryAfterSeconds: 0 };
+    }
+    const count = Number(data.count ?? 0);
+    if (count >= max) {
+      return {
+        allowed: false,
+        remaining: 0,
+        retryAfterSeconds: Math.max(1, windowSeconds - elapsedSec),
+      };
+    }
+    return { allowed: true, remaining: Math.max(0, max - count), retryAfterSeconds: 0 };
+  } catch (err) {
+    logEvent("error", "rate_limit_read_error", { err, failClosed });
+    return failClosed
+      ? { allowed: false, remaining: 0, retryAfterSeconds: 60 }
+      : { allowed: true, remaining: max, retryAfterSeconds: 0 };
+  }
+}
+
+/**
  * Enforces an atomic fixed-window rate limit backed by PostgreSQL.
  * Fails closed on sensitive endpoints when failClosed = true.
  */

@@ -5,7 +5,9 @@ import { NextResponse } from "next/server";
 export type LogLevel = "info" | "warn" | "error";
 
 const REDACT_KEY_RE =
-  /^(?:pin|email|password|secret|token|cookie|authorization|session|device_?secret|sender_?email|sender_?name|admin_?notes|reg_?no|sync_?code|recovery_?(?:key|pin)|totp.*|.*_?(?:password|secret|token|hash|pepper|passphrase|credential|private_?key|api_?key))$/i;
+  /^(?:pin|email|password|secret|token|cookie|authorization|session|sub|provider_?sub|google_?email|sender_?email|sender_?name|admin_?notes|reg_?no|sync_?code|recovery_?(?:key|pin)|id_?token|access_?token|refresh_?token|code_?verifier|device_?secret|totp.*|.*(?:password|secret|token|hash|pepper|passphrase|credential|private_?key|api_?key|email|provider_?sub|code_?verifier))$/i;
+const SAFE_STATUS_KEY_RE =
+  /^(?:hasRecoveryPin|hasRecoveryKey|hasGoogleLink|hasPinLocked|emailSent|emailEnabled|totpRequired|totpProvided|mfaVerified|secretMatches|svValid)$/i;
 const REQUEST_ID_RE = /^[a-zA-Z0-9._:-]{1,128}$/;
 const ANSI_ESCAPE_RE = /\x1b\[[0-9;?]*[ -/]*[@-~]/g;
 const LOG_CTRL_RE = /[\u0000-\u001F\u007F-\u009F\u202A-\u202E]/g;
@@ -22,7 +24,7 @@ function scrubLogString(raw: string, maxLen = 500): string {
 }
 
 export function sanitizeLogValue(key: string, value: unknown, depth = 0): unknown {
-  if (REDACT_KEY_RE.test(key)) {
+  if (!SAFE_STATUS_KEY_RE.test(key) && REDACT_KEY_RE.test(key)) {
     return "[REDACTED]";
   }
   if (value === null || value === undefined) return value;

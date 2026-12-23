@@ -175,23 +175,82 @@ export async function POST(req: Request) {
         .reduce((max, r) => Math.max(max, Number(r.sort_order ?? 0)), 0) + 1;
 
     const now = new Date().toISOString();
-    const { data: inserted, error: insErr } = await supabase
-      .from("profile_subjects")
-      .insert({
-        profile_id: auth.profileId,
-        code: parsed.data.code,
-        short_name: parsed.data.short_name,
-        full_name: parsed.data.full_name,
-        trimester: parsed.data.trimester,
-        sort_order: nextSortOrder,
-        color_hex: parsed.data.color_hex,
-        split_up: parsed.data.split_up,
-        is_archived: false,
-        created_at: now,
-        updated_at: now,
-      })
-      .select("code, short_name, full_name, trimester, sort_order, color_hex, split_up, is_archived")
-      .single();
+    let inserted: unknown = null;
+    let insErr: { code?: string; message: string } | null = null;
+    let createdViaRpc = false;
+
+    if (typeof supabase?.rpc === "function") {
+      try {
+        const { data: rpcRows, error: rpcErr } = await supabase.rpc("create_profile_subject", {
+          p_profile_id: auth.profileId,
+          p_code: parsed.data.code,
+          p_short_name: parsed.data.short_name,
+          p_full_name: parsed.data.full_name,
+          p_trimester: parsed.data.trimester,
+          p_sort_order: nextSortOrder,
+          p_color_hex: parsed.data.color_hex,
+          p_split_up: parsed.data.split_up,
+          p_max_subjects: MAX_PROFILE_SUBJECTS,
+          p_now: now,
+        });
+        if (
+          !rpcErr &&
+          Array.isArray(rpcRows) &&
+          rpcRows.length > 0 &&
+          "created" in rpcRows[0]
+        ) {
+          createdViaRpc = true;
+          const row = rpcRows[0] as {
+            created?: boolean;
+            reason?: string;
+            subject?: ProfileSubjectDbRow | null;
+          };
+          if (!row.created || !row.subject) {
+            if (row.reason === "limit_reached") {
+              return NextResponse.json(
+                { error: "Maximum number of subjects reached for this profile" },
+                { status: 400 }
+              );
+            }
+            if (row.reason === "duplicate_code") {
+              return NextResponse.json(
+                { error: `Subject code ${parsed.data.code} already exists.` },
+                { status: 409 }
+              );
+            }
+            return NextResponse.json({ error: "Failed to create subject" }, { status: 500 });
+          }
+          inserted = row.subject;
+        } else if (rpcErr && !isMissingRelationError(rpcErr)) {
+          insErr = rpcErr;
+          createdViaRpc = true;
+        }
+      } catch {
+        createdViaRpc = false;
+      }
+    }
+
+    if (!createdViaRpc) {
+      const insertRes = await supabase
+        .from("profile_subjects")
+        .insert({
+          profile_id: auth.profileId,
+          code: parsed.data.code,
+          short_name: parsed.data.short_name,
+          full_name: parsed.data.full_name,
+          trimester: parsed.data.trimester,
+          sort_order: nextSortOrder,
+          color_hex: parsed.data.color_hex,
+          split_up: parsed.data.split_up,
+          is_archived: false,
+          created_at: now,
+          updated_at: now,
+        })
+        .select("code, short_name, full_name, trimester, sort_order, color_hex, split_up, is_archived")
+        .single();
+      inserted = insertRes.data;
+      insErr = insertRes.error;
+    }
 
     if (insErr) {
       if (insErr.code === "23505") {

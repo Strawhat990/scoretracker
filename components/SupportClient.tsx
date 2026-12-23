@@ -556,7 +556,7 @@ export default function SupportClient() {
 
           <div className="mt-6 flex flex-wrap items-center justify-between gap-4">
             <p className="text-[11px] text-white/45">
-              Device/profile link is attached automatically if available to speed up recovery checks.
+              Device/profile link is attached automatically if available to speed up recovery checks. Never include your Recovery PIN or Backup Recovery Key here.
             </p>
             <button
               type="submit"

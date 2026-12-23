@@ -11,7 +11,9 @@ import {
   PROFILE_PROMPT_DISMISSED_KEY,
   ensureSession,
   formatUserError,
+  listActiveDevices,
   resetBrowserSession,
+  revokeOtherDevices,
   safeJsonParse,
   unlinkGoogleAccount,
   updateProfileDetails,
@@ -194,6 +196,9 @@ export default function ProfileModal({
   const [googleMsg, setGoogleMsg] = useState<string | null>(null);
   const [confirmUnlink, setConfirmUnlink] = useState(false);
   const [confirmSignOut, setConfirmSignOut] = useState(false);
+  const [confirmRevokeOthers, setConfirmRevokeOthers] = useState(false);
+  const [otherDevicesCount, setOtherDevicesCount] = useState<number | null>(null);
+  const [revokeOthersMsg, setRevokeOthersMsg] = useState<string | null>(null);
 
   const closeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const savedPayloadRef = useRef<{
@@ -733,6 +738,10 @@ export default function ProfileModal({
               </div>
             )}
 
+            <p className="mt-2 text-[10px] leading-relaxed text-white/40">
+              Never share your PIN or Recovery Key — we will never ask for them by email or support.
+            </p>
+
             <div className="mt-3 rounded-xl border border-white/10 bg-white/[0.03] px-3 py-2">
               <p className="font-mono text-[10px] uppercase tracking-wider text-white/40">
                 Summary
@@ -958,6 +967,98 @@ export default function ProfileModal({
                     className="inline-flex h-7 items-center rounded-md border border-white/15 px-2.5 font-mono text-[10px] text-white/75 hover:bg-white/10"
                   >
                     Cancel
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
+        {(googleLinked || hasRecoveryPin || hasRecoveryKey) && hasSession && status !== "success" && (
+          <div className="mt-2.5 rounded-xl border border-white/10 bg-white/[0.02] p-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="font-mono text-[10px] uppercase tracking-wider text-white/45">
+                Session Security
+              </p>
+              {!confirmRevokeOthers && (
+                <button
+                  type="button"
+                  disabled={googleBusy || isOffline}
+                  onClick={async () => {
+                    setRevokeOthersMsg(null);
+                    if (IS_DEV_UI_PREVIEW) {
+                      setOtherDevicesCount(1);
+                      setConfirmRevokeOthers(true);
+                      return;
+                    }
+                    setGoogleBusy(true);
+                    try {
+                      const info = await listActiveDevices();
+                      setOtherDevicesCount(info.otherCount);
+                      setConfirmRevokeOthers(true);
+                    } catch (err) {
+                      setRevokeOthersMsg(formatUserError(err, "Could not check active devices."));
+                    } finally {
+                      setGoogleBusy(false);
+                    }
+                  }}
+                  className="inline-flex h-7 items-center justify-center rounded-lg border border-white/15 bg-white/[0.04] px-2.5 font-mono text-[10px] text-white/75 transition-colors hover:bg-white/10 hover:text-white disabled:opacity-40"
+                >
+                  Sign out other devices
+                </button>
+              )}
+            </div>
+            {revokeOthersMsg && (
+              <p role="status" className="mt-1.5 text-[11px] text-white/75">
+                {revokeOthersMsg}
+              </p>
+            )}
+            {confirmRevokeOthers && (
+              <div className="mt-2 rounded-lg border border-amber-400/25 bg-amber-500/10 p-2.5">
+                <p className="text-[11px] text-amber-100">
+                  {otherDevicesCount === 0
+                    ? "No other active devices are currently linked to this profile."
+                    : `Sign out ${otherDevicesCount ?? "all"} other active device${otherDevicesCount === 1 ? "" : "s"}? This browser stays signed in.`}
+                </p>
+                <div className="mt-2 flex items-center gap-2">
+                  {otherDevicesCount !== 0 && (
+                    <button
+                      type="button"
+                      disabled={googleBusy}
+                      onClick={async () => {
+                        if (IS_DEV_UI_PREVIEW) {
+                          setConfirmRevokeOthers(false);
+                          setRevokeOthersMsg("Signed out 1 other device (preview).");
+                          return;
+                        }
+                        setGoogleBusy(true);
+                        setRevokeOthersMsg(null);
+                        try {
+                          const res = await revokeOtherDevices();
+                          setConfirmRevokeOthers(false);
+                          setRevokeOthersMsg(
+                            res.revokedCount > 0
+                              ? `Signed out ${res.revokedCount} other device${res.revokedCount === 1 ? "" : "s"}.`
+                              : "No other active devices found."
+                          );
+                        } catch (err) {
+                          setRevokeOthersMsg(formatUserError(err, "Could not sign out other devices."));
+                        } finally {
+                          setGoogleBusy(false);
+                        }
+                      }}
+                      className="inline-flex h-7 items-center rounded-md bg-amber-500/30 px-2.5 font-mono text-[10px] font-semibold text-amber-100 hover:bg-amber-500/45 disabled:opacity-40"
+                    >
+                      {googleBusy ? "Signing out…" : "Confirm"}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    disabled={googleBusy}
+                    onClick={() => setConfirmRevokeOthers(false)}
+                    className="inline-flex h-7 items-center rounded-md border border-white/15 px-2.5 font-mono text-[10px] text-white/75 hover:bg-white/10"
+                  >
+                    {otherDevicesCount === 0 ? "Close" : "Cancel"}
                   </button>
                 </div>
               </div>

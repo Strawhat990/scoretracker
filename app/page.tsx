@@ -15,20 +15,13 @@ const EARLY_PREFETCH_SCRIPT = `(() => {
     if (typeof navigator !== "undefined" && navigator.onLine === false) return;
     var deviceId = localStorage.getItem("mba-tracker:device-id");
     var profileId = localStorage.getItem("mba-tracker:profile-id");
-    var secret = localStorage.getItem("mba-tracker:device-secret");
     if (deviceId || profileId) {
-      var headers = {};
-      if (deviceId && secret) {
-        headers["x-device-id"] = deviceId;
-        headers["x-device-secret"] = secret;
-      }
       window.__MBA_BOOT_PREFETCH__ = {
         mode: "dashboard",
         promise: fetch("/api/dashboard", {
           method: "GET",
           cache: "no-store",
-          credentials: "include",
-          headers: headers
+          credentials: "include"
         }).catch(function () { return null; })
       };
     } else if (typeof navigator === "undefined" || !navigator.webdriver) {

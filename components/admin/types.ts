@@ -10,6 +10,7 @@ export interface AdminProfile {
   updated_at: string | null;
   hasRecoveryPin: boolean;
   hasRecoveryKey: boolean;
+  hasPinLocked?: boolean;
   hasGoogleLink?: boolean;
   googleEmail?: string | null;
 }
@@ -51,5 +52,6 @@ export interface AdminOverviewData {
   securityEvents: AdminSecurityEvent[];
   supportQueries: SupportQueryRecord[];
   openSupportCount: number;
+  pinLockedCount?: number;
   profileSubjects: Record<string, Subject[]>;
 }

@@ -10,7 +10,7 @@ import { Marks, Subject, SubjectComponent } from "@/types";
 /** Neutralizes spreadsheet formula injection (CWE-1236) and quotes RFC 4180 CSV cells. */
 export function sanitizeCsvCell(raw: string): string {
   const normalized = String(raw ?? "").replace(/[\r\n]+/g, " ");
-  const safe = /^[\s\u00A0\u200B-\u200D\uFEFF]*[=+\-@]|^[\t\r\n]/.test(normalized)
+  const safe = /^[\s\u00A0\u200B-\u200D\uFEFF\t]*[=+\-@|]|^[\t\r\n]/.test(normalized)
     ? `'${normalized}`
     : normalized;
   return `"${safe.replace(/"/g, '""')}"`;

@@ -92,7 +92,7 @@ export async function POST(req: Request) {
 
     const [dbRl, globalRl, session] = await Promise.all([
       checkRateLimit(`support_submit:${rlKey}`, 15, 3600, true),
-      checkRateLimit("support_global", 60, 3600, true),
+      checkRateLimit("support_global", 300, 3600, true),
       authenticateDevice(req).catch(() => null),
     ]);
     if (!dbRl.allowed || !globalRl.allowed) {
@@ -147,45 +147,54 @@ export async function POST(req: Request) {
     let emailSent = false;
     const supportEnv = getSupportEnv();
     if (supportEnv.resendApiKey && supportEnv.supportToEmail) {
-      try {
-        const from = supportEnv.supportFromEmail || "MBA Grade Tracker <onboarding@resend.dev>";
-        const lines = [
-          `Ticket ID: ${inserted.id}`,
-          `Category: ${parsed.data.category}`,
-          `User-Submitted Email (unverified): ${parsed.data.sender_name || "Anonymous"} <${parsed.data.sender_email}>`,
-          `Reg No: ${parsed.data.reg_no || "N/A"}`,
-          `Profile ID: ${auth?.profileId || "Unauthenticated"}`,
-          "",
-          parsed.data.message,
-        ];
-        const resendRes = await fetch("https://api.resend.com/emails", {
-          method: "POST",
-          headers: {
-            Authorization: `Bearer ${supportEnv.resendApiKey}`,
-            "Content-Type": "application/json",
-          },
-          body: JSON.stringify({
-            from,
-            to: [supportEnv.supportToEmail],
-            reply_to: parsed.data.sender_email,
-            subject: `[MBA Tracker Support · ${parsed.data.category}] ${parsed.data.subject}`,
-            text: lines.join("\n"),
-          }),
-          signal: AbortSignal.timeout(5000),
-        });
-        emailSent = resendRes.ok;
-        if (!resendRes.ok) {
-          logEvent("warn", "support_email_failed", {
+      // Separate email relay quota so ticket waves still persist to DB without draining Resend quota
+      const emailRl = await checkRateLimit("support_email_global", 60, 3600, false);
+      if (emailRl.allowed) {
+        try {
+          const from = supportEnv.supportFromEmail || "MBA Grade Tracker <onboarding@resend.dev>";
+          const lines = [
+            `Ticket ID: ${inserted.id}`,
+            `Category: ${parsed.data.category}`,
+            `User-Submitted Email (unverified): ${parsed.data.sender_name || "Anonymous"} <${parsed.data.sender_email}>`,
+            `Reg No: ${parsed.data.reg_no || "N/A"}`,
+            `Profile ID: ${auth?.profileId || "Unauthenticated"}`,
+            "",
+            parsed.data.message,
+          ];
+          const resendRes = await fetch("https://api.resend.com/emails", {
+            method: "POST",
+            headers: {
+              Authorization: `Bearer ${supportEnv.resendApiKey}`,
+              "Content-Type": "application/json",
+            },
+            body: JSON.stringify({
+              from,
+              to: [supportEnv.supportToEmail],
+              reply_to: parsed.data.sender_email,
+              subject: `[MBA Tracker Support · ${parsed.data.category}] ${parsed.data.subject}`,
+              text: lines.join("\n"),
+            }),
+            signal: AbortSignal.timeout(5000),
+          });
+          emailSent = resendRes.ok;
+          if (!resendRes.ok) {
+            logEvent("warn", "support_email_failed", {
+              requestId,
+              supportId: inserted.id,
+              status: resendRes.status,
+            });
+          }
+        } catch (emailErr) {
+          logEvent("warn", "support_email_error", {
             requestId,
             supportId: inserted.id,
-            status: resendRes.status,
+            err: emailErr,
           });
         }
-      } catch (emailErr) {
-        logEvent("warn", "support_email_error", {
+      } else {
+        logEvent("warn", "support_email_throttled", {
           requestId,
           supportId: inserted.id,
-          err: emailErr,
         });
       }
     }
