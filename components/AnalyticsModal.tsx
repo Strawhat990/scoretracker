@@ -50,6 +50,7 @@ interface AnalyticsModalProps {
   allSubjects?: Subject[];
   activeTrimester?: number;
   originRect?: OriginRect | null;
+  embedded?: boolean;
   onClose: () => void;
 }
 
@@ -74,6 +75,7 @@ export default function AnalyticsModal({
   allSubjects,
   activeTrimester,
   originRect = null,
+  embedded = false,
   onClose,
 }: AnalyticsModalProps) {
   const [scope, setScope] = useState<ScopeKey>("trimester");
@@ -87,6 +89,8 @@ export default function AnalyticsModal({
   const { panelRef, contentRef, backdropRef, requestClose } = useOriginTransition({
     originRect,
     onClose,
+    lockBodyScroll: !embedded,
+    handleEscape: !embedded,
   });
 
   const resolvedAllSubjects = useMemo(
@@ -293,50 +297,11 @@ export default function AnalyticsModal({
     trimesterSummary != null &&
     trimesterSummary.best.trimester !== trimesterSummary.worst.trimester;
 
-  return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4">
-      <div
-        ref={backdropRef}
-        className="absolute inset-0 bg-black/70"
-        onClick={() => requestClose()}
-      />
-      <div
-        ref={panelRef}
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="analytics-modal-title"
-        className={`glass-card--static relative flex max-h-[92dvh] w-full ${modalWidthClass} flex-col overflow-hidden rounded-2xl border border-white/10 bg-[#2C2B30]/98 shadow-2xl`}
-        style={{ "--accent": accentColor, "--glow": `${accentColor}55` } as any}
-      >
-        <div ref={contentRef} className="flex min-h-0 flex-1 flex-col">
-        {/* Header */}
-        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-white/[0.07] px-4 py-3 sm:px-5">
-          <div className="min-w-0">
-            <h2
-              id="analytics-modal-title"
-              className="font-serif text-lg font-bold tracking-tight text-white"
-            >
-              Performance Analytics
-            </h2>
-            <p className="mt-0.5 truncate text-[11px] font-semibold text-white/55 sm:text-xs">
-              {headerSub}
-            </p>
-          </div>
-          <button
-            type="button"
-            aria-label="Close"
-            onClick={() => {
-              requestClose();
-            }}
-            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-white/60 transition-colors hover:bg-white/10 hover:text-white"
-          >
-            <svg aria-hidden="true" className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.2}>
-              <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
-            </svg>
-          </button>
-        </div>
-
-        <div className="space-y-3.5 overflow-y-auto overscroll-contain px-4 py-3.5 sm:px-5 sm:py-4">
+  const bodyContent = (
+        <div className={embedded ? "space-y-3.5" : "space-y-3.5 overflow-y-auto overscroll-contain px-4 py-3.5 sm:px-5 sm:py-4"}>
+          {embedded && (
+            <p className="text-[11px] font-semibold text-white/55 sm:text-xs">{headerSub}</p>
+          )}
           {/* ── Optional Scope toggle (only when 2+ trimesters exist) ── */}
           {canCompareTrimesters && (
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1679,6 +1644,54 @@ export default function AnalyticsModal({
             </>
           )}
         </div>
+  );
+
+  if (embedded) return bodyContent;
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4">
+      <div
+        ref={backdropRef}
+        className="absolute inset-0 bg-black/70"
+        onClick={() => requestClose()}
+      />
+      <div
+        ref={panelRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="analytics-modal-title"
+        className={`glass-card--static relative flex max-h-[92dvh] w-full ${modalWidthClass} flex-col overflow-hidden rounded-2xl border border-white/10 bg-[#2C2B30]/98 shadow-2xl`}
+        style={{ "--accent": accentColor, "--glow": `${accentColor}55` } as any}
+      >
+        <div ref={contentRef} className="flex min-h-0 flex-1 flex-col">
+        {/* Header */}
+        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-white/[0.07] px-4 py-3 sm:px-5">
+          <div className="min-w-0">
+            <h2
+              id="analytics-modal-title"
+              className="font-serif text-lg font-bold tracking-tight text-white"
+            >
+              Performance Analytics
+            </h2>
+            <p className="mt-0.5 truncate text-[11px] font-semibold text-white/55 sm:text-xs">
+              {headerSub}
+            </p>
+          </div>
+          <button
+            type="button"
+            aria-label="Close"
+            onClick={() => {
+              requestClose();
+            }}
+            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-white/60 transition-colors hover:bg-white/10 hover:text-white"
+          >
+            <svg aria-hidden="true" className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.2}>
+              <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
+            </svg>
+          </button>
+        </div>
+
+        {bodyContent}
         </div>
       </div>
     </div>

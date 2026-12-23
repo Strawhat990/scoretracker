@@ -796,4 +796,42 @@ describe("Site-wide skeleton parity and warm SPA hydration", () => {
     expect(dashboardSrc).toContain("dashboardMountedOnce");
     expect(subjectsSrc).toContain("subjectsMountedOnce");
   });
+
+  it("prevents transient horizontal scrollbar flashes on scrollable origin-transition modals", () => {
+    const profileSrc = fs.readFileSync(
+      path.join(process.cwd(), "components", "ProfileModal.tsx"),
+      "utf8"
+    );
+    const syncSrc = fs.readFileSync(
+      path.join(process.cwd(), "components", "SyncModal.tsx"),
+      "utf8"
+    );
+    const editorSrc = fs.readFileSync(
+      path.join(process.cwd(), "components", "SubjectEditorClient.tsx"),
+      "utf8"
+    );
+    expect(profileSrc).toContain("overflow-x-hidden overflow-y-auto");
+    expect(syncSrc).toContain("overflow-x-hidden overflow-y-auto");
+    expect(editorSrc).toContain("overflow-x-hidden overflow-y-auto");
+  });
+
+  it("wires in-place ExpandShell (.cm-shell / .cm-rows) for Profile, Analytics, and Sync panels", () => {
+    const shellSrc = fs.readFileSync(
+      path.join(process.cwd(), "components", "ExpandShell.tsx"),
+      "utf8"
+    );
+    expect(shellSrc).toContain("cm-shell");
+    expect(shellSrc).toContain("cm-rows");
+    expect(shellSrc).toContain("Escape");
+    expect(shellSrc).toContain("canClose");
+    expect(shellSrc).not.toContain("motion/react");
+
+    const dashboardSrc = fs.readFileSync(
+      path.join(process.cwd(), "components", "DashboardClient.tsx"),
+      "utf8"
+    );
+    expect(dashboardSrc).toContain("<ExpandShell");
+    expect(dashboardSrc).toContain("embedded");
+    expect(dashboardSrc).not.toContain("captureOriginRect");
+  });
 });

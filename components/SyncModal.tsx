@@ -16,6 +16,8 @@ interface SyncModalProps {
   isOffline?: boolean;
   hasPendingEdits?: boolean;
   originRect?: OriginRect | null;
+  embedded?: boolean;
+  onBusyChange?: (busy: boolean) => void;
   onFlushPending?: () => Promise<{ ok: boolean; error?: string } | void>;
   onLinked?: () => void;
   onClose: () => void;
@@ -38,6 +40,8 @@ export default function SyncModal({
   isOffline = false,
   hasPendingEdits = false,
   originRect = null,
+  embedded = false,
+  onBusyChange,
   onFlushPending,
   onLinked,
   onClose,
@@ -66,10 +70,16 @@ export default function SyncModal({
   const statusRef = useRef(status);
   statusRef.current = status;
 
+  useEffect(() => {
+    onBusyChange?.(status === "success");
+  }, [status, onBusyChange]);
+
   const { panelRef, contentRef, backdropRef, requestClose } = useOriginTransition({
     originRect,
     onClose,
     sheetOnMobile: true,
+    lockBodyScroll: !embedded,
+    handleEscape: !embedded,
     canClose: () => statusRef.current !== "success",
   });
 
@@ -193,38 +203,26 @@ export default function SyncModal({
     }
   }
 
-  return (
-    <div className="fixed inset-0 z-50 flex items-end justify-center sm:items-center sm:p-4">
-      <div
-        ref={backdropRef}
-        className="absolute inset-0 bg-black/70"
-        onClick={() => requestClose()}
-      />
-      <div
-        ref={panelRef}
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="sync-modal-title"
-        className="glass-panel relative max-h-[90dvh] w-full overflow-y-auto overscroll-contain rounded-t-card p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] sm:max-w-sm sm:rounded-card sm:pb-5"
-        style={{ boxShadow: "0 20px 60px rgba(0,0,0,0.5)" }}
-      >
-        <div ref={contentRef} className="w-full">
-        <div className="mb-4 flex items-center justify-between gap-2">
-          <h2 id="sync-modal-title" className="font-serif text-lg font-semibold text-white">
-            Sync device
-          </h2>
-          <button
-            type="button"
-            aria-label="Close"
-            disabled={status === "success"}
-            onClick={() => requestClose()}
-            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-white/55 transition-colors hover:bg-white/10 hover:text-white disabled:opacity-30"
-          >
-            <svg aria-hidden="true" className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-              <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
-            </svg>
-          </button>
-        </div>
+  const modalBody = (
+    <>
+        {!embedded && (
+          <div className="mb-4 flex items-center justify-between gap-2">
+            <h2 id="sync-modal-title" className="font-serif text-lg font-semibold text-white">
+              Sync device
+            </h2>
+            <button
+              type="button"
+              aria-label="Close"
+              disabled={status === "success"}
+              onClick={() => requestClose()}
+              className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-white/55 transition-colors hover:bg-white/10 hover:text-white disabled:opacity-30"
+            >
+              <svg aria-hidden="true" className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
+              </svg>
+            </button>
+          </div>
+        )}
 
         {actionsBlocked && (
           <div role="status" className="mb-4 rounded-xl border border-amber-400/25 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-200">
@@ -473,6 +471,28 @@ export default function SyncModal({
             Restore existing account (PIN / Recovery Key) →
           </Link>
         </div>
+    </>
+  );
+
+  if (embedded) return modalBody;
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-end justify-center sm:items-center sm:p-4">
+      <div
+        ref={backdropRef}
+        className="absolute inset-0 bg-black/70"
+        onClick={() => requestClose()}
+      />
+      <div
+        ref={panelRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="sync-modal-title"
+        className="glass-panel relative max-h-[90dvh] w-full overflow-x-hidden overflow-y-auto overscroll-contain rounded-t-card p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] sm:max-w-sm sm:rounded-card sm:pb-5"
+        style={{ boxShadow: "0 20px 60px rgba(0,0,0,0.5)" }}
+      >
+        <div ref={contentRef} className="w-full">
+          {modalBody}
         </div>
       </div>
     </div>

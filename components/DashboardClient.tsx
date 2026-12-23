@@ -108,7 +108,7 @@ import SubjectCard from "@/components/SubjectCard";
 import ExtraMarkCard from "@/components/ExtraMarkCard";
 import GoogleIcon from "@/components/GoogleIcon";
 import { DashboardSkeleton } from "@/components/PageSkeletons";
-import { OriginRect, captureOriginRect } from "@/components/useOriginTransition";
+import ExpandShell from "@/components/ExpandShell";
 import {
   consumeFirebaseRedirectResult,
   hasPendingFirebaseRedirect,
@@ -271,15 +271,15 @@ export default function DashboardClient({
   const [marks, setMarks] = useState<MarksMap>(() => warmInit?.reconciled.marksMap ?? {});
   const [extraMarks, setExtraMarks] = useState<ExtraMarksMap>(() => warmInit?.reconciled.extraMap ?? createEmptyExtraMarksMap());
   const [syncOpen, setSyncOpen] = useState(false);
-  const [syncOrigin, setSyncOrigin] = useState<OriginRect | null>(null);
+  const [syncBusy, setSyncBusy] = useState(false);
+  const headerRef = useRef<HTMLElement>(null);
   const [profileModalOpen, setProfileModalOpen] = useState(false);
-  const [profileOrigin, setProfileOrigin] = useState<OriginRect | null>(null);
+  const [profileBusy, setProfileBusy] = useState(false);
   const [profileModalConfig, setProfileModalConfig] = useState<{
     mode: ProfileModalMode;
     initialStep: ProfileStep;
   }>({ mode: "onboarding", initialStep: 1 });
   const [analyticsOpen, setAnalyticsOpen] = useState(false);
-  const [analyticsOrigin, setAnalyticsOrigin] = useState<OriginRect | null>(null);
   const [profileName, setProfileName] = useState<string | null>(() => warmInit?.snapshot.profile.name ?? null);
   const [profileRegNo, setProfileRegNo] = useState<string | null>(() => warmInit?.snapshot.profile.reg_no ?? null);
   const [hasRecoveryPin, setHasRecoveryPin] = useState(() => Boolean(warmInit?.snapshot.profile.hasRecoveryPin));
@@ -1271,19 +1271,36 @@ export default function DashboardClient({
     serverSyncedOnce,
   ]);
 
+  const scrollHeaderIfNeeded = useCallback(() => {
+    if (typeof window === "undefined") return;
+    if (window.scrollY > 140) {
+      headerRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
+  }, []);
+
+  const openPanel = useCallback(
+    (panel: "trimester" | "profile" | "analytics" | "sync" | null, scrollToHeader = false) => {
+      setTrimesterOpen(panel === "trimester");
+      setProfileModalOpen(panel === "profile");
+      setAnalyticsOpen(panel === "analytics");
+      setSyncOpen(panel === "sync");
+      if (scrollToHeader && panel) scrollHeaderIfNeeded();
+    },
+    [scrollHeaderIfNeeded]
+  );
+
   const openProfileModal = useCallback(
     (
       initialStep: ProfileStep = 1,
       explicitMode?: ProfileModalMode,
-      origin: OriginRect | null = null
+      scrollToHeader = false
     ) => {
       const mode: ProfileModalMode =
         explicitMode ?? (!profileName && !profileRegNo ? "onboarding" : "edit");
-      setProfileOrigin(origin);
       setProfileModalConfig({ mode, initialStep });
-      setProfileModalOpen(true);
+      openPanel("profile", scrollToHeader);
     },
-    [profileName, profileRegNo]
+    [openPanel, profileName, profileRegNo]
   );
 
   function switchTrimester(t: number) {
@@ -1903,58 +1920,148 @@ export default function DashboardClient({
         {/* ── LEFT COLUMN: header + cards ── */}
         <div className="min-w-0">
       {/* Minimal Header */}
-      <header className={`relative mb-6 ${trimesterOpen ? "z-50" : "z-30"}`}>
-        {/* Row 1: Single-line brand + quiet profile chip */}
-        <div className="flex items-center justify-between gap-3 border-b border-white/[0.07] pb-4">
+      <header ref={headerRef} className={`relative mb-6 ${trimesterOpen || profileModalOpen || analyticsOpen || syncOpen ? "z-50" : "z-30"}`}>
+        {/* Row 1: Single-line brand + quiet profile chip expanding in-place */}
+        <div className={`relative flex items-center justify-between gap-3 border-b border-white/[0.07] pb-4 ${profileModalOpen ? "z-40" : "z-20"}`}>
           <RotatingBrandHeader as="h1" />
 
-          <button
-            type="button"
-            onMouseEnter={preloadProfileModal}
-            onFocus={preloadProfileModal}
-            onClick={(e) => {
-              openProfileModal(1, undefined, captureOriginRect(e.currentTarget));
+          <ExpandShell
+            open={profileModalOpen}
+            onOpenChange={(next) => {
+              if (next) {
+                openProfileModal(1);
+              } else {
+                if (!profileName && !profileRegNo) {
+                  localStorage.setItem(PROFILE_PROMPT_DISMISSED_KEY, "true");
+                }
+                setProfileModalOpen(false);
+              }
             }}
-            title={
+            align="right"
+            openWidth={448}
+            closedRadius={999}
+            openRadius={18}
+            closedBg="rgba(255,255,255,0.04)"
+            closedBorderColor="rgba(255,255,255,0.09)"
+            openBg="#2C2B30"
+            openBorderColor="rgba(255,255,255,0.14)"
+            triggerClassName="max-w-[140px] gap-2 rounded-full pl-1.5 pr-3 text-xs text-white/80 hover:text-white sm:max-w-[260px]"
+            triggerTitle={
               profileName || profileRegNo
                 ? `${profileName ?? ""}${profileRegNo ? ` (${profileRegNo})` : ""}`.trim()
                 : "Add your details"
             }
-            className="btn-press inline-flex h-9 min-w-0 max-w-[140px] items-center gap-2 rounded-full border border-white/[0.09] bg-white/[0.04] pl-1.5 pr-3 text-xs text-white/80 transition-colors hover:border-white/20 hover:bg-white/[0.08] hover:text-white sm:max-w-[260px]"
-          >
-            <span
-              aria-hidden="true"
-              className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-[#9B6BFF]/20 font-mono text-[11px] font-semibold uppercase text-[#D8C5FF]"
-            >
-              {(
-                profileName?.trim()?.[0] ||
-                profileRegNo?.trim()?.[0] ||
-                (googleLinked ? googleEmail?.trim()?.[0] || "G" : "+")
-              ).toUpperCase()}
-            </span>
-            <span className="truncate">
-              {profileName || profileRegNo ? (
-                <>
-                  <span className="font-medium text-white/90">{profileName || "Student"}</span>
-                  {profileRegNo && (
-                    <span className="ml-1.5 font-mono text-[10px] text-white/45">
-                      {profileRegNo}
-                    </span>
-                  )}
-                </>
-              ) : googleLinked ? (
-                <span className="font-medium text-white/90">
-                  {googleEmail ? googleEmail.split("@")[0] : "Google Account"}
+            triggerKey={`${profileName ?? ""}|${profileRegNo ?? ""}|${googleEmail ?? ""}|${googleLinked}`}
+            onMouseEnterTrigger={preloadProfileModal}
+            onFocusTrigger={preloadProfileModal}
+            openTitle={profileModalConfig.mode === "onboarding" ? "Set Up Your Profile" : "Edit Profile"}
+            openSubtitle={profileModalConfig.mode === "onboarding" ? "Quick Setup" : "Profile Settings"}
+            openTitleId="profile-modal-title"
+            canClose={() => !profileBusy}
+            triggerContent={
+              <>
+                <span
+                  aria-hidden="true"
+                  className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-[#9B6BFF]/20 font-mono text-[11px] font-semibold uppercase text-[#D8C5FF]"
+                >
+                  {(
+                    profileName?.trim()?.[0] ||
+                    profileRegNo?.trim()?.[0] ||
+                    (googleLinked ? googleEmail?.trim()?.[0] || "G" : "+")
+                  ).toUpperCase()}
                 </span>
-              ) : (
-                <span className="font-medium">Add Profile</span>
-              )}
-            </span>
-          </button>
+                <span className="truncate">
+                  {profileName || profileRegNo ? (
+                    <>
+                      <span className="font-medium text-white/90">{profileName || "Student"}</span>
+                      {profileRegNo && (
+                        <span className="ml-1.5 font-mono text-[10px] text-white/45">
+                          {profileRegNo}
+                        </span>
+                      )}
+                    </>
+                  ) : googleLinked ? (
+                    <span className="font-medium text-white/90">
+                      {googleEmail ? googleEmail.split("@")[0] : "Google Account"}
+                    </span>
+                  ) : (
+                    <span className="font-medium">Add Profile</span>
+                  )}
+                </span>
+              </>
+            }
+          >
+            {(requestClose) => (
+              <ProfileModal
+                embedded
+                defaultName={profileName || ""}
+                defaultRegNo={profileRegNo || ""}
+                hasRecoveryPin={hasRecoveryPin}
+                hasRecoveryKey={hasRecoveryKey}
+                googleAuthEnabled={googleAuthEnabled}
+                googleAuthProvider={googleAuthProvider}
+                googleLinked={googleLinked}
+                googleEmail={googleEmail}
+                hasSession={Boolean(profileId)}
+                isOffline={isOffline}
+                mode={profileModalConfig.mode}
+                initialStep={profileModalConfig.initialStep}
+                onBusyChange={setProfileBusy}
+                onFlushPending={() => flushAllPending(false)}
+                onStartGoogleSignIn={async () => {
+                  setProfileModalOpen(false);
+                  await handleDirectGoogleSignIn();
+                }}
+                onGoogleUnlinked={() => {
+                  setGoogleLinked(false);
+                  setGoogleEmail(null);
+                  if (dashboardSnapshotRef.current) {
+                    const nextSnap: DashboardResponse = {
+                      ...dashboardSnapshotRef.current,
+                      profile: {
+                        ...dashboardSnapshotRef.current.profile,
+                        googleLinked: false,
+                        googleEmail: null,
+                      },
+                    };
+                    dashboardSnapshotRef.current = nextSnap;
+                    writeDashboardCache(nextSnap);
+                  }
+                  setAuthBanner({
+                    tone: "ok",
+                    text: "Google account unlinked. Your marks stay safe on this profile.",
+                  });
+                }}
+                onClose={requestClose}
+                onSaved={(name, regNo, pinSaved) => {
+                  const nextName = name.trim() || null;
+                  const nextRegNo = regNo.trim() || null;
+                  setProfileName(nextName);
+                  setProfileRegNo(nextRegNo);
+                  const nextHasPin = pinSaved ?? hasRecoveryPin;
+                  if (pinSaved !== undefined) setHasRecoveryPin(pinSaved);
+                  if (dashboardSnapshotRef.current) {
+                    const nextSnap: DashboardResponse = {
+                      ...dashboardSnapshotRef.current,
+                      profile: {
+                        ...dashboardSnapshotRef.current.profile,
+                        name: nextName,
+                        reg_no: nextRegNo,
+                        hasRecoveryPin: nextHasPin,
+                      },
+                    };
+                    dashboardSnapshotRef.current = nextSnap;
+                    writeDashboardCache(nextSnap);
+                  }
+                  setProfileModalOpen(false);
+                }}
+              />
+            )}
+          </ExpandShell>
         </div>
 
         {/* Row 2: Calm summary + trimester switcher */}
-        <div className="mt-5 flex flex-wrap items-end justify-between gap-3">
+        <div className={`relative mt-5 flex flex-wrap items-end justify-between gap-3 ${trimesterOpen ? "z-40" : "z-20"}`}>
           <div className="min-w-0">
             <div className="flex items-baseline gap-1 lg:hidden">
               <span className="font-mono text-2xl font-bold tabular-nums leading-none text-white">
@@ -1975,48 +2082,100 @@ export default function DashboardClient({
             align="right"
             size="md"
             ariaLabel="Select Trimester"
-            onOpenChange={setTrimesterOpen}
+            onOpenChange={(next) => { if (next) openPanel("trimester"); else setTrimesterOpen(false); }}
           />
 
         </div>
 
         {/* Row 3: Uniform h-9 action row */}
-        <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.06] pb-5">
+        <div className={`relative mt-4 flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.06] pb-5 ${analyticsOpen || syncOpen ? "z-40" : "z-10"}`}>
           <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onMouseEnter={preloadAnalyticsModal}
-              onFocus={preloadAnalyticsModal}
-              onClick={(e) => {
-                setAnalyticsOrigin(captureOriginRect(e.currentTarget));
-                setAnalyticsOpen(true);
-              }}
-              className="btn-press inline-flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-[10px] border border-[#3B48F6]/60 bg-[#3B48F6] px-3.5 text-xs font-semibold text-white transition-colors hover:bg-[#303CE0]"
+            <ExpandShell
+              open={analyticsOpen}
+              onOpenChange={(next) => (next ? openPanel("analytics") : setAnalyticsOpen(false))}
+              align="left"
+              openWidth={720}
+              closedRadius={10}
+              openRadius={18}
+              closedBg="#3B48F6"
+              closedBorderColor="rgba(59,72,246,0.65)"
+              openBg="#2C2B30"
+              openBorderColor="rgba(255,255,255,0.14)"
+              triggerClassName="gap-1.5 rounded-[10px] px-3.5 text-xs font-semibold text-white hover:brightness-110"
+              onMouseEnterTrigger={preloadAnalyticsModal}
+              onFocusTrigger={preloadAnalyticsModal}
+              openTitle="Performance Analytics"
+              openTitleId="analytics-modal-title"
+              bodyClassName="max-h-[min(80dvh,680px)] overflow-y-auto overflow-x-hidden overscroll-contain p-4 sm:p-5"
+              triggerContent={
+                <>
+                  <svg aria-hidden="true" className="h-3.5 w-3.5 shrink-0 text-white" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                    <path strokeLinecap="round" strokeLinejoin="round" d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z" />
+                  </svg>
+                  <span>Analytics</span>
+                </>
+              }
             >
-              <svg aria-hidden="true" className="h-3.5 w-3.5 shrink-0 text-white" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-                <path strokeLinecap="round" strokeLinejoin="round" d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z" />
-              </svg>
-              Analytics
-            </button>
-            <button
-              type="button"
-              onMouseEnter={preloadSyncModal}
-              onFocus={preloadSyncModal}
-              onClick={(e) => {
-                setSyncOrigin(captureOriginRect(e.currentTarget));
-                setSyncOpen(true);
-              }}
-              className="btn-press inline-flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-[10px] border border-white/[0.1] bg-[#2C2B30] px-3.5 text-xs font-medium text-[#F4F4F6] transition-[background-color,border-color,color,transform] hover:border-white/25 hover:bg-[#36353B]"
-            >
-              <svg aria-hidden="true" className="h-3.5 w-3.5 shrink-0 text-[#00C8FF]" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-                <path
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"
+              {(requestClose) => (
+                <AnalyticsModal
+                  embedded
+                  subjects={subjects}
+                  allSubjects={allSubjects}
+                  activeTrimester={trimester}
+                  marks={marks}
+                  onClose={requestClose}
                 />
-              </svg>
-              Sync device
-            </button>
+              )}
+            </ExpandShell>
+            <ExpandShell
+              open={syncOpen}
+              onOpenChange={(next) => (next ? openPanel("sync") : setSyncOpen(false))}
+              align="left"
+              openWidth={384}
+              closedRadius={10}
+              openRadius={18}
+              closedBg="#2C2B30"
+              closedBorderColor="rgba(255,255,255,0.1)"
+              openBg="#2C2B30"
+              openBorderColor="rgba(255,255,255,0.14)"
+              triggerClassName="gap-1.5 rounded-[10px] px-3.5 text-xs font-medium text-[#F4F4F6] hover:text-white"
+              onMouseEnterTrigger={preloadSyncModal}
+              onFocusTrigger={preloadSyncModal}
+              openTitle="Sync device"
+              openTitleId="sync-modal-title"
+              canClose={() => !syncBusy}
+              bodyClassName="max-h-[min(78dvh,600px)] overflow-y-auto overflow-x-hidden overscroll-contain p-4 sm:p-5"
+              triggerContent={
+                <>
+                  <svg aria-hidden="true" className="h-3.5 w-3.5 shrink-0 text-[#00C8FF]" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                    <path
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"
+                    />
+                  </svg>
+                  <span>Sync device</span>
+                </>
+              }
+            >
+              {(requestClose) => (
+                <SyncModal
+                  embedded
+                  hasRecoveryKey={hasRecoveryKey}
+                  hasSession={Boolean(profileId)}
+                  isOffline={isOffline}
+                  hasPendingEdits={hasPendingDrafts()}
+                  onBusyChange={setSyncBusy}
+                  onFlushPending={() => flushAllPending(false)}
+                  onLinked={cancelPendingSyncState}
+                  onClose={requestClose}
+                  onRecoveryKeyGenerated={() => setHasRecoveryKey(true)}
+                  onSynced={() => {
+                    window.location.reload();
+                  }}
+                />
+              )}
+            </ExpandShell>
             <Link
               href="/subjects"
               className="btn-press inline-flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-[10px] border border-white/[0.1] bg-[#2C2B30] px-3.5 text-xs font-medium text-[#F4F4F6] transition-[background-color,border-color,color,transform] hover:border-white/25 hover:bg-[#36353B]"
@@ -2034,9 +2193,9 @@ export default function DashboardClient({
               disabled={!googleLinked && googleRedirecting}
               onMouseEnter={googleLinked ? preloadProfileModal : undefined}
               onFocus={googleLinked ? preloadProfileModal : undefined}
-              onClick={(e) => {
+              onClick={() => {
                 if (googleLinked) {
-                  openProfileModal(1, "edit", captureOriginRect(e.currentTarget));
+                  openProfileModal(1, "edit");
                 } else {
                   void handleDirectGoogleSignIn();
                 }
@@ -2275,8 +2434,8 @@ export default function DashboardClient({
               type="button"
               onMouseEnter={preloadProfileModal}
               onFocus={preloadProfileModal}
-              onClick={(e) => {
-                openProfileModal(3, undefined, captureOriginRect(e.currentTarget));
+              onClick={() => {
+                openProfileModal(3, undefined, true);
               }}
               className="inline-flex h-8 items-center justify-center rounded-full border border-[#3B48F6]/60 bg-[#3B48F6] px-3.5 font-mono text-[11px] font-semibold text-white hover:bg-[#303CE0]"
             >
@@ -2455,10 +2614,7 @@ export default function DashboardClient({
                   type="button"
                   onMouseEnter={preloadAnalyticsModal}
                   onFocus={preloadAnalyticsModal}
-                  onClick={(e) => {
-                    setAnalyticsOrigin(captureOriginRect(e.currentTarget));
-                    setAnalyticsOpen(true);
-                  }}
+                  onClick={() => openPanel("analytics", true)}
                   className="btn-press flex h-10 w-full items-center gap-2.5 rounded-xl border border-white/10 bg-[#36353B]/80 px-3 text-left transition-colors hover:border-[#9B6BFF]/45 hover:bg-[#3F3E45]"
                 >
                   <svg aria-hidden="true" className="h-4 w-4 shrink-0 text-[#B794FF]" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
@@ -2470,10 +2626,7 @@ export default function DashboardClient({
                   type="button"
                   onMouseEnter={preloadSyncModal}
                   onFocus={preloadSyncModal}
-                  onClick={(e) => {
-                    setSyncOrigin(captureOriginRect(e.currentTarget));
-                    setSyncOpen(true);
-                  }}
+                  onClick={() => openPanel("sync", true)}
                   className="btn-press flex h-10 w-full items-center gap-2.5 rounded-xl border border-white/10 bg-[#36353B]/80 px-3 text-left transition-colors hover:border-[#00C8FF]/45 hover:bg-[#3F3E45]"
                 >
                   <svg aria-hidden="true" className="h-4 w-4 shrink-0 text-[#00C8FF]" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
@@ -2494,9 +2647,7 @@ export default function DashboardClient({
                   type="button"
                   onMouseEnter={preloadProfileModal}
                   onFocus={preloadProfileModal}
-                  onClick={(e) => {
-                    openProfileModal(1, undefined, captureOriginRect(e.currentTarget));
-                  }}
+                  onClick={() => openProfileModal(1, undefined, true)}
                   className="btn-press flex h-10 w-full items-center gap-2.5 rounded-xl border border-white/10 bg-[#36353B]/80 px-3 text-left transition-colors hover:border-[#9B6BFF]/45 hover:bg-[#3F3E45]"
                 >
                   <svg aria-hidden="true" className="h-4 w-4 shrink-0 text-[#B794FF]" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
@@ -2543,23 +2694,6 @@ export default function DashboardClient({
 
       </div>{/* end two-col grid */}
 
-      {syncOpen && (
-        <SyncModal
-          hasRecoveryKey={hasRecoveryKey}
-          hasSession={Boolean(profileId)}
-          isOffline={isOffline}
-          hasPendingEdits={hasPendingDrafts()}
-          originRect={syncOrigin}
-          onFlushPending={() => flushAllPending(false)}
-          onLinked={cancelPendingSyncState}
-          onClose={() => setSyncOpen(false)}
-          onRecoveryKeyGenerated={() => setHasRecoveryKey(true)}
-          onSynced={() => {
-            window.location.reload();
-          }}
-        />
-      )}
-
       {googleConflictOpen && (
         <GoogleConflictModal
           onClose={() => setGoogleConflictOpen(false)}
@@ -2603,88 +2737,6 @@ export default function DashboardClient({
               void syncFromServer();
             }
           }}
-        />
-      )}
-
-      {profileModalOpen && (
-        <ProfileModal
-          defaultName={profileName || ""}
-          defaultRegNo={profileRegNo || ""}
-          hasRecoveryPin={hasRecoveryPin}
-          hasRecoveryKey={hasRecoveryKey}
-          googleAuthEnabled={googleAuthEnabled}
-          googleAuthProvider={googleAuthProvider}
-          googleLinked={googleLinked}
-          googleEmail={googleEmail}
-          hasSession={Boolean(profileId)}
-          isOffline={isOffline}
-          mode={profileModalConfig.mode}
-          initialStep={profileModalConfig.initialStep}
-          originRect={profileOrigin}
-          onFlushPending={() => flushAllPending(false)}
-          onStartGoogleSignIn={async () => {
-            setProfileModalOpen(false);
-            await handleDirectGoogleSignIn();
-          }}
-          onGoogleUnlinked={() => {
-            setGoogleLinked(false);
-            setGoogleEmail(null);
-            if (dashboardSnapshotRef.current) {
-              const nextSnap: DashboardResponse = {
-                ...dashboardSnapshotRef.current,
-                profile: {
-                  ...dashboardSnapshotRef.current.profile,
-                  googleLinked: false,
-                  googleEmail: null,
-                },
-              };
-              dashboardSnapshotRef.current = nextSnap;
-              writeDashboardCache(nextSnap);
-            }
-            setAuthBanner({
-              tone: "ok",
-              text: "Google account unlinked. Your marks stay safe on this profile.",
-            });
-          }}
-          onClose={() => {
-            if (!profileName && !profileRegNo) {
-              localStorage.setItem(PROFILE_PROMPT_DISMISSED_KEY, "true");
-            }
-            setProfileModalOpen(false);
-          }}
-          onSaved={(name, regNo, pinSaved) => {
-            const nextName = name.trim() || null;
-            const nextRegNo = regNo.trim() || null;
-            setProfileName(nextName);
-            setProfileRegNo(nextRegNo);
-            const nextHasPin = pinSaved ?? hasRecoveryPin;
-            if (pinSaved !== undefined) setHasRecoveryPin(pinSaved);
-            if (dashboardSnapshotRef.current) {
-              const nextSnap: DashboardResponse = {
-                ...dashboardSnapshotRef.current,
-                profile: {
-                  ...dashboardSnapshotRef.current.profile,
-                  name: nextName,
-                  reg_no: nextRegNo,
-                  hasRecoveryPin: nextHasPin,
-                },
-              };
-              dashboardSnapshotRef.current = nextSnap;
-              writeDashboardCache(nextSnap);
-            }
-            setProfileModalOpen(false);
-          }}
-        />
-      )}
-
-      {analyticsOpen && (
-        <AnalyticsModal
-          subjects={subjects}
-          allSubjects={allSubjects}
-          activeTrimester={trimester}
-          marks={marks}
-          originRect={analyticsOrigin}
-          onClose={() => setAnalyticsOpen(false)}
         />
       )}
 

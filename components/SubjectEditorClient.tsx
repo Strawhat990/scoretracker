@@ -2158,7 +2158,7 @@ export default function SubjectEditorClient({
           canClose={() => editStatus !== "running"}
           labelledBy="edit-subject-title"
           containerClassName="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-5"
-          panelClassName="max-h-[90vh] w-full max-w-2xl overflow-y-auto overscroll-contain rounded-2xl border border-white/10 bg-[#2C2B30] p-5 shadow-2xl sm:p-6"
+          panelClassName="max-h-[90vh] w-full max-w-2xl overflow-x-hidden overflow-y-auto overscroll-contain rounded-2xl border border-white/10 bg-[#2C2B30] p-5 shadow-2xl sm:p-6"
         >
           {(requestClose) => (
             <>
