@@ -2344,6 +2344,8 @@ export default function DashboardClient({
                   extraMarks={extraMarks}
                   profileName={profileName}
                   profileRegNo={profileRegNo}
+                  targetPct={targetPct}
+                  onTargetPctChange={handleTargetPctChange}
                   onClose={requestClose}
                 />
               )}

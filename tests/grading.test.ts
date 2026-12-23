@@ -5,12 +5,14 @@ import {
   computeMcqClassParticipation,
   computeSubItemsScore,
   computeTargetScore,
+  computeTrimesterGoalSummary,
   getComponentRawValue,
   getComponentScaledValue,
   getDefaultSplitUp,
   getSubItemKeys,
   hasEnteredMarks,
   isMcqSubject,
+  mergeWhatIfMarks,
   parseMarkDraft,
   scaleEndSem,
 } from "@/lib/grading";
@@ -428,5 +430,59 @@ describe("grading calculations", () => {
     const noRemaining = computeTargetScore(complete, 80);
     expect(noRemaining.status).toBe("no_remaining");
     expect(noRemaining.neededPoints).toBe(5);
+  });
+
+  it("merges what-if mark overrides non-destructively including MCQ parent overrides", () => {
+    const splitUp = getDefaultSplitUp("MBA134");
+    const saved = {
+      cia1: 12,
+      cia2: 20,
+      mcq1: 15,
+      mcq2: 15,
+      class_participation: 6,
+      cia3: null,
+      end_sem: null,
+      custom_marks: { bonus: 2 },
+    };
+    const snapshot = JSON.stringify(saved);
+
+    const merged = mergeWhatIfMarks(
+      saved,
+      { cia3: 13, class_participation: 12, custom_quiz: 4 },
+      splitUp
+    );
+    expect(JSON.stringify(saved)).toBe(snapshot);
+    expect(merged.cia3).toBe(13);
+    expect(merged.class_participation).toBe(12);
+    expect(merged.mcq1).toBeNull();
+    expect(merged.mcq2).toBeNull();
+    expect(merged.custom_marks?.custom_quiz).toBe(4);
+    expect(merged.custom_marks?.bonus).toBe(2);
+
+    const g = computeGrade(merged, splitUp);
+    expect(g.internalTotal).toBe(57);
+    expect(g.evaluatedMax).toBe(70);
+  });
+
+  it("summarizes trimester goal status counts and overall needed marks", () => {
+    const subjects = [
+      { code: "MBA131", short_name: "FIN", full_name: "Finance", sort_order: 1, trimester: 1 },
+      { code: "MBA132", short_name: "MKT", full_name: "Marketing", sort_order: 2, trimester: 1 },
+      { code: "MBA133", short_name: "OPS", full_name: "Ops", sort_order: 3, trimester: 1 },
+    ];
+    const marks = {
+      MBA131: { cia1: 15, cia2: 25, class_participation: 15, cia3: 15, end_sem: 10 }, // 80/100 achieved @ 75%
+      MBA132: { cia1: 12, cia2: 20, class_participation: 12, cia3: 11, end_sem: null }, // 55/70 achievable @ 75%
+      MBA133: { cia1: 5, cia2: 10, class_participation: 5, cia3: 5, end_sem: null }, // 25/70 max 55% impossible @ 75%
+    };
+    const res = computeTrimesterGoalSummary(subjects, marks, 75);
+    expect(res.achievedCount).toBe(1);
+    expect(res.achievableCount).toBe(1);
+    expect(res.impossibleCount).toBe(1);
+    expect(res.completedCount).toBe(1);
+    expect(res.totalEarned).toBe(160);
+    expect(res.totalMax).toBe(300);
+    expect(res.remainingMax).toBe(60);
+    expect(res.overallTarget.neededPoints).toBe(65);
   });
 });

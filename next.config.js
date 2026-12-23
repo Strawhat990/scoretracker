@@ -24,16 +24,6 @@ const nextConfig = {
       },
     ];
   },
-  async redirects() {
-    return [
-      {
-        source: "/:path*",
-        has: [{ type: "host", value: "mba-grade-tracker\\.vercel\\.app" }],
-        destination: "https://scoretracker-lyart.vercel.app/:path*",
-        permanent: false,
-      },
-    ];
-  },
   async headers() {
     return [
       {

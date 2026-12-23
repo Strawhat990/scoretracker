@@ -1,4 +1,4 @@
-import { Marks, SubjectComponent, SubjectSubItemsConfig } from "@/types";
+import { Marks, Subject, SubjectComponent, SubjectSubItemsConfig } from "@/types";
 
 export const MAX = {
   cia1: 15,
@@ -536,6 +536,153 @@ export function computeTargetScore(
     maxPossibleTotal,
     maxPossiblePct,
     status: "achievable",
+  };
+}
+
+export interface SubjectGoalRow {
+  subject: Subject;
+  grade: GradeBreakdown;
+  target: TargetScoreResult;
+}
+
+export interface TrimesterGoalSummary {
+  rows: SubjectGoalRow[];
+  totalEarned: number;
+  totalEvaluated: number;
+  totalMax: number;
+  remainingMax: number;
+  overallTarget: TargetScoreResult;
+  achievedCount: number;
+  achievableCount: number;
+  impossibleCount: number;
+  completedCount: number;
+}
+
+function isSafeOverrideKey(key: string): boolean {
+  return Boolean(key) && key !== "__proto__" && key !== "constructor" && key !== "prototype";
+}
+
+/**
+ * Merges saved marks with non-destructive What-If draft overrides.
+ * Never mutates caller state. When a parent component with sub-items
+ * (e.g. MCQ class_participation) is overridden directly, clears those
+ * sub-item keys on the merged clone so computeGrade uses the override.
+ */
+export function mergeWhatIfMarks(
+  saved: Partial<Marks>,
+  overrides: Record<string, number | null>,
+  splitUp: SubjectComponent[]
+): Partial<Marks> {
+  const keys = Object.keys(overrides);
+  if (keys.length === 0) return saved;
+
+  const merged: Partial<Marks> = {
+    ...saved,
+    custom_marks: saved.custom_marks ? { ...saved.custom_marks } : {},
+  };
+  const custom = merged.custom_marks as Record<string, number | null>;
+
+  const setKey = (key: string, val: number | null) => {
+    if (!isSafeOverrideKey(key)) return;
+    if (
+      LEGACY_MARK_KEYS.has(key) ||
+      (MCQ_FIELDS as readonly string[]).includes(key)
+    ) {
+      (merged as Record<string, number | null>)[key] = val;
+    } else {
+      custom[key] = val;
+    }
+  };
+
+  const overrideSet = new Set(keys);
+  for (const key of keys) {
+    setKey(key, overrides[key]);
+  }
+
+  for (const comp of splitUp) {
+    if (!comp.subItems || comp.subItems.count <= 0) continue;
+    if (!overrideSet.has(comp.key)) continue;
+    const subKeys = getSubItemKeys(comp);
+    const hasSubOverride = subKeys.some((sk) => overrideSet.has(sk));
+    if (!hasSubOverride) {
+      for (const sk of subKeys) {
+        setKey(sk, null);
+      }
+    }
+  }
+
+  return merged;
+}
+
+/**
+ * Computes per-subject and aggregate trimester target requirements.
+ */
+export function computeTrimesterGoalSummary(
+  subjects: Subject[],
+  marks: Record<string, Partial<Marks>>,
+  targetPct: number
+): TrimesterGoalSummary {
+  const rows: SubjectGoalRow[] = [];
+  let totalEarned = 0;
+  let totalEvaluated = 0;
+  let totalMax = 0;
+  let achievedCount = 0;
+  let achievableCount = 0;
+  let impossibleCount = 0;
+  let completedCount = 0;
+
+  for (const subject of subjects) {
+    const splitUp =
+      Array.isArray(subject.split_up) && subject.split_up.length > 0
+        ? subject.split_up
+        : getDefaultSplitUp(subject.code);
+    const m = marks[subject.code] ?? {};
+    const grade = computeGrade(m, splitUp);
+    const target = computeTargetScore(grade, targetPct);
+
+    rows.push({ subject, grade, target });
+    totalEarned += grade.grandTotal;
+    totalEvaluated += grade.evaluatedMax;
+    totalMax += grade.totalMax;
+
+    if (target.status === "achieved") {
+      achievedCount++;
+      if (target.remainingMax <= 1e-6) completedCount++;
+    } else if (target.status === "achievable") {
+      achievableCount++;
+    } else if (target.status === "impossible") {
+      impossibleCount++;
+    } else {
+      completedCount++;
+    }
+  }
+
+  const remainingMax = Math.max(0, totalMax - totalEvaluated);
+  const aggregateGrade: GradeBreakdown = {
+    internalTotal: totalEarned,
+    endSemScaled: 0,
+    grandTotal: totalEarned,
+    percentage: totalMax > 0 ? (totalEarned / totalMax) * 100 : 0,
+    evaluatedMax: totalEvaluated,
+    totalMax,
+    internalMax: totalMax,
+    endMax: 0,
+    internalEvaluatedMax: totalEvaluated,
+    endEvaluatedMax: 0,
+  };
+  const overallTarget = computeTargetScore(aggregateGrade, targetPct);
+
+  return {
+    rows,
+    totalEarned,
+    totalEvaluated,
+    totalMax,
+    remainingMax,
+    overallTarget,
+    achievedCount,
+    achievableCount,
+    impossibleCount,
+    completedCount,
   };
 }
 

@@ -888,4 +888,27 @@ describe("Site-wide skeleton parity and warm SPA hydration", () => {
     expect(toastSrc).toContain("64px");
     expect(toastSrc).toContain("calc(100%-1.5rem)");
   });
+
+  it("wires Goal tab and non-destructive What-If simulator inside AnalyticsModal", () => {
+    const analyticsSrc = fs.readFileSync(
+      path.join(process.cwd(), "components", "AnalyticsModal.tsx"),
+      "utf8"
+    );
+    expect(analyticsSrc).toContain('"goal"');
+    expect(analyticsSrc).toContain("<AnalyticsGoalView");
+    expect(analyticsSrc).toContain("hidden sm:inline-flex");
+    expect(analyticsSrc).toContain("w-full max-w-full border border-white/10 sm:w-auto");
+
+    const goalSrc = fs.readFileSync(
+      path.join(process.cwd(), "components", "AnalyticsGoalView.tsx"),
+      "utf8"
+    );
+    expect(goalSrc).toContain("MarkInput");
+    expect(goalSrc).toContain("RubberSegment");
+    expect(goalSrc).toContain("StatusMark");
+    expect(goalSrc).toContain("mergeWhatIfMarks");
+    expect(goalSrc).toContain("computeTrimesterGoalSummary");
+    expect(goalSrc).not.toContain("motion/react");
+    expect(goalSrc).not.toContain("fetch(");
+  });
 });

@@ -26,6 +26,7 @@ import {
 } from "@/lib/grading";
 import { getSubjectColor, isValidHexColor } from "@/lib/subjectColors";
 import RubberSegment from "@/components/reactbits/RubberSegment";
+import AnalyticsGoalView from "@/components/AnalyticsGoalView";
 import { OriginRect, useOriginTransition } from "@/components/useOriginTransition";
 
 const ChartLoadingFallback = () => (
@@ -55,13 +56,15 @@ interface AnalyticsModalProps {
   extraMarks?: Partial<Record<ExtraKey, number | null>>;
   profileName?: string | null;
   profileRegNo?: string | null;
+  targetPct?: number;
+  onTargetPctChange?: (pct: number) => void;
   originRect?: OriginRect | null;
   embedded?: boolean;
   onClose: () => void;
 }
 
 type ScopeKey = "trimester" | "allTrimesters";
-type ViewKey = "table" | "bar" | "radar";
+type ViewKey = "table" | "bar" | "radar" | "goal";
 type TrimesterViewKey = "table" | "bar";
 
 function formatDelta(
@@ -83,6 +86,8 @@ export default function AnalyticsModal({
   extraMarks,
   profileName,
   profileRegNo,
+  targetPct,
+  onTargetPctChange,
   originRect = null,
   embedded = false,
   onClose,
@@ -274,7 +279,9 @@ export default function AnalyticsModal({
     ? trimesterMode === "evaluated"
       ? "Overall pace across trimesters · evaluated marks only · excludes Mentoring, AIM & SCP"
       : "Overall comparison across trimesters · subject marks only · excludes Mentoring, AIM & SCP"
-    : isOverview
+    : view === "goal"
+      ? "Target goal planner & what-if simulator · non-destructive"
+      : isOverview
       ? isOverviewNormalized
         ? "Normalized % across mixed mark totals · out of 100%"
         : `Grand total across all components · out of ${overviewDenominator} marks`
@@ -301,10 +308,12 @@ export default function AnalyticsModal({
         { key: "table", label: "Table" },
         { key: "bar", label: "Bar" },
         { key: "radar", label: "Radar" },
+        { key: "goal", label: "Goal" },
       ]
     : [
         { key: "table", label: "Table" },
         { key: "bar", label: "Bar" },
+        { key: "goal", label: "Goal" },
       ];
 
   const activeView: ViewKey = !isOverview && view === "radar" ? "table" : view;
@@ -856,69 +865,73 @@ export default function AnalyticsModal({
             <>
           {/* ── Controls: Component pills + View switcher ── */}
           <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
-            <div>
-              <p className="mb-1.5 text-[10px] font-bold uppercase tracking-wider text-white/55">
-                Component
-              </p>
-              <div className="flex flex-wrap items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setSelected([]);
-                  }}
-                  className={`inline-flex h-8 items-center justify-center rounded-full border px-3 font-mono text-xs font-bold leading-none transition-[background-color,border-color,color] ${
-                    isOverview
-                      ? "border-transparent text-white"
-                      : "border-white/10 bg-white/[0.03] text-white/70 hover:border-white/20 hover:text-white"
-                  }`}
-                  style={
-                    isOverview
-                      ? { backgroundColor: "#3B48F6" }
-                      : {}
-                  }
-                >
-                  ALL
-                </button>
-                <span className="inline-flex h-4 select-none items-center text-[11px] text-white/20">
-                  |
-                </span>
-                {trimesterComps.map((c) => {
-                  const active = validSelected.includes(c.key);
-                  return (
-                    <button
-                      type="button"
-                      key={c.key}
-                      onClick={() => toggleComp(c.key)}
-                      className={`inline-flex h-8 items-center justify-center rounded-full border px-3 font-mono text-xs font-bold leading-none transition-[background-color,border-color,color] ${
-                        active
-                          ? "border-transparent"
-                          : "border-white/10 bg-white/[0.03] text-white/70 hover:border-white/20 hover:text-white"
-                      }`}
-                      style={
-                        active
-                          ? { backgroundColor: c.color, color: barTextColor(c.color) }
-                          : {}
-                      }
-                    >
-                      {c.shortLabel}
-                    </button>
-                  );
-                })}
-                {validSelected.length > 0 && (
+            {activeView !== "goal" ? (
+              <div>
+                <p className="mb-1.5 text-[10px] font-bold uppercase tracking-wider text-white/55">
+                  Component
+                </p>
+                <div className="flex flex-wrap items-center gap-1.5">
                   <button
                     type="button"
                     onClick={() => {
                       setSelected([]);
                     }}
-                    className="inline-flex h-8 items-center justify-center rounded-full px-2 font-mono text-[11px] font-bold text-white/55 transition-colors hover:bg-white/10 hover:text-white"
+                    className={`inline-flex h-8 items-center justify-center rounded-full border px-3 font-mono text-xs font-bold leading-none transition-[background-color,border-color,color] ${
+                      isOverview
+                        ? "border-transparent text-white"
+                        : "border-white/10 bg-white/[0.03] text-white/70 hover:border-white/20 hover:text-white"
+                    }`}
+                    style={
+                      isOverview
+                        ? { backgroundColor: "#3B48F6" }
+                        : {}
+                    }
                   >
-                    clear
+                    ALL
                   </button>
-                )}
+                  <span className="inline-flex h-4 select-none items-center text-[11px] text-white/20">
+                    |
+                  </span>
+                  {trimesterComps.map((c) => {
+                    const active = validSelected.includes(c.key);
+                    return (
+                      <button
+                        type="button"
+                        key={c.key}
+                        onClick={() => toggleComp(c.key)}
+                        className={`inline-flex h-8 items-center justify-center rounded-full border px-3 font-mono text-xs font-bold leading-none transition-[background-color,border-color,color] ${
+                          active
+                            ? "border-transparent"
+                            : "border-white/10 bg-white/[0.03] text-white/70 hover:border-white/20 hover:text-white"
+                        }`}
+                        style={
+                          active
+                            ? { backgroundColor: c.color, color: barTextColor(c.color) }
+                            : {}
+                        }
+                      >
+                        {c.shortLabel}
+                      </button>
+                    );
+                  })}
+                  {validSelected.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSelected([]);
+                      }}
+                      className="inline-flex h-8 items-center justify-center rounded-full px-2 font-mono text-[11px] font-bold text-white/55 transition-colors hover:bg-white/10 hover:text-white"
+                    >
+                      clear
+                    </button>
+                  )}
+                </div>
               </div>
-            </div>
+            ) : (
+              <div className="hidden sm:block" />
+            )}
 
-            <div>
+            <div className={activeView === "goal" ? "w-full sm:w-auto" : ""}>
               <p className="mb-1.5 text-[10px] font-bold uppercase tracking-wider text-white/55">
                 View
               </p>
@@ -926,21 +939,28 @@ export default function AnalyticsModal({
                 items={viewTabs.map((vt) => ({
                   value: vt.key,
                   label: vt.label,
-                  icon:
-                    vt.key === "table" ? (
-                      <svg aria-hidden="true" className="h-3.5 w-3.5 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.2}>
-                        <path strokeLinecap="round" strokeLinejoin="round" d="M4 6h16M4 12h16M4 18h16" />
-                      </svg>
-                    ) : vt.key === "bar" ? (
-                      <svg aria-hidden="true" className="h-3.5 w-3.5 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.2}>
-                        <path strokeLinecap="round" strokeLinejoin="round" d="M7 20V10m5 10V4m5 16v-7" />
-                      </svg>
-                    ) : (
-                      <svg aria-hidden="true" className="h-3.5 w-3.5 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.2}>
-                        <circle cx="12" cy="12" r="8" />
-                        <circle cx="12" cy="12" r="3" />
-                      </svg>
-                    ),
+                  icon: (
+                    <span className="hidden sm:inline-flex">
+                      {vt.key === "table" ? (
+                        <svg aria-hidden="true" className="h-3.5 w-3.5 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.2}>
+                          <path strokeLinecap="round" strokeLinejoin="round" d="M4 6h16M4 12h16M4 18h16" />
+                        </svg>
+                      ) : vt.key === "bar" ? (
+                        <svg aria-hidden="true" className="h-3.5 w-3.5 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.2}>
+                          <path strokeLinecap="round" strokeLinejoin="round" d="M7 20V10m5 10V4m5 16v-7" />
+                        </svg>
+                      ) : vt.key === "radar" ? (
+                        <svg aria-hidden="true" className="h-3.5 w-3.5 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.2}>
+                          <circle cx="12" cy="12" r="8" />
+                          <circle cx="12" cy="12" r="3" />
+                        </svg>
+                      ) : (
+                        <svg aria-hidden="true" className="h-3.5 w-3.5 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.2}>
+                          <path strokeLinecap="round" strokeLinejoin="round" d="M12 3v3m0 12v3m9-9h-3M6 12H3m13.95-4.95l-2.12 2.12M9.17 14.83l-2.12 2.12m9.9 0l-2.12-2.12M9.17 9.17L7.05 7.05" />
+                        </svg>
+                      )}
+                    </span>
+                  ),
                 }))}
                 value={activeView}
                 onChange={(val) => {
@@ -953,9 +973,9 @@ export default function AnalyticsModal({
                 thumbColor="#3B48F6"
                 textColor="#ffffff"
                 activeTextColor="#ffffff"
-                size="md"
+                size="sm"
                 radius={999}
-                inset={4}
+                inset={3}
                 equalSlots
                 stretch={100}
                 squash={3}
@@ -963,14 +983,14 @@ export default function AnalyticsModal({
                 glide={75}
                 draggable
                 disabled={false}
-                className="border border-white/10"
+                className="w-full max-w-full border border-white/10 sm:w-auto"
                 aria-label="Analytics view mode"
               />
             </div>
           </div>
 
           {/* ── Tier 1: Overall / Primary Stat Cards (Overview, Single & Multi) ── */}
-          {statsObj && (
+          {activeView !== "goal" && statsObj && (
             <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
               {/* Overall Avg Card */}
               <div className="col-span-2 flex min-w-0 flex-col justify-between overflow-hidden rounded-xl border border-white/[0.08] bg-white/[0.035] p-3 sm:col-span-1">
@@ -1050,7 +1070,7 @@ export default function AnalyticsModal({
           )}
 
           {/* ── Tier 2: Individual Test Averages (Multi-Component mode) ── */}
-          {isMulti && (
+          {activeView !== "goal" && isMulti && (
             <div>
               <p className="mb-1.5 text-[10px] font-bold uppercase tracking-wider text-white/55">
                 Individual Test Averages
@@ -1089,6 +1109,16 @@ export default function AnalyticsModal({
           )}
 
           <div className="ledger-rule" />
+
+          {/* ── GOAL & WHAT-IF VIEW ── */}
+          {activeView === "goal" && (
+            <AnalyticsGoalView
+              subjects={scopedSubjects}
+              marks={marks}
+              targetPct={targetPct}
+              onTargetPctChange={onTargetPctChange}
+            />
+          )}
 
           {/* ── TABLE VIEW ── */}
           {activeView === "table" && (
