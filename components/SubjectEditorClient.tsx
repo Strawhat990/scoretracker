@@ -28,6 +28,7 @@ import {
 } from "@/lib/device";
 import { useUiSound } from "@/lib/sounds/useUiSound";
 import Counter from "@/components/reactbits/Counter";
+import RotatingBrandHeader from "@/components/RotatingBrandHeader";
 import TrimesterSelect from "@/components/TrimesterSelect";
 import StatusMark, { type StatusMarkStatus } from "@/components/reactbits/StatusMark";
 import Stepper, { Step } from "@/components/reactbits/Stepper";
@@ -1522,16 +1523,20 @@ export default function SubjectEditorClient({
     <main id="main-content" tabIndex={-1} className="mx-auto min-h-screen max-w-4xl px-4 pb-28 pt-6 sm:px-6">
       {/* Header */}
       <header className="mb-6">
-        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-          <Link
-            href="/"
-            className="btn-press inline-flex h-8 items-center gap-1.5 rounded-full border border-white/15 bg-white/[0.05] px-3 font-mono text-[11px] font-medium text-white/70 transition-colors hover:border-white/25 hover:bg-white/10 hover:text-white"
-          >
-            <svg aria-hidden="true" className="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-              <path strokeLinecap="round" strokeLinejoin="round" d="M15 19l-7-7 7-7" />
-            </svg>
-            Back to Tracker
-          </Link>
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-2.5">
+          <div className="flex min-w-0 items-center gap-2.5">
+            <RotatingBrandHeader as="div" size="sm" showSubtitle={false} />
+            <span className="hidden h-4 w-px bg-white/10 sm:inline-block" aria-hidden="true" />
+            <Link
+              href="/"
+              className="btn-press inline-flex h-8 shrink-0 items-center gap-1 rounded-full border border-white/15 bg-white/[0.05] px-3 font-mono text-[11px] font-medium text-white/70 transition-colors hover:border-white/25 hover:bg-white/10 hover:text-white"
+            >
+              <svg aria-hidden="true" className="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                <path strokeLinecap="round" strokeLinejoin="round" d="M15 19l-7-7 7-7" />
+              </svg>
+              Back
+            </Link>
+          </div>
 
           <div className="flex items-center gap-2">
             <button
@@ -1566,7 +1571,7 @@ export default function SubjectEditorClient({
         </p>
         <div className="flex flex-wrap items-end justify-between gap-3">
           <div>
-            <h1 className="font-serif text-[26px] font-bold leading-none text-white sm:text-3xl">
+            <h1 className="font-display text-[26px] font-extrabold leading-none tracking-[-0.025em] text-white sm:text-3xl">
               Subjects &amp; Split-ups
             </h1>
             <p className="mt-2 text-sm text-white/55">

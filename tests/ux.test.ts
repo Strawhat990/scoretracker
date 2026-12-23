@@ -744,3 +744,28 @@ describe("TrimesterSelect dropdown integration", () => {
     expect(subjectsSrc).toContain("onSelect: handleAddTrimester");
   });
 });
+
+describe("RotatingBrandHeader integration", () => {
+  it("lazy-loads React Bits RotatingText with violet highlight and Option C labels across pages", () => {
+    const headerSrc = fs.readFileSync(
+      path.join(process.cwd(), "components", "RotatingBrandHeader.tsx"),
+      "utf8"
+    );
+    expect(headerSrc).toContain('import("@/components/reactbits/RotatingText")');
+    expect(headerSrc).toContain("ssr: false");
+    expect(headerSrc).toContain('highlightColor="#9B6BFF"');
+    expect(headerSrc).toContain("font-display");
+    expect(headerSrc).toContain('["Grades", "CIAs", "End Sems", "Progress"]');
+
+    const views = [
+      path.join("components", "DashboardClient.tsx"),
+      path.join("components", "SubjectEditorClient.tsx"),
+      path.join("components", "SupportClient.tsx"),
+      path.join("app", "recover", "RecoverClient.tsx"),
+    ];
+    for (const relPath of views) {
+      const src = fs.readFileSync(path.join(process.cwd(), relPath), "utf8");
+      expect(src).toContain("<RotatingBrandHeader");
+    }
+  });
+});

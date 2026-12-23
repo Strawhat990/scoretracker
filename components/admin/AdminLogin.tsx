@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { fetchWithTimeout, formatUserError } from "@/lib/device";
+import RotatingBrandHeader from "@/components/RotatingBrandHeader";
 
 export interface AdminLoginProps {
   configured?: boolean;
@@ -51,10 +52,11 @@ export default function AdminLogin({ configured = true }: AdminLoginProps) {
   return (
     <main id="main-content" tabIndex={-1} className="mx-auto flex min-h-screen max-w-md flex-col items-center justify-center px-4">
       <div className="mb-7 text-center">
+        <RotatingBrandHeader as="div" size="sm" showSubtitle={false} centered className="mb-3" />
         <p className="mb-1.5 font-mono text-[11px] uppercase tracking-widest text-[#B794FF]">
           MBA · Score Tracker
         </p>
-        <h1 className="font-serif text-2xl font-bold text-white">Admin Console</h1>
+        <h1 className="font-display text-2xl font-extrabold tracking-[-0.025em] text-white">Admin Console</h1>
         <p className="mt-1.5 text-sm text-white/45">
           Sign in with administrator credentials to inspect and manage records.
         </p>

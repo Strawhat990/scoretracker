@@ -17,6 +17,7 @@ import {
   SupportStatus,
 } from "@/types";
 import StatusMark from "@/components/reactbits/StatusMark";
+import RotatingBrandHeader from "@/components/RotatingBrandHeader";
 import TrimesterSelect from "@/components/TrimesterSelect";
 import { AdminSkeleton } from "@/components/PageSkeletons";
 import { AdminDevice, AdminOverviewData, AdminProfile } from "./types";
@@ -1207,11 +1208,12 @@ export default function AdminDashboard({ username }: AdminDashboardProps) {
     <main id="main-content" tabIndex={-1} className="mx-auto min-h-screen max-w-6xl px-4 pb-16 pt-6 sm:px-6 lg:px-8">
       {/* Header */}
       <header className="mb-6 flex flex-wrap items-center justify-between gap-4">
-        <div>
+        <div className="space-y-1.5">
+          <RotatingBrandHeader as="div" size="sm" showSubtitle={false} />
           <p className="font-mono text-[11px] uppercase tracking-widest text-[#B794FF]">
             Admin Console · Signed in as {username}
           </p>
-          <h1 className="font-serif text-2xl font-bold text-white sm:text-3xl">
+          <h1 className="font-display text-2xl font-extrabold tracking-[-0.025em] text-white sm:text-3xl">
             Score Tracker Control Center
           </h1>
         </div>

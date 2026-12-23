@@ -5,6 +5,7 @@ import Link from "next/link";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 const useIsomorphicLayoutEffect = typeof window !== "undefined" ? useLayoutEffect : useEffect;
 import Counter from "@/components/reactbits/Counter";
+import RotatingBrandHeader from "@/components/RotatingBrandHeader";
 import TrimesterSelect from "@/components/TrimesterSelect";
 import StatusMark, { type StatusMarkStatus } from "@/components/reactbits/StatusMark";
 import { useUiSound } from "@/lib/sounds/useUiSound";
@@ -1852,27 +1853,7 @@ export default function DashboardClient({
       <header className={`relative mb-6 ${trimesterOpen ? "z-50" : "z-30"}`}>
         {/* Row 1: Single-line brand + quiet profile chip */}
         <div className="flex items-center justify-between gap-3 border-b border-white/[0.07] pb-4">
-          <div className="flex min-w-0 items-center gap-2.5">
-            <span
-              aria-hidden="true"
-              className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-white/[0.1] bg-[#2C2B30]"
-            >
-              <svg viewBox="0 0 256 256" className="h-[18px] w-[18px]" fill="#9B6BFF" aria-hidden="true">
-                <path d="M128 24 A104 104 0 1 1 24 128 H58 A70 70 0 1 0 128 58 Z" />
-                <path d="M30.27 92.43 A104 104 0 0 1 92.43 30.27 L100.64 52.82 A80 80 0 0 0 52.82 100.64 Z" />
-                <path d="M80 152 L88 144 L112 168 L104 176 Z" />
-                <path d="M98 134 L134 98 L166.78 89.22 L158 122 L122 158 Z" />
-              </svg>
-            </span>
-            <div className="min-w-0">
-              <h1 className="truncate font-serif text-[22px] font-bold leading-none tracking-tight text-white sm:text-2xl">
-                Grade Tracker
-              </h1>
-              <p className="mt-1 truncate font-mono text-[10px] tracking-wide text-white/40">
-                by <span className="text-white/70">Philip Samuel Rajan A Y</span> · 1MBA J
-              </p>
-            </div>
-          </div>
+          <RotatingBrandHeader as="h1" />
 
           <button
             type="button"
@@ -1887,7 +1868,7 @@ export default function DashboardClient({
                 ? `${profileName ?? ""}${profileRegNo ? ` (${profileRegNo})` : ""}`.trim()
                 : "Add your details"
             }
-            className="btn-press inline-flex h-9 min-w-0 max-w-[190px] items-center gap-2 rounded-full border border-white/[0.09] bg-white/[0.04] pl-1.5 pr-3 text-xs text-white/80 transition-colors hover:border-white/20 hover:bg-white/[0.08] hover:text-white sm:max-w-[280px]"
+            className="btn-press inline-flex h-9 min-w-0 max-w-[140px] items-center gap-2 rounded-full border border-white/[0.09] bg-white/[0.04] pl-1.5 pr-3 text-xs text-white/80 transition-colors hover:border-white/20 hover:bg-white/[0.08] hover:text-white sm:max-w-[260px]"
           >
             <span
               aria-hidden="true"
@@ -2674,7 +2655,7 @@ export default function DashboardClient({
       {/* Footer */}
       <footer className="mt-12 border-t border-white/[0.06] pt-6 text-center">
         <p className="font-mono text-[11px] text-white/35">
-          Developed by Philip Samuel Rajan A Y · 1MBA J · &copy; {new Date().getFullYear()}
+          Developed by Philip Samuel Rajan A Y · MBAJ · MBAL4 · &copy; {new Date().getFullYear()}
         </p>
       </footer>
     </main>

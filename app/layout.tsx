@@ -1,6 +1,6 @@
 import type { Metadata, Viewport } from "next";
 import { headers } from "next/headers";
-import { Inter, Source_Serif_4, IBM_Plex_Mono } from "next/font/google";
+import { Inter, Source_Serif_4, IBM_Plex_Mono, Figtree } from "next/font/google";
 import SwRegister from "@/components/SwRegister";
 import WebVitalsReporter from "@/components/WebVitalsReporter";
 import BottomPillNav from "@/components/BottomPillNav";
@@ -23,6 +23,13 @@ const mono = IBM_Plex_Mono({
   weight: ["400", "500", "600", "700"],
   subsets: ["latin"],
   variable: "--font-mono",
+  display: "swap",
+});
+
+const figtree = Figtree({
+  weight: ["400", "500", "600", "700", "800", "900"],
+  subsets: ["latin"],
+  variable: "--font-figtree",
   display: "swap",
 });
 
@@ -67,7 +74,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
   await headers();
 
   return (
-    <html lang="en" className={`${inter.variable} ${serif.variable} ${mono.variable}`}>
+    <html lang="en" className={`${inter.variable} ${serif.variable} ${mono.variable} ${figtree.variable}`}>
       <body>
         <a
           href="#main-content"

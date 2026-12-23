@@ -16,6 +16,7 @@ import {
 } from "@/lib/device";
 import { RecoverCardSkeleton } from "@/components/PageSkeletons";
 import GoogleIcon from "@/components/GoogleIcon";
+import RotatingBrandHeader from "@/components/RotatingBrandHeader";
 import { IS_DEV_UI_PREVIEW } from "@/lib/previewData";
 
 type Step = "checking" | "form" | "success";
@@ -148,10 +149,8 @@ export default function RecoverClient({ googleAuthEnabled = false }: RecoverClie
         className="mx-auto flex min-h-screen max-w-lg flex-col items-center justify-center px-4 pb-28"
       >
         <div className="mb-8 text-center">
-          <p className="font-mono text-xs uppercase tracking-widest text-white/40 mb-2">
-            MBA · Grade Tracker
-          </p>
-          <h1 className="font-serif text-2xl font-bold text-white">
+          <RotatingBrandHeader as="div" size="sm" showSubtitle={false} centered className="mb-3" />
+          <h1 className="font-display text-2xl font-extrabold tracking-[-0.025em] text-white sm:text-[26px]">
             Recover Your Data
           </h1>
           <p className="mt-2 text-sm text-white/50 max-w-sm mx-auto">
@@ -166,10 +165,8 @@ export default function RecoverClient({ googleAuthEnabled = false }: RecoverClie
   return (
     <main id="main-content" tabIndex={-1} className="mx-auto flex min-h-screen max-w-lg flex-col items-center justify-center px-4 pb-28">
       <div className="mb-8 text-center">
-        <p className="font-mono text-xs uppercase tracking-widest text-white/40 mb-2">
-          MBA · Grade Tracker
-        </p>
-        <h1 className="font-serif text-2xl font-bold text-white">
+        <RotatingBrandHeader as="div" size="sm" showSubtitle={false} centered className="mb-3" />
+        <h1 className="font-display text-2xl font-extrabold tracking-[-0.025em] text-white sm:text-[26px]">
           Recover Your Data
         </h1>
         <p className="mt-2 text-sm text-white/50 max-w-sm mx-auto">

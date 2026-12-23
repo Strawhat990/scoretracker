@@ -47,7 +47,7 @@ export function DashboardSkeleton({
             </span>
           </span>
           <span className="rounded-full border border-[#9B6BFF]/45 bg-[#9B6BFF]/20 px-2 py-0.5 font-mono text-[10px] font-semibold text-[#F4F4F6]">
-            1MBA J
+            MBAJ · MBAL4
           </span>
         </div>
       </div>
@@ -59,8 +59,11 @@ export function DashboardSkeleton({
               MBA · Trimester 1
             </p>
             <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-              <h1 className="whitespace-nowrap font-serif text-[26px] font-bold leading-none text-white sm:text-3xl">
-                Grade Tracker
+              <h1 className="flex items-center gap-2 whitespace-nowrap font-display text-[19px] font-extrabold leading-none tracking-[-0.025em] text-white sm:text-[23px]">
+                <span>Track</span>
+                <span className="inline-flex items-center justify-center rounded-[0.3em] bg-[#9B6BFF] px-[0.34em] py-[0.1em] text-white">
+                  Grades
+                </span>
               </h1>
               <div className="skeleton h-7 w-28 rounded-full" />
             </div>
@@ -221,7 +224,7 @@ export function SubjectsSkeleton() {
         </p>
         <div className="flex flex-wrap items-end justify-between gap-3">
           <div>
-            <h1 className="font-serif text-2xl font-bold leading-none text-white sm:text-3xl">
+            <h1 className="font-display text-2xl font-extrabold leading-none tracking-[-0.025em] text-white sm:text-3xl">
               Subjects &amp; Split-ups
             </h1>
             <div className="skeleton mt-2.5 h-4 w-72 max-w-full rounded" />
@@ -261,7 +264,7 @@ export function SupportSkeleton() {
         <p className="mb-1.5 font-mono text-xs uppercase tracking-widest text-white/40">
           MBA · Help &amp; Queries
         </p>
-        <h1 className="font-serif text-[26px] font-bold leading-none text-white sm:text-3xl">
+        <h1 className="font-display text-[26px] font-extrabold leading-none tracking-[-0.025em] text-white sm:text-3xl">
           Support
         </h1>
         <div className="skeleton mt-2.5 h-4 w-80 max-w-full rounded" />
@@ -337,7 +340,7 @@ export function RecoverSkeleton() {
         <p className="mb-2 font-mono text-xs uppercase tracking-widest text-white/40">
           MBA · Grade Tracker
         </p>
-        <h1 className="font-serif text-2xl font-bold text-white">Recover Your Data</h1>
+        <h1 className="font-display text-2xl font-extrabold tracking-[-0.025em] text-white sm:text-[26px]">Recover Your Data</h1>
         <p className="mx-auto mt-2 max-w-sm text-sm text-white/50">
           Verify ownership with your Registration No. + Recovery PIN or your Backup Recovery Key.
         </p>
