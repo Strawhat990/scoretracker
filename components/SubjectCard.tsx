@@ -363,32 +363,32 @@ function SubjectCard({
         type="button"
         aria-expanded={open}
         onClick={handleToggle}
-        className="btn-press-subtle flex w-full items-center gap-2.5 px-3.5 py-2.5 text-left sm:gap-3 sm:px-4 sm:py-2.5"
+        className="btn-press-subtle flex w-full items-center gap-3 px-[15px] py-[15px] text-left sm:gap-4 sm:px-[21px] sm:py-[17px]"
       >
-        <ProgressSeal percentage={grade.percentage} accent={color.accent} glow={color.glow} size={42} />
+        <ProgressSeal percentage={grade.percentage} accent={color.accent} glow={color.glow} size={55} />
 
         <div className="min-w-0 flex-1">
           <div className="flex items-baseline gap-1.5 sm:gap-2">
-            <span className="font-mono text-xs font-semibold shrink-0" style={{ color: color.accent }}>
+            <span className="shrink-0 font-mono text-[12.5px] font-semibold" style={{ color: color.accent }}>
               {subject.code}
             </span>
-            <span className="truncate font-mono text-xs text-white/70">{subject.short_name}</span>
+            <span className="truncate font-mono text-[12.5px] text-white/70">{subject.short_name}</span>
           </div>
-          <h3 className="truncate font-serif text-[15px] font-semibold leading-tight text-white sm:text-[16px]">
+          <h3 className="truncate font-serif text-[16px] font-semibold leading-tight text-white sm:text-[18px]">
             {subject.full_name}
           </h3>
         </div>
 
-        <div className="flex shrink-0 items-center gap-2 sm:gap-2.5">
+        <div className="flex shrink-0 items-center gap-2.5 sm:gap-3">
           <div className="flex flex-col items-end">
-            <span className="font-mono text-base font-semibold tabular-nums leading-tight text-white sm:text-lg">
+            <span className="font-mono text-[17px] font-semibold tabular-nums leading-tight text-white sm:text-[19px]">
               {grade.grandTotal.toFixed(1)}
-              <span className="text-xs font-normal text-white/70 sm:text-sm">
+              <span className="text-[12.5px] font-normal text-white/70 sm:text-[14.5px]">
                 /{formatNum(grade.totalMax)}
               </span>
             </span>
             {grade.evaluatedMax > 0 && grade.evaluatedMax < grade.totalMax && (
-              <span className="mt-0.5 whitespace-nowrap text-[10px] font-medium leading-tight text-white/55">
+              <span className="mt-0.5 whitespace-nowrap text-[10.5px] font-medium tabular-nums leading-tight text-white/55">
                 <span className="hidden sm:inline">So far: </span>
                 <span className="font-mono tabular-nums text-white/75">
                   {grade.grandTotal.toFixed(1)}/{formatNum(grade.evaluatedMax)}
@@ -399,7 +399,7 @@ function SubjectCard({
           </div>
           <svg
             aria-hidden="true"
-            className={`h-4 w-4 shrink-0 text-white/60 transition-transform ${open ? "rotate-180" : ""}`}
+            className={`h-[17px] w-[17px] shrink-0 text-white/60 transition-transform ${open ? "rotate-180" : ""}`}
             fill="none"
             viewBox="0 0 24 24"
             stroke="currentColor"
