@@ -19,6 +19,7 @@ import {
 import StatusMark from "@/components/reactbits/StatusMark";
 import RotatingBrandHeader from "@/components/RotatingBrandHeader";
 import TrimesterSelect from "@/components/TrimesterSelect";
+import GoogleIcon from "@/components/GoogleIcon";
 import { AdminSkeleton } from "@/components/PageSkeletons";
 import { AdminDevice, AdminOverviewData, AdminProfile } from "./types";
 
@@ -29,7 +30,7 @@ interface AdminDashboardProps {
 }
 
 type TabKey = "students" | "subjects" | "support" | "security";
-type FilterKey = "all" | "active" | "unnamed" | "unprotected" | "legacy";
+type FilterKey = "all" | "active" | "unnamed" | "google" | "no_google" | "legacy";
 type SupportFilterKey = "all" | SupportStatus;
 type SortKey = "avg_desc" | "updated_desc" | "name_asc" | "reg_asc";
 
@@ -467,31 +468,33 @@ const StudentRow = memo(function StudentRow({
         {item.enteredSubjects}/{item.totalTrimSubjects}
       </td>
       <td className="px-4 py-3">
-        <div className="flex flex-wrap gap-1">
-          {item.profile.hasRecoveryPin && (
-            <span className="rounded-full bg-emerald-500/15 px-2 py-0.5 font-mono text-[10px] text-emerald-300">
-              PIN
+        {item.profile.hasGoogleLink ? (
+          <div
+            className="flex flex-col items-start gap-0.5"
+            title={[
+              item.profile.googleEmail || "Google account linked",
+              item.profile.googleLastLoginAt
+                ? `Last login: ${new Date(item.profile.googleLastLoginAt).toLocaleString()}`
+                : null,
+            ]
+              .filter(Boolean)
+              .join(" · ")}
+          >
+            <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2 py-0.5 font-mono text-[10px] font-medium text-emerald-300">
+              <GoogleIcon className="h-3 w-3 shrink-0" />
+              Google
             </span>
-          )}
-          {item.profile.hasPinLocked && (
-            <span
-              className="rounded-full bg-rose-500/20 px-2 py-0.5 font-mono text-[10px] text-rose-200"
-              title="PIN recovery locked after 25 failed attempts"
-            >
-              PIN Locked
-            </span>
-          )}
-          {item.profile.hasRecoveryKey && (
-            <span className="rounded-full bg-[#3B48F6]/25 px-2 py-0.5 font-mono text-[10px] text-white">
-              Key
-            </span>
-          )}
-          {!item.profile.hasRecoveryPin && !item.profile.hasRecoveryKey && (
-            <span className="rounded-full bg-amber-500/10 px-2 py-0.5 font-mono text-[10px] text-amber-300/80">
-              None
-            </span>
-          )}
-        </div>
+            {item.profile.googleEmail && (
+              <span className="max-w-[180px] truncate font-mono text-[10px] text-white/55">
+                {item.profile.googleEmail}
+              </span>
+            )}
+          </div>
+        ) : (
+          <span className="rounded-full bg-white/[0.06] px-2 py-0.5 font-mono text-[10px] text-white/35">
+            Not linked
+          </span>
+        )}
       </td>
       <td className="px-4 py-3 text-center font-mono text-white/70">
         {item.devices.length}
@@ -789,6 +792,7 @@ export default function AdminDashboard({ username }: AdminDashboardProps) {
       const searchText = [
         p.name ?? "",
         p.reg_no ?? "",
+        p.googleEmail ?? "",
         p.id,
         ...pDevices.map((d) => d.device_id),
       ]
@@ -820,12 +824,8 @@ export default function AdminDashboard({ username }: AdminDashboardProps) {
       .filter((item) => {
         if (filter === "active" && !item.anyMarks) return false;
         if (filter === "unnamed" && (item.profile.name || item.profile.reg_no)) return false;
-        if (
-          filter === "unprotected" &&
-          (item.profile.hasRecoveryPin || item.profile.hasRecoveryKey)
-        ) {
-          return false;
-        }
+        if (filter === "google" && !item.profile.hasGoogleLink) return false;
+        if (filter === "no_google" && item.profile.hasGoogleLink) return false;
         if (filter === "legacy" && !item.hasLegacyDevice) return false;
 
         if (!q) return true;
@@ -854,10 +854,12 @@ export default function AdminDashboard({ username }: AdminDashboardProps) {
 
   const stats = useMemo(() => {
     let withMarksCount = 0;
+    let googleCount = 0;
     let trimActiveCount = 0;
     let trimAvgSum = 0;
     for (const item of enrichedProfiles) {
       if (item.anyMarks) withMarksCount++;
+      if (item.profile.hasGoogleLink) googleCount++;
       if (item.enteredSubjects > 0) {
         trimActiveCount++;
         trimAvgSum += item.avg;
@@ -881,6 +883,7 @@ export default function AdminDashboard({ username }: AdminDashboardProps) {
     return {
       total: enrichedProfiles.length,
       withMarksCount,
+      googleCount,
       classAvg: trimActiveCount > 0 ? trimAvgSum / trimActiveCount : 0,
       totalDevices: devices.length,
       revokedDevices,
@@ -1149,6 +1152,7 @@ export default function AdminDashboard({ username }: AdminDashboardProps) {
       "Recovery PIN",
       "Recovery Key",
       "Google Linked",
+      "Google Email",
       "Devices",
     ];
     const rows = filteredProfiles.map((item) => {
@@ -1169,6 +1173,7 @@ export default function AdminDashboard({ username }: AdminDashboardProps) {
         item.profile.hasRecoveryPin ? "Yes" : "No",
         item.profile.hasRecoveryKey ? "Yes" : "No",
         item.profile.hasGoogleLink ? "Yes" : "No",
+        item.profile.googleEmail ?? "",
         String(item.devices.length),
       ]
         .map(sanitizeCsvCell)
@@ -1265,7 +1270,9 @@ export default function AdminDashboard({ username }: AdminDashboardProps) {
         <div className="glass-card--static rounded-2xl p-4">
           <p className="font-mono text-[10px] uppercase tracking-wider text-white/40">Students</p>
           <p className="mt-1 font-mono text-2xl font-bold text-white">{stats.total}</p>
-          <p className="font-mono text-[11px] text-white/45">{stats.withMarksCount} with marks</p>
+          <p className="font-mono text-[11px] text-white/45">
+            {stats.withMarksCount} with marks · {stats.googleCount} Google
+          </p>
         </div>
         <div className="glass-card--static rounded-2xl p-4">
           <p className="font-mono text-[10px] uppercase tracking-wider text-white/40">
@@ -1382,7 +1389,8 @@ export default function AdminDashboard({ username }: AdminDashboardProps) {
                 { key: "all", label: "All" },
                 { key: "active", label: "Has Marks" },
                 { key: "unnamed", label: "Unnamed" },
-                { key: "unprotected", label: "No PIN/Key" },
+                { key: "google", label: `Google (${stats.googleCount})` },
+                { key: "no_google", label: "No Google" },
                 { key: "legacy", label: "Legacy Device" },
               ] as { key: FilterKey; label: string }[]
             ).map((f) => (
@@ -1410,7 +1418,7 @@ export default function AdminDashboard({ username }: AdminDashboardProps) {
                     <th className="px-4 py-3">Reg No</th>
                     <th className="px-4 py-3 text-right">Trim {trimester} Avg</th>
                     <th className="px-4 py-3 text-center">Subjects</th>
-                    <th className="px-4 py-3">Recovery</th>
+                    <th className="px-4 py-3">Google</th>
                     <th className="px-4 py-3 text-center">Devices</th>
                     <th className="px-4 py-3">Last Active</th>
                     <th className="px-4 py-3 text-right">Action</th>

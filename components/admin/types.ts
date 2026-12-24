@@ -13,6 +13,7 @@ export interface AdminProfile {
   hasPinLocked?: boolean;
   hasGoogleLink?: boolean;
   googleEmail?: string | null;
+  googleLastLoginAt?: string | null;
 }
 
 export interface AdminDevice {

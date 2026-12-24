@@ -252,8 +252,8 @@ async function loadSecurityEventsTotalSafe(
 
 async function loadGoogleLinksSafe(
   supabase: ReturnType<typeof getSupabaseAdmin>
-): Promise<Map<string, { email: string | null }>> {
-  const map = new Map<string, { email: string | null }>();
+): Promise<Map<string, { email: string | null; lastLoginAt: string | null }>> {
+  const map = new Map<string, { email: string | null; lastLoginAt: string | null }>();
   const table = supabase.from("auth_identities") as unknown as {
     select?: (...args: unknown[]) => any;
   };
@@ -261,17 +261,24 @@ async function loadGoogleLinksSafe(
     return map;
   }
   try {
-    const rows = await fetchAllPaginated<{ profile_id: string; provider: string; email: string | null }>(
-      (from, to) =>
-        table
-          .select!("profile_id, provider, email")
-          .eq("provider", "google")
-          .order("profile_id")
-          .range(from, to)
+    const rows = await fetchAllPaginated<{
+      profile_id: string;
+      provider: string;
+      email: string | null;
+      last_login_at?: string | null;
+    }>((from, to) =>
+      table
+        .select!("profile_id, provider, email, last_login_at")
+        .eq("provider", "google")
+        .order("profile_id")
+        .range(from, to)
     );
     for (const row of rows) {
       if (row.profile_id) {
-        map.set(row.profile_id, { email: row.email ?? null });
+        map.set(row.profile_id, {
+          email: row.email ?? null,
+          lastLoginAt: row.last_login_at ?? null,
+        });
       }
     }
   } catch (err) {
@@ -462,6 +469,7 @@ export async function GET(req: Request) {
         ),
         hasGoogleLink: Boolean(gLink),
         googleEmail: gLink?.email ?? null,
+        googleLastLoginAt: gLink?.lastLoginAt ?? null,
       };
     });
 

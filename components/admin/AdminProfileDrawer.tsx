@@ -23,6 +23,7 @@ import { getSubjectColor } from "@/lib/subjectColors";
 import { Marks, Subject, SubjectComponent } from "@/types";
 import MarkInput from "@/components/MarkInput";
 import TrimesterSelect from "@/components/TrimesterSelect";
+import GoogleIcon from "@/components/GoogleIcon";
 import { AdminDevice, AdminExtraMark, AdminProfile } from "./types";
 
 interface AdminProfileDrawerProps {
@@ -872,9 +873,26 @@ export default function AdminProfileDrawer({
                 />
               </label>
               <div className="flex flex-wrap items-center gap-2 sm:col-span-3">
-                {profile.hasGoogleLink && (
-                  <span className="inline-flex h-8 items-center rounded-lg border border-emerald-400/30 bg-emerald-500/12 px-2.5 font-mono text-[11px] text-emerald-200">
-                    Google linked{profile.googleEmail ? ` · ${profile.googleEmail}` : ""}
+                {profile.hasGoogleLink ? (
+                  <span
+                    className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-emerald-400/30 bg-emerald-500/12 px-2.5 font-mono text-[11px] text-emerald-200"
+                    title={
+                      profile.googleLastLoginAt
+                        ? `Last Google login: ${new Date(profile.googleLastLoginAt).toLocaleString()}`
+                        : undefined
+                    }
+                  >
+                    <GoogleIcon className="h-3.5 w-3.5 shrink-0" />
+                    <span>
+                      Google linked{profile.googleEmail ? ` · ${profile.googleEmail}` : ""}
+                      {profile.googleLastLoginAt
+                        ? ` · ${new Date(profile.googleLastLoginAt).toLocaleDateString()}`
+                        : ""}
+                    </span>
+                  </span>
+                ) : (
+                  <span className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-white/10 bg-white/[0.04] px-2.5 font-mono text-[11px] text-white/45">
+                    Not signed in with Google
                   </span>
                 )}
                 <button
