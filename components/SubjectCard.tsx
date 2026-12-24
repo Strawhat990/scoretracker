@@ -53,6 +53,12 @@ function formatNum(value: number): string {
   return Number.isInteger(value) ? String(value) : Number(value.toFixed(1)).toString();
 }
 
+function getDisplayLabel(comp: SubjectComponent): string {
+  return /^class participation$/i.test(comp.label.trim())
+    ? comp.shortLabel || "CP"
+    : comp.label;
+}
+
 const STAGGER_CARD_STYLES: CSSProperties[] = [0, 50, 100, 150].map(
   (ms) =>
     ({
@@ -105,6 +111,20 @@ function SubjectCard({
   );
   const internalComps = useMemo(() => splitUp.filter((c) => c.group === "internal"), [splitUp]);
   const endComps = useMemo(() => splitUp.filter((c) => c.group === "end"), [splitUp]);
+  const inlineInternalComps = useMemo(
+    () => internalComps.filter((c) => !c.subItems?.count),
+    [internalComps]
+  );
+  const inlineEndComps = useMemo(
+    () => endComps.filter((c) => !c.subItems?.count),
+    [endComps]
+  );
+  const subItemComps = useMemo(
+    () => [...internalComps, ...endComps].filter((c) => Boolean(c.subItems?.count)),
+    [internalComps, endComps]
+  );
+  const totalInlineCount = inlineInternalComps.length + inlineEndComps.length;
+  const wrapInlineRow = totalInlineCount > 6;
 
   const grade = useMemo(() => computeGrade(marks, splitUp), [marks, splitUp]);
   const target = useMemo(
@@ -195,83 +215,24 @@ function SubjectCard({
     }
   };
 
-  const renderComponent = (comp: SubjectComponent, singleEndLayout = false) => {
-    const hasSubItems = Boolean(comp.subItems && comp.subItems.count > 0);
-    if (hasSubItems && comp.subItems) {
-      const sub = comp.subItems;
-      const subKeys = getSubItemKeys(comp);
-      const isDefaultMcq =
-        comp.key === "class_participation" &&
-        sub.count === 5 &&
-        (!sub.keyPrefix || sub.keyPrefix === "mcq");
-      const rawParent = getComponentRawValue(marks, comp);
-      const scaledParent = getComponentScaledValue(marks, comp);
-      const subColsClass =
-        sub.count <= 4 ? "grid-cols-2 gap-2 sm:grid-cols-4" : "grid-cols-3 gap-2 sm:grid-cols-5";
-
-      return (
-        <div
-          key={comp.key}
-          className="col-span-2 sm:col-span-4 rounded-xl border border-white/5 bg-white/[0.02] p-3"
-        >
-          <div className="mb-3 flex items-center justify-between gap-2">
-            <span className="text-[11px] font-semibold uppercase tracking-wide text-white/80">
-              {comp.label}{" "}
-              <span className="text-white/50">
-                {isDefaultMcq ? "(5 MCQs)" : `(${sub.count} × ${formatNum(sub.maxEach)})`}
-              </span>
-            </span>
-            <span className="shrink-0 font-mono text-[11px] tabular-nums text-white/80">
-              {(rawParent ?? 0).toFixed(1)} / {formatNum(comp.maxRaw)}
-              {comp.weight !== comp.maxRaw && (
-                <span className="ml-1 text-white/45">
-                  (→{(scaledParent ?? 0).toFixed(1)}/{formatNum(comp.weight)})
-                </span>
-              )}
-            </span>
-          </div>
-          <div className={`grid ${subColsClass}`}>
-            {subKeys.map((subKey, idx) => {
-              const itemLabel = `${sub.labelPrefix ?? "#"}${idx + 1}`;
-              return (
-                <label key={subKey} className="flex flex-col justify-between text-center">
-                  <span className="mb-1 block text-[10px] font-medium text-white/70">
-                    {itemLabel}{" "}
-                    <span className="text-white/50">/{formatNum(sub.maxEach)}</span>
-                  </span>
-                  <MarkInput
-                    ariaLabel={`${subject.code} ${comp.label} ${itemLabel}`}
-                    className="glass-input text-center px-1.5"
-                    value={readMarkValue(marks, subKey)}
-                    max={sub.maxEach}
-                    step={0.5}
-                    onChange={(val) => handleSubItemChange(comp, subKeys, subKey, val)}
-                  />
-                </label>
-              );
-            })}
-          </div>
-        </div>
-      );
-    }
-
+  const renderInlineComponent = (comp: SubjectComponent) => {
     const rawVal = readMarkValue(marks, comp.key);
     const scaledVal = comp.weight !== comp.maxRaw ? getComponentScaledValue(marks, comp) : null;
+    const displayLabel = getDisplayLabel(comp);
+    const shortText = comp.shortLabel || displayLabel;
 
     return (
       <label
         key={comp.key}
-        className={
-          singleEndLayout
-            ? "block flex-1 max-w-[160px]"
-            : "flex flex-col justify-between"
-        }
+        className={`flex flex-col justify-end min-w-0 ${wrapInlineRow ? "w-[88px] sm:w-[104px]" : ""}`}
+        title={comp.label}
       >
-        <span className="mb-1 block text-[11px] font-medium text-white/70">
-          {comp.label}
-          <span className="ml-1 text-white/50">/{formatNum(comp.maxRaw)}</span>
+        <span className="mb-0.5 block truncate text-center text-[10px] font-medium leading-tight text-white/70 sm:text-left sm:text-[10.5px]">
+          <span className="sm:hidden">{shortText}</span>
+          <span className="hidden sm:inline">{displayLabel}</span>
+          <span className="ml-0.5 text-white/45 sm:ml-1">/{formatNum(comp.maxRaw)}</span>
           {comp.weight !== comp.maxRaw && (
-            <span className="ml-1 font-mono text-[10px] text-white/40">
+            <span className="ml-1 hidden font-mono text-[9.5px] text-white/40 sm:inline">
               →{scaledVal != null ? `${scaledVal.toFixed(1)}/` : ""}
               {formatNum(comp.weight)}
             </span>
@@ -279,12 +240,74 @@ function SubjectCard({
         </span>
         <MarkInput
           ariaLabel={`${subject.code} ${comp.label}`}
+          className="glass-input h-8 rounded-lg px-1 py-0 text-center text-[13px]"
           value={rawVal}
           max={comp.maxRaw}
           step={0.5}
           onChange={(val) => handleComponentChange(comp, val)}
         />
       </label>
+    );
+  };
+
+  const renderSubItemComponent = (comp: SubjectComponent) => {
+    const sub = comp.subItems;
+    if (!sub) return null;
+    const subKeys = getSubItemKeys(comp);
+    const isDefaultMcq =
+      comp.key === "class_participation" &&
+      sub.count === 5 &&
+      (!sub.keyPrefix || sub.keyPrefix === "mcq");
+    const rawParent = getComponentRawValue(marks, comp);
+    const scaledParent = getComponentScaledValue(marks, comp);
+    const singleRowCols = sub.count <= 6 ? sub.count : 5;
+
+    return (
+      <div
+        key={comp.key}
+        className="rounded-lg border border-white/5 bg-white/[0.02] p-2 sm:p-2.5"
+      >
+        <div className="mb-1.5 flex items-center justify-between gap-2">
+          <span className="truncate text-[10px] font-semibold uppercase tracking-wide text-white/75 sm:text-[10.5px]">
+            {getDisplayLabel(comp)}{" "}
+            <span className="text-white/45">
+              {isDefaultMcq ? "(5 MCQs)" : `(${sub.count} × ${formatNum(sub.maxEach)})`}
+            </span>
+          </span>
+          <span className="shrink-0 font-mono text-[10.5px] tabular-nums text-white/75">
+            {(rawParent ?? 0).toFixed(1)} / {formatNum(comp.maxRaw)}
+            {comp.weight !== comp.maxRaw && (
+              <span className="ml-1 text-white/45">
+                (→{(scaledParent ?? 0).toFixed(1)}/{formatNum(comp.weight)})
+              </span>
+            )}
+          </span>
+        </div>
+        <div
+          className="grid gap-1.5"
+          style={{ gridTemplateColumns: `repeat(${singleRowCols}, minmax(0, 1fr))` }}
+        >
+          {subKeys.map((subKey, idx) => {
+            const itemLabel = `${sub.labelPrefix ?? "#"}${idx + 1}`;
+            return (
+              <label key={subKey} className="flex min-w-0 flex-col justify-end text-center">
+                <span className="mb-0.5 block truncate text-[10px] font-medium leading-tight text-white/65">
+                  {itemLabel}{" "}
+                  <span className="text-white/45">/{formatNum(sub.maxEach)}</span>
+                </span>
+                <MarkInput
+                  ariaLabel={`${subject.code} ${comp.label} ${itemLabel}`}
+                  className="glass-input h-7 rounded-md px-1 py-0 text-center text-[12px]"
+                  value={readMarkValue(marks, subKey)}
+                  max={sub.maxEach}
+                  step={0.5}
+                  onChange={(val) => handleSubItemChange(comp, subKeys, subKey, val)}
+                />
+              </label>
+            );
+          })}
+        </div>
+      </div>
     );
   };
 
@@ -340,9 +363,9 @@ function SubjectCard({
         type="button"
         aria-expanded={open}
         onClick={handleToggle}
-        className="btn-press-subtle flex w-full items-center gap-2.5 px-3.5 py-3.5 text-left sm:gap-4 sm:px-5 sm:py-4"
+        className="btn-press-subtle flex w-full items-center gap-2.5 px-3.5 py-2.5 text-left sm:gap-3 sm:px-4 sm:py-2.5"
       >
-        <ProgressSeal percentage={grade.percentage} accent={color.accent} glow={color.glow} size={52} />
+        <ProgressSeal percentage={grade.percentage} accent={color.accent} glow={color.glow} size={42} />
 
         <div className="min-w-0 flex-1">
           <div className="flex items-baseline gap-1.5 sm:gap-2">
@@ -351,12 +374,12 @@ function SubjectCard({
             </span>
             <span className="truncate font-mono text-xs text-white/70">{subject.short_name}</span>
           </div>
-          <h3 className="truncate font-serif text-[15px] font-semibold leading-tight text-white sm:text-[17px]">
+          <h3 className="truncate font-serif text-[15px] font-semibold leading-tight text-white sm:text-[16px]">
             {subject.full_name}
           </h3>
         </div>
 
-        <div className="flex shrink-0 items-center gap-2.5 sm:gap-3">
+        <div className="flex shrink-0 items-center gap-2 sm:gap-2.5">
           <div className="flex flex-col items-end">
             <span className="font-mono text-base font-semibold tabular-nums leading-tight text-white sm:text-lg">
               {grade.grandTotal.toFixed(1)}
@@ -390,125 +413,122 @@ function SubjectCard({
       {/* Animated accordion — grid-template-rows trick avoids layout thrash */}
       <div ref={accordionBodyRef} aria-hidden={!open} className={`accordion-grid ${open ? "is-open" : ""}`}>
         <div>
-          <div className="accordion-content border-t border-white/[0.07] px-3.5 pb-5 pt-1 sm:px-5">
-            {/* Internals */}
-            {internalComps.length > 0 && (
-              <>
-                <div className="mb-1 mt-3 flex items-center justify-between">
-                  <span className="text-xs font-semibold uppercase tracking-wide text-white/70">
-                    Internals
-                  </span>
-                  <span className="font-mono text-xs tabular-nums text-white/70">
-                    {grade.internalTotal.toFixed(1)} / {formatNum(grade.internalMax)}
-                  </span>
-                </div>
-                <div className="ledger-rule mb-3" />
-
-                <div className="grid grid-cols-2 gap-x-3 gap-y-3 sm:grid-cols-4">
-                  {internalComps.map((comp) => renderComponent(comp))}
-                </div>
-              </>
-            )}
-
-            {/* End Exam */}
-            {endComps.length > 0 && (
-              <>
-                <div className={`mb-1 ${internalComps.length > 0 ? "mt-5" : "mt-3"} flex items-center justify-between`}>
-                  <span className="text-xs font-semibold uppercase tracking-wide text-white/70">
-                    End Exam
-                  </span>
-                  <span className="font-mono text-xs tabular-nums text-white/70">
-                    {grade.endSemScaled.toFixed(1)} / {formatNum(grade.endMax)}
-                  </span>
-                </div>
-                <div className="ledger-rule mb-3" />
-
-                {endComps.length === 1 && !endComps[0].subItems?.count ? (
-                  <div className="flex items-end gap-3">
-                    {renderComponent(endComps[0], true)}
-                  </div>
-                ) : (
-                  <div className="grid grid-cols-2 gap-x-3 gap-y-3 sm:grid-cols-4">
-                    {endComps.map((comp) => renderComponent(comp))}
-                  </div>
-                )}
-              </>
-            )}
-
-            {/* Grand total bar */}
-            <div className="mt-5">
-              <div className="mb-2 flex items-end justify-between">
-                <div className="flex flex-col">
-                  <span className="text-xs font-semibold uppercase tracking-wide text-white/70">
-                    Grand Total
-                  </span>
-                  {grade.evaluatedMax > 0 && grade.evaluatedMax < grade.totalMax && (
-                    <span className="mt-1 text-[11px] font-medium text-white/50">
-                      Score so far:{" "}
-                      <span className="font-mono tabular-nums text-white/80">
-                        {grade.grandTotal.toFixed(1)} / {formatNum(grade.evaluatedMax)}
-                      </span>{" "}
-                      ({((grade.grandTotal / grade.evaluatedMax) * 100).toFixed(1)}%)
+          <div className="accordion-content border-t border-white/[0.07] px-3 pb-3 pt-2.5 sm:px-4 sm:pb-3 sm:pt-2.5">
+            {/* Compact group totals row */}
+            {(internalComps.length > 0 || endComps.length > 0) && (
+              <div className="mb-1.5 flex items-center justify-between gap-2 text-[10px] font-semibold uppercase tracking-wide text-white/60 sm:text-[10.5px]">
+                {internalComps.length > 0 ? (
+                  <span>
+                    Internals{" "}
+                    <span className="font-mono font-medium tabular-nums text-white/80">
+                      {grade.internalTotal.toFixed(1)}/{formatNum(grade.internalMax)}
                     </span>
-                  )}
-                </div>
-                <span className="font-mono text-xs font-semibold tabular-nums text-white">
-                  {grade.grandTotal.toFixed(1)} / {formatNum(grade.totalMax)}
-                </span>
+                  </span>
+                ) : (
+                  <span />
+                )}
+                {endComps.length > 0 && (
+                  <span>
+                    End Exam{" "}
+                    <span className="font-mono font-medium tabular-nums text-white/80">
+                      {grade.endSemScaled.toFixed(1)}/{formatNum(grade.endMax)}
+                    </span>
+                  </span>
+                )}
               </div>
-              <div className="h-2 w-full overflow-hidden rounded-full bg-white/[0.08]">
-                <div
-                  className="h-full rounded-full progress-bar"
-                  style={{
-                    transform: `scaleX(${Math.max(0, Math.min(grade.percentage, 100)) / 100})`,
-                    background: color.accent,
-                  }}
-                />
-              </div>
-            </div>
+            )}
 
-            {/* Target Goal Calculator (uses site RubberSegment + StatusMark + target tick) */}
-            {grade.totalMax > 0 && grade.evaluatedMax < grade.totalMax && (
-              <div className="mt-4">
-                <div className="ledger-rule mb-3.5" />
-                <div className="flex flex-col gap-2.5">
-                  <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:gap-2.5">
-                    <div className="flex items-center justify-between gap-2 sm:justify-start">
-                      <span className="shrink-0 text-[11px] font-semibold uppercase tracking-wide text-white/65">
-                        Goal
-                      </span>
-                      <div className="flex min-w-0 items-center gap-1.5 font-mono text-[11px] tabular-nums sm:hidden">
-                        {goalStatusNode}
-                      </div>
-                    </div>
-                    <RubberSegment
-                      items={TARGET_PRESETS.map((pct) => ({
-                        value: String(pct),
-                        label: `${pct}%`,
-                      }))}
-                      value={String(TARGET_PRESETS.includes(targetPct as (typeof TARGET_PRESETS)[number]) ? targetPct : 75)}
-                      onChange={(val) => setTargetPct(Number(val))}
-                      trackColor="#26252B"
-                      thumbColor={color.accent}
-                      textColor="#d4d4dc"
-                      activeTextColor={targetThumbInk}
-                      size="sm"
-                      radius={999}
-                      inset={3}
-                      equalSlots
-                      draggable
-                      className="w-full max-w-full border border-white/[0.08] sm:w-auto"
-                      aria-label={`Target percentage goal for ${subject.code}`}
-                    />
-                    <div className="hidden min-w-0 items-center gap-1.5 font-mono text-[11px] tabular-nums sm:ml-auto sm:flex sm:shrink-0">
+            {/* Single-line compact boxes for all non-sub-item internals + end exam */}
+            {totalInlineCount > 0 && (
+              wrapInlineRow ? (
+                <div className="flex flex-wrap items-end gap-1.5 sm:gap-2">
+                  {inlineInternalComps.map((comp) => renderInlineComponent(comp))}
+                  {inlineInternalComps.length > 0 && inlineEndComps.length > 0 && (
+                    <div className="h-8 w-px shrink-0 bg-white/10" aria-hidden="true" />
+                  )}
+                  {inlineEndComps.map((comp) => renderInlineComponent(comp))}
+                </div>
+              ) : (
+                <div
+                  className="grid items-end gap-1.5 sm:gap-2"
+                  style={{
+                    gridTemplateColumns: [
+                      inlineInternalComps.length > 0
+                        ? `repeat(${inlineInternalComps.length}, minmax(0, 1fr))`
+                        : "",
+                      inlineInternalComps.length > 0 && inlineEndComps.length > 0
+                        ? "1px"
+                        : "",
+                      inlineEndComps.length > 0
+                        ? `repeat(${inlineEndComps.length}, minmax(0, 1fr))`
+                        : "",
+                    ]
+                      .filter(Boolean)
+                      .join(" "),
+                  }}
+                >
+                  {inlineInternalComps.map((comp) => renderInlineComponent(comp))}
+                  {inlineInternalComps.length > 0 && inlineEndComps.length > 0 && (
+                    <div className="h-8 w-px bg-white/10" aria-hidden="true" />
+                  )}
+                  {inlineEndComps.map((comp) => renderInlineComponent(comp))}
+                </div>
+              )
+            )}
+
+            {/* Compact sub-item rows (e.g. 5 MCQs) directly below the single inline row */}
+            {subItemComps.length > 0 && (
+              <div className={`${totalInlineCount > 0 ? "mt-2" : ""} space-y-2`}>
+                {subItemComps.map((comp) => renderSubItemComponent(comp))}
+              </div>
+            )}
+
+            {/* Footer: merged Goal + Grand Total bar (or slim Total bar when fully evaluated) */}
+            {grade.totalMax > 0 && grade.evaluatedMax < grade.totalMax ? (
+              <div className="mt-2.5 border-t border-white/[0.07] pt-2.5">
+                <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:gap-2.5">
+                  <div className="flex items-center justify-between gap-2 sm:justify-start">
+                    <span className="shrink-0 text-[10.5px] font-semibold uppercase tracking-wide text-white/60">
+                      Goal
+                    </span>
+                    <div className="flex min-w-0 items-center gap-1.5 font-mono text-[11px] tabular-nums sm:hidden">
                       {goalStatusNode}
                     </div>
                   </div>
+                  <RubberSegment
+                    items={TARGET_PRESETS.map((pct) => ({
+                      value: String(pct),
+                      label: `${pct}%`,
+                    }))}
+                    value={String(TARGET_PRESETS.includes(targetPct as (typeof TARGET_PRESETS)[number]) ? targetPct : 75)}
+                    onChange={(val) => setTargetPct(Number(val))}
+                    trackColor="#26252B"
+                    thumbColor={color.accent}
+                    textColor="#d4d4dc"
+                    activeTextColor={targetThumbInk}
+                    size="sm"
+                    radius={999}
+                    inset={3}
+                    equalSlots
+                    draggable
+                    className="w-full max-w-full border border-white/[0.08] sm:w-auto"
+                    aria-label={`Target percentage goal for ${subject.code}`}
+                  />
+                  <div className="hidden min-w-0 items-center gap-1.5 font-mono text-[11px] tabular-nums sm:ml-auto sm:flex sm:shrink-0">
+                    {goalStatusNode}
+                  </div>
                 </div>
 
-                {/* Earned vs Target Tick Bar */}
+                <div className="mb-1 mt-2 flex items-center justify-between">
+                  <span className="text-[10px] font-semibold uppercase tracking-wide text-white/55">
+                    Grand Total
+                  </span>
+                  <span className="font-mono text-[11px] font-semibold tabular-nums text-white/90">
+                    {grade.grandTotal.toFixed(1)} / {formatNum(grade.totalMax)}
+                  </span>
+                </div>
                 <div
-                  className="relative mt-2.5 h-1.5 w-full rounded-full bg-white/[0.07]"
+                  className="relative h-1.5 w-full rounded-full bg-white/[0.08]"
                   aria-hidden="true"
                 >
                   <div
@@ -526,6 +546,26 @@ function SubjectCard({
                   <span
                     className="pointer-events-none absolute -top-[3px] h-3 w-[2px] -translate-x-1/2 rounded-full bg-white/90 shadow-[0_0_6px_rgba(255,255,255,0.55)] transition-[left] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none"
                     style={{ left: `${Math.max(0, Math.min(target.targetPct, 100))}%` }}
+                  />
+                </div>
+              </div>
+            ) : (
+              <div className="mt-2.5 border-t border-white/[0.07] pt-2.5">
+                <div className="mb-1 flex items-center justify-between">
+                  <span className="text-[10px] font-semibold uppercase tracking-wide text-white/60">
+                    Grand Total
+                  </span>
+                  <span className="font-mono text-[11px] font-semibold tabular-nums text-white">
+                    {grade.grandTotal.toFixed(1)} / {formatNum(grade.totalMax)}
+                  </span>
+                </div>
+                <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/[0.08]">
+                  <div
+                    className="h-full rounded-full progress-bar"
+                    style={{
+                      transform: `scaleX(${Math.max(0, Math.min(grade.percentage, 100)) / 100})`,
+                      background: color.accent,
+                    }}
                   />
                 </div>
               </div>

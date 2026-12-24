@@ -52,7 +52,7 @@ export function getDefaultSplitUp(subjectCode: string): SubjectComponent[] {
     },
     {
       key: "class_participation",
-      label: "Class Participation",
+      label: "CP",
       shortLabel: "CP",
       group: "internal",
       maxRaw: MAX.class_participation,
